@@ -215,7 +215,9 @@ def test_langgraph_routes_evidence_target_feedback_back_to_evidence_node(tmp_pat
     repo = AuditRepository(manager=db_mgr)
     builder = AuditGraphBuilder(repository=repo, max_retries=2)
     crit = _sample_criterion()
-    manifest, locs = _sample_manifest_and_locator()
+    manifest, locs = _sample_manifest_and_locator(
+        text="وجود خطة استراتيجية موثقة للكلية ومعتمدة للأعوام 2025-2029."
+    )
 
     call_counts = {"evidence": 0, "critic": 0}
     orig_evidence = builder.evidence_agent.analyze_evidence
@@ -282,7 +284,9 @@ def test_langgraph_escalates_on_repeated_identical_critic_rejection(tmp_path):
     repo = AuditRepository(manager=db_mgr)
     builder = AuditGraphBuilder(repository=repo, max_retries=5)
     crit = _sample_criterion()
-    manifest, locs = _sample_manifest_and_locator()
+    manifest, locs = _sample_manifest_and_locator(
+        text="وجود خطة استراتيجية موثقة للكلية ومعتمدة للأعوام 2025-2029."
+    )
 
     critic_calls = {"n": 0}
 
@@ -412,7 +416,9 @@ def test_epistemic_separation_and_advisory_invariants(tmp_path):
     orch = LeadOrchestratorAgent(repository=repo, inference_engine=offline_engine)
 
     crit = _sample_criterion()
-    manifest, locs = _sample_manifest_and_locator()
+    manifest, locs = _sample_manifest_and_locator(
+        text="وجود خطة استراتيجية موثقة للكلية ومعتمدة للأعوام 2025-2029."
+    )
     finding, _ = orch.orchestrate_item(
         session_id="SESS-EPIS",
         criterion=crit,

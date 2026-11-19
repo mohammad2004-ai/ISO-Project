@@ -1,9 +1,25 @@
+import math
 from typing import List, Optional, Tuple
 from rapidfuzz import fuzz
 
 from config.logging_config import logger
+from config.settings import settings
 from src.core.models import ApplicableCriterion, SourceLocator
 from src.core.normalization import normalize_arabic_for_search
+
+
+def _validate_similarity_threshold(value: float) -> float:
+    """Validates that similarity threshold is a finite float in [0.0, 1.0]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"Invalid min_similarity_threshold={value!r}: must be a finite number between 0.0 and 1.0."
+        )
+    numeric = float(value)
+    if not math.isfinite(numeric) or not (0.0 <= numeric <= 1.0):
+        raise ValueError(
+            f"Invalid min_similarity_threshold={value!r}: must be a finite number between 0.0 and 1.0."
+        )
+    return numeric
 
 
 class CandidateRetriever:
@@ -15,9 +31,25 @@ class CandidateRetriever:
       Compliance decisions require substantive adequacy assessment and auditor judgment.
     """
 
-    def __init__(self, min_similarity_threshold: float = 0.45, max_candidates_per_criterion: int = 5):
-        self.min_similarity_threshold = min_similarity_threshold
+    def __init__(self, min_similarity_threshold: Optional[float] = None, max_candidates_per_criterion: int = 5):
+        self._explicit_min_similarity_threshold: Optional[float] = (
+            _validate_similarity_threshold(min_similarity_threshold)
+            if min_similarity_threshold is not None
+            else None
+        )
         self.max_candidates_per_criterion = max_candidates_per_criterion
+
+    @property
+    def min_similarity_threshold(self) -> float:
+        if self._explicit_min_similarity_threshold is not None:
+            return self._explicit_min_similarity_threshold
+        return _validate_similarity_threshold(settings.CANDIDATE_SIMILARITY_THRESHOLD)
+
+    @min_similarity_threshold.setter
+    def min_similarity_threshold(self, value: Optional[float]) -> None:
+        self._explicit_min_similarity_threshold = (
+            _validate_similarity_threshold(value) if value is not None else None
+        )
 
     def retrieve_candidates(
         self,

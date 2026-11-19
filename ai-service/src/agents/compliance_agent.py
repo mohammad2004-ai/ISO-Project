@@ -482,38 +482,33 @@ class ComplianceGapAnalysisAgent(BaseAgent):
                     confidence_score=0.6,
                     model_name="RULE_GUARD_UNVERIFIED_DRAFT_OR_TEMPLATE",
                 )
-            elif has_direct_evidence and max_similarity >= 0.75:
+            elif has_direct_evidence:
                 proposal = ComplianceProposal(
                     criterion_id=criterion.criterion_id,
-                    conclusion_category=AuditConclusionCategory.CONFORMING,
-                    adequacy_status=EvidenceAdequacyStatus.SUFFICIENT,
-                    summary_ar=f"تم رصد قرائن وثائقية تدعم المعيار في المستندات التشغيلية بنسبة تقارب ({max_similarity:.2f}).",
-                    detailed_rationale_ar="الشواهد المرفوعة تتطابق مع المتطلبات المحددة للبند وتوفر إثباتاً تشغيلياً أولياً يخضع لاعتماد المدقق.",
-                    citations=working_citations,
-                    confidence_score=0.8,
-                    model_name="RULE_GUARD_DIRECT_EVIDENCE_HIGH",
-                )
-            elif has_direct_evidence and max_similarity >= 0.50:
-                proposal = ComplianceProposal(
-                    criterion_id=criterion.criterion_id,
-                    conclusion_category=AuditConclusionCategory.OBSERVATION,
+                    conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
                     adequacy_status=EvidenceAdequacyStatus.PARTIAL,
-                    summary_ar=f"تم رصد أدلة جزئية بنسبة تقارب ({max_similarity:.2f}). يُقترح تسجيلها كملاحظة تحسين.",
-                    detailed_rationale_ar="توجد أدلة جزئية ولكنها قد لا تغطي كافة متطلبات البند التنفيذي؛ يتطلب التحقق الميداني.",
+                    summary_ar=(
+                        f"تم استرجاع قرائن نصية مرشحة في الوثائق المرفوعة (درجة التقارب الاسترشادية: {max_similarity:.2f})؛ "
+                        "يتطلب التحقق الموضوعي من الكفاية والتطبيق الفعلي بواسطة مدقق الجودة."
+                    ),
+                    detailed_rationale_ar=(
+                        "التقارب النصي مؤشر استرجاع أولي فقط ولا يثبت المطابقة أو عدم المطابقة تلقائياً "
+                        "بدون تقييم موضوعي من المدقق أو النموذج اللغوي المحلي."
+                    ),
                     citations=working_citations,
-                    confidence_score=0.65,
-                    model_name="RULE_GUARD_DIRECT_EVIDENCE_PARTIAL",
+                    confidence_score=0.5,
+                    model_name="RULE_GUARD_HUMAN_REVIEW_REQUIRED",
                 )
             else:
                 proposal = ComplianceProposal(
                     criterion_id=criterion.criterion_id,
-                    conclusion_category=AuditConclusionCategory.POTENTIAL_NONCONFORMITY,
+                    conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
                     adequacy_status=EvidenceAdequacyStatus.INSUFFICIENT,
-                    summary_ar=f"الأدلة المرفوعة ضعيفة المطابقة نصياً ({max_similarity:.2f}). عدم مطابقة محتملة.",
-                    detailed_rationale_ar="الأدلة المسترجعة لا تقدم ما يثبت تطبيق متطلبات البند.",
+                    summary_ar="لم يتوفر دليل تشغيلي مباشر كافٍ للحكم الآلي؛ يتطلب مراجعة مدقق الجودة.",
+                    detailed_rationale_ar="عدم توفر قرائن نصية تشغيلية معتمدة يحول دون إصدار حكم امتثال آلي.",
                     citations=working_citations,
-                    confidence_score=0.6,
-                    model_name="RULE_GUARD_WEAK_EVIDENCE",
+                    confidence_score=0.4,
+                    model_name="RULE_GUARD_INSUFFICIENT_EVIDENCE_REVIEW",
                 )
 
         proposal = self._apply_critic_feedback_remediation(proposal, critic_feedback)

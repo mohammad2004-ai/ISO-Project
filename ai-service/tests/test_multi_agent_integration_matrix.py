@@ -202,9 +202,9 @@ def test_level2_health_center_multi_agent_workflow_order_and_provenance(tmp_path
 
     by_code = {f.item_code: f for f in findings}
 
-    # 1. Operational approved infection protocol -> CONFORMING + SHA-256 locator preserved
+    # 1. Operational approved infection protocol (offline deterministic mode) -> REQUIRES_HUMAN_REVIEW + SHA-256 locator preserved
     f_inf = by_code["HC-INF-01"]
-    assert f_inf.conclusion_category == AuditConclusionCategory.CONFORMING
+    assert f_inf.conclusion_category == AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
     assert f_inf.advisory_only is True
     assert f_inf.review_state == HumanReviewState.PROPOSED_BY_SYSTEM
     assert f_inf.verification_details is not None

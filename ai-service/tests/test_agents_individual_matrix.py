@@ -182,7 +182,11 @@ def test_evidence_agent_filters_non_evidence_deduplicates_bounds_llm_and_traps_e
         duration_ms=5.0,
     )
 
-    ev_agent = EvidenceAnalysisCitationAgent(inference_engine=mock_engine)
+    from src.engine.candidate_retriever import CandidateRetriever
+    ev_agent = EvidenceAnalysisCitationAgent(
+        candidate_retriever=CandidateRetriever(min_similarity_threshold=0.45),
+        inference_engine=mock_engine,
+    )
     citations, max_sim, ocr_files, traces = ev_agent.analyze_evidence(
         session_id="SESS-EV-1",
         criterion=crit,
@@ -468,7 +472,7 @@ def test_orchestrator_persist_traces_false_isolation_and_failure_boundary(monkey
     # Should NOT crash with AttributeError on None repository when persist_traces=False
     findings, traces = orch.execute_audit("SESS-NO-PERSIST", entity, checklist, manifest, [loc])
     assert len(findings) == 2
-    assert findings[0].conclusion_category == AuditConclusionCategory.CONFORMING
+    assert findings[0].conclusion_category == AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
     assert findings[1].conclusion_category == AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
     assert any(t.agent_role == AgentRole.LEAD_ORCHESTRATOR for t in traces)
 
@@ -506,4 +510,112 @@ def test_local_inference_engine_json_extraction_and_error_guards(monkeypatch):
     assert parsed == {"category": "OBSERVATION", "summary_ar": "ملاحظة تجريبية"}
 
     assert LocalInferenceEngine._extract_json_payload("not json at all") is None
+
+
+def test_deterministic_fallback_never_produces_conforming_or_varies_by_similarity():
+    """Remediation 02 (A & B): High similarity (0.95) must not yield CONFORMING, and 0.95 vs 0.20 must be identical."""
+    offline_engine = LocalInferenceEngine(model_name="qwen2.5:3b", host="http://127.0.0.1:19996")
+    comp = ComplianceGapAnalysisAgent(inference_engine=offline_engine)
+
+    crit = _make_criterion(text="وجود خطة تدريبية سنوية معتمدة للكوادر الطبية")
+    valid_cit = VerbatimCitation(
+        document_id="DOC-TRN-01",
+        original_filename="training_plan_2026.pdf",
+        file_hash_sha256="a" * 64,
+        page_number=1,
+        verbatim_quote="خطة تدريبية سنوية معتمدة للكوادر الطبية وموقعة لعام 2026.",
+        document_role=DocumentRole.AUDIT_EVIDENCE,
+        exact_match_verified=True,
+    )
+
+    prop_high, traces_high = comp.formulate_proposal("SESS-SIM-HIGH", crit, [valid_cit], 0.95, [])
+    prop_low, traces_low = comp.formulate_proposal("SESS-SIM-LOW", crit, [valid_cit], 0.20, [])
+
+    assert prop_high.model_name == "RULE_GUARD_HUMAN_REVIEW_REQUIRED"
+    assert prop_high.conclusion_category == AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
+    assert prop_high.adequacy_status != EvidenceAdequacyStatus.SUFFICIENT
+    assert prop_high.conclusion_category not in (
+        AuditConclusionCategory.CONFORMING,
+        AuditConclusionCategory.OBSERVATION,
+        AuditConclusionCategory.POTENTIAL_NONCONFORMITY,
+    )
+
+    # Similarity independence: identical conclusion, adequacy, and confidence regardless of 0.95 vs 0.20
+    assert prop_high.conclusion_category == prop_low.conclusion_category
+    assert prop_high.adequacy_status == prop_low.adequacy_status
+    assert prop_high.confidence_score == prop_low.confidence_score
+    assert prop_high.model_name == prop_low.model_name
+
+
+def test_content_based_safeguards_preserve_non_proof_and_role_protections():
+    """Remediation 02 (C): Checklist templates and reference standards cannot produce CONFORMING."""
+    offline_engine = LocalInferenceEngine(model_name="qwen2.5:3b", host="http://127.0.0.1:19996")
+    comp = ComplianceGapAnalysisAgent(inference_engine=offline_engine)
+    crit = _make_criterion(text="تطبيق معايير السلامة الحيوية")
+
+    for role in (DocumentRole.CHECKLIST, DocumentRole.REFERENCE_STANDARD, DocumentRole.AUDIT_REPORT, DocumentRole.WEBSITE_EVALUATION):
+        cit = VerbatimCitation(
+            document_id=f"DOC-{role.value}",
+            original_filename="ref.pdf",
+            file_hash_sha256="d" * 64,
+            page_number=1,
+            verbatim_quote="تطبيق معايير السلامة الحيوية وفق الدليل المرجعي.",
+            document_role=role,
+            exact_match_verified=True,
+        )
+        prop, _ = comp.formulate_proposal(f"SESS-{role.value}", crit, [cit], 0.98, [])
+        assert prop.conclusion_category != AuditConclusionCategory.CONFORMING
+
+
+def test_configured_similarity_threshold_is_enforced_across_retriever_and_agent(monkeypatch):
+    """Remediation 02 (D): CandidateRetriever and EvidenceAnalysisCitationAgent honor settings.CANDIDATE_SIMILARITY_THRESHOLD."""
+    from config.settings import settings
+    from src.engine.candidate_retriever import CandidateRetriever
+
+    # 1. Default retriever uses configured setting (0.65)
+    default_retriever = CandidateRetriever()
+    assert default_retriever.min_similarity_threshold == settings.CANDIDATE_SIMILARITY_THRESHOLD == 0.65
+
+    # 2. Explicit constructor override takes precedence
+    override_retriever = CandidateRetriever(min_similarity_threshold=0.82)
+    assert override_retriever.min_similarity_threshold == 0.82
+
+    # 3. Invalid thresholds fail loudly
+    for bad in (-0.1, 1.01, float("nan"), float("inf"), True, "0.65"):
+        with pytest.raises(ValueError):
+            CandidateRetriever(min_similarity_threshold=bad)  # type: ignore[arg-type]
+
+    # 4. Changing settings.CANDIDATE_SIMILARITY_THRESHOLD changes effective retrieval in both retriever & agent
+    crit = _make_criterion(text="خطة التثقيف الصحي المعتمدة للمركز الصحي")
+    # Overlap ~0.60-0.67: let's use a locator whose token_set_ratio with crit is between 0.50 and 0.85
+    doc, loc = _make_doc_and_locator(
+        "DOC-THR",
+        "partial_plan.pdf",
+        "خطة التثقيف السنوية في الجامعة",
+    )
+    manifest = DossierManifest(
+        manifest_id="MAN-THR",
+        session_id="SESS-THR",
+        manifest_hash_sha256="e" * 64,
+        total_documents=1,
+        documents=[doc],
+    )
+    offline_engine = LocalInferenceEngine(model_name="qwen2.5:3b", host="http://127.0.0.1:19996")
+    ev_agent = EvidenceAnalysisCitationAgent(inference_engine=offline_engine)
+
+    # With high threshold 0.90 -> candidate excluded
+    monkeypatch.setattr(settings, "CANDIDATE_SIMILARITY_THRESHOLD", 0.90)
+    locs_high, max_sim, _ = default_retriever.retrieve_candidates(crit, [loc])
+    assert locs_high == []
+    assert 0.40 <= max_sim < 0.90
+    cits_high, _, _, _ = ev_agent.analyze_evidence("SESS-THR-H", crit, manifest, [loc])
+    assert cits_high == []
+
+    # With lower threshold 0.50 -> candidate included
+    monkeypatch.setattr(settings, "CANDIDATE_SIMILARITY_THRESHOLD", 0.50)
+    locs_low, _, _ = default_retriever.retrieve_candidates(crit, [loc])
+    assert len(locs_low) == 1
+    cits_low, _, _, _ = ev_agent.analyze_evidence("SESS-THR-L", crit, manifest, [loc])
+    assert len(cits_low) == 1
+
 
