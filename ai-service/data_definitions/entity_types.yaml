@@ -1,0 +1,42 @@
+entity_types:
+  - type_id: "ACADEMIC_FACULTY"
+    name_ar: "كلية أكاديمية"
+    name_en: "Academic Faculty"
+    description_ar: "تشمل الكليات الجامعية والأقسام الأكاديمية والبرامج التعليمية"
+    default_checklist_id: "ZU-CHK-COLLEGE-2026"
+    requires_website_evaluation: true
+
+  - type_id: "ACADEMIC_DEPARTMENT"
+    name_ar: "قسم أكاديمي"
+    name_en: "Academic Department"
+    description_ar: "قسم علمي تابع لكلية، يقدم برامج وتخصصات دراسية"
+    default_checklist_id: "ZU-CHK-COLLEGE-2026"
+    requires_website_evaluation: true
+
+  - type_id: "DEANSHIP"
+    name_ar: "عمادة مساندة"
+    name_en: "Deanship"
+    description_ar: "عمادة شؤون الطلبة، عمادة الدراسات العليا، عمادة البحث العلمي"
+    default_checklist_id: "ZU-CHK-ADMIN-2026"
+    requires_website_evaluation: false
+
+  - type_id: "ADMINISTRATIVE_UNIT"
+    name_ar: "دائرة إدارية"
+    name_en: "Administrative Directorate"
+    description_ar: "دوائر اللوازم، الموارد البشرية، القبول والتسجيل، المكتبة، ديوان الرئاسة"
+    default_checklist_id: "ZU-CHK-ADMIN-2026"
+    requires_website_evaluation: false
+
+  - type_id: "SPECIALIZED_CENTER"
+    name_ar: "مركز أو وحدة متخصصة"
+    name_en: "Specialized Center / Unit"
+    description_ar: "مركز الحاسوب، وحدة التطوير وضمان الجودة، مراكز التدريب والتعليم المستمر"
+    default_checklist_id: "ZU-CHK-ADMIN-2026"
+    requires_website_evaluation: false
+
+  - type_id: "HEALTH_FACILITY"
+    name_ar: "مرفق أو مركز صحي / طبي"
+    name_en: "Health / Clinical Facility"
+    description_ar: "المركز الصحي للجامعة، العيادات والمختبرات الطبية والصيدلانية"
+    default_checklist_id: "ZU-CHK-ADMIN-2026"
+    requires_website_evaluation: false

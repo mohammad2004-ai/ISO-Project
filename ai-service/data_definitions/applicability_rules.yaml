@@ -1,0 +1,28 @@
+applicability_rules:
+  - rule_id: "RULE-CALIB-01"
+    marker_symbol: "**"
+    criteria_affected:
+      - "آلية إدارة معايرة أجهزة الفحص والقياس**"
+    proposed_meaning_ar: "المعيار خاص بالمختبرات الطبية والصيدلانية والهندسية التي تشغل أجهزة قياس تشخيصية أو دقيقة تتطلب معايرة دورية"
+    governance_status: "PENDING_INSTITUTIONAL_APPROVAL"
+    target_entity_types:
+      - "HEALTH_FACILITY"
+    exempt_entity_types_proposed:
+      - "ACADEMIC_FACULTY" # IT, Arts, Business
+      - "ADMINISTRATIVE_UNIT"
+    default_system_behavior: "UNRESOLVED_APPLICABILITY"
+    resolution_instruction_ar: "يتطلب قراراً مسجلاً من رئيس فريق التدقيق لتوثيق مسوّغ الانطباق أو الإعفاء"
+
+  - rule_id: "RULE-INFECT-01"
+    marker_symbol: "**"
+    criteria_affected:
+      - "خطط السلامة ومكافحة العدوى **"
+    proposed_meaning_ar: "المعيار خاص بالعيادات والمراكز الصحية والمختبرات البيولوجية التي تتعامل مع عينات سريرية أو نفايات طبية"
+    governance_status: "PENDING_INSTITUTIONAL_APPROVAL"
+    target_entity_types:
+      - "HEALTH_FACILITY"
+    exempt_entity_types_proposed:
+      - "ACADEMIC_FACULTY"
+      - "ADMINISTRATIVE_UNIT"
+    default_system_behavior: "UNRESOLVED_APPLICABILITY"
+    resolution_instruction_ar: "يتطلب قراراً مسجلاً من رئيس فريق التدقيق لتوثيق مسوّغ الانطباق أو الإعفاء"

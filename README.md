@@ -27,9 +27,10 @@ ZU-ISO-System provides an institutional governance and quality assurance platfor
 
 | Layer | Technology | Key Components |
 |---|---|---|
-| **Backend API** | .NET 10 (C# 13) | ASP.NET Core Web API, Entity Framework Core 10, Npgsql |
+| **Backend API** | .NET 10 (C# 13) | ASP.NET Core Web API, JSON Storage Engine, EF Core compatible |
+| **AI Service (MAS)** | Python 3.11+ | FastAPI, LangGraph, Ollama (air-gapped local inference), RapidFuzz, PyMuPDF, SQLite checkpoints |
 | **Frontend** | React 19, TypeScript 5.7+ | Vite 8, Tailwind CSS 4, Lucide Icons |
-| **Database** | PostgreSQL 18+ | Strict relational constraints, audit trail, pgcrypto |
+| **Database** | Native JSON Storage / PG Compatible | Atomic multi-file transactions, WAL journaling, crash recovery |
 | **Security** | JWT (HMAC-SHA256, 256-bit min) | PBKDF2 password hashing, lexical SQL scanner, anti-tamper evidence store |
 
 ---
@@ -38,13 +39,18 @@ ZU-ISO-System provides an institutional governance and quality assurance platfor
 
 ```text
 ZU-ISO-System/
+├── ai-service/                      # Python Multi-Agent Advisory Service (ZU-AuditIntel)
+│   ├── config/                      # Loopback & air-gap fail-closed configuration
+│   ├── data_definitions/            # Declarative YAML checklists, standards, & entities
+│   ├── src/                         # FastAPI server, LangGraph orchestration, agents
+│   └── tests/                       # Unit & multi-agent integration test suites
 ├── backend/
 │   ├── ZU.IsoSystem.Api/             # ASP.NET Core .NET 10 Web API
 │   │   ├── Controllers/             # RESTful API Controllers
-│   │   ├── Data/                    # DbContext & EF Core mappings
-│   │   ├── Infrastructure/          # Database hardening & lexical scanners
+│   │   ├── Data/                    # DbContext & catalog seedings
+│   │   ├── Infrastructure/          # JSON Storage Engine, concurrency, lexical scanners
 │   │   ├── Models/                  # Entities, DTOs, Configuration
-│   │   └── Services/                # Application & Domain Services
+│   │   └── Services/                # Application & Domain Services (AI client, reports, etc.)
 │   └── ZU.IsoSystem.Api.Tests/       # xUnit integration & unit test suite
 ├── database/
 │   ├── backups/                     # Preserved PostgreSQL database dumps (.dump)
@@ -97,6 +103,28 @@ ZU-ISO-System/
   ```
   The application will be available at `http://localhost:5173`.
 
+### AI Advisory Service (Python MAS — ZU-AuditIntel)
+- **Prerequisites**: Python 3.11+, local Ollama instance (e.g. `qwen2.5:3b`).
+- **Connection to .NET API**:
+  The .NET backend connects to the Python MAS over loopback via `AiServiceSettings` in `appsettings.json`:
+  ```json
+  "AiServiceSettings": {
+    "BaseUrl": "http://127.0.0.1:8001",
+    "Enabled": false,
+    "ConnectTimeoutSeconds": 5,
+    "HealthTimeoutSeconds": 5,
+    "TimeoutSeconds": 90
+  }
+  ```
+  Set `"Enabled": true` when running the service. The service binds strictly to loopback (`127.0.0.1:8001`) with cloud APIs disabled fail-closed.
+- **Run the Service**:
+  ```bash
+  cd ai-service
+  pip install -r requirements.txt
+  python -m src.api
+  ```
+- **Advisory Principle**: All AI advisory outputs (`/api/v1/analyze-audit`) are strictly advisory (`advisory_only=true`, `review_state=PROPOSED_BY_SYSTEM`). Final acceptance, evidence promotion, and audit decisions rest exclusively with the Quality Manager (`ROLE_QUALITY_MANAGER`).
+
 ---
 
 ## 5. Automated Validation & Testing
@@ -111,8 +139,14 @@ npm run build     # Compiles production TypeScript build
 
 ### Backend Tests
 ```bash
-# Unit & Hardening Tests (Lexical Scanner, Hardening Runner, JWT Configuration)
-dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj --filter "FullyQualifiedName~SqlPayloadLexicalScanner|FullyQualifiedName~DatabaseHardeningRunner|FullyQualifiedName~JwtConfiguration"
+# Unit, Storage Engine, and Security Tests
+dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj
+```
+
+### AI Service Tests (Python MAS)
+```bash
+cd ai-service
+pytest tests/test_packaging_and_config.py tests/test_fastapi_service.py tests/test_critic_feedback_and_reliability.py
 ```
 
 ---

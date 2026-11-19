@@ -1,0 +1,42 @@
+# ==============================================================================
+# ZU-AuditIntel AI Service — Git Ignore
+# ==============================================================================
+
+# 1. Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+
+# 2. Python Cache & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 3. Local Databases, Checkpoints, and Runtime Stores
+*.db
+*.db-shm
+*.db-wal
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/scratch_calibration/
+data/calibration_output/
+
+# 4. Packaging and Build Artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+
+# 5. Environment & Credentials
+.env
+.env.local
+.env.*.local
+
+# 6. Logs & Diagnostics
+*.log

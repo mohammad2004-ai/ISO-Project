@@ -1,0 +1,17 @@
+entity_id: "ZU-ENT-HEALTH"
+name_ar: "المركز الصحي"
+name_en: "University Health Center"
+entity_type: "HEALTH_FACILITY"
+parent_id: "ZU-ROOT"
+is_active: true
+operational_profile:
+  manages_academic_curricula: false
+  conducts_student_surveys: false
+  operates_teaching_laboratories: false
+  operates_clinical_or_medical_facilities: true
+  operates_high_precision_calibration_labs: true
+  manages_independent_procurement: false
+assigned_checklists:
+  - checklist_template_id: "ZU-CHK-ADMIN-2026"
+    version: "2026.1"
+    status: "APPROVED"

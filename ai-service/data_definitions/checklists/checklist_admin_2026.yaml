@@ -1,0 +1,79 @@
+checklist_id: "ZU-CHK-ADMIN-2026"
+title_ar: "قائمة فحص التدقيق الداخلي للدوائر الإدارية والمراكز"
+version: "2026.1"
+applicable_entity_types:
+  - "ADMINISTRATIVE_UNIT"
+  - "DEANSHIP"
+  - "SPECIALIZED_CENTER"
+  - "HEALTH_FACILITY"
+governance_status: "DOCUMENTED_IN_WORKING_DRAFT"
+items:
+  - sequence_order: 1
+    item_code: "CHK-ADM-01"
+    criteria_text_verbatim: "الهيكل التنظيمي"
+    clause_reference: "5.3"
+    is_conditional_flag: false
+    expected_evidence_hint: "الهيكل المعتمد للدائرة وتوزيع الشعب"
+
+  - sequence_order: 2
+    item_code: "CHK-ADM-02"
+    criteria_text_verbatim: "الوصف الوظيفي"
+    clause_reference: "5.3 / 7.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "بطاقات الوصف الوظيفي لجميع مسميات الدائرة"
+
+  - sequence_order: 3
+    item_code: "CHK-ADM-03"
+    criteria_text_verbatim: "السياسة التشغيلية"
+    clause_reference: "5.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "سياسة الجودة والتعليمات الإجرائية المعتمدة"
+
+  - sequence_order: 4
+    item_code: "CHK-ADM-04"
+    criteria_text_verbatim: "بيئة العمل"
+    clause_reference: "7.1.4"
+    is_conditional_flag: false
+    expected_evidence_hint: "متطلبات السلامة وبيئة المكاتب واستقبال المراجعين"
+
+  - sequence_order: 5
+    item_code: "CHK-ADM-05"
+    criteria_text_verbatim: "ضبط الوثائق"
+    clause_reference: "7.5.2 / 7.5.3"
+    is_conditional_flag: false
+    expected_evidence_hint: "قائمة الوثائق المضبوطة والنماذج المعتمدة"
+
+  - sequence_order: 6
+    item_code: "CHK-ADM-06"
+    criteria_text_verbatim: "حفظ السجلات"
+    clause_reference: "7.5.3"
+    is_conditional_flag: false
+    expected_evidence_hint: "سجلات الإيداع والملفات الرسمية والنسخ الاحتياطي"
+
+  - sequence_order: 7
+    item_code: "CHK-ADM-07"
+    criteria_text_verbatim: "التدريب"
+    clause_reference: "7.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "خطة التدريب الفني والإداري للموظفين"
+
+  - sequence_order: 8
+    item_code: "CHK-ADM-08"
+    criteria_text_verbatim: "هدف الجودة"
+    clause_reference: "6.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "أهداف الجودة السنوية القابلة للقياس"
+
+  - sequence_order: 9
+    item_code: "CHK-ADM-09"
+    criteria_text_verbatim: "الخطة الاستراتيجية"
+    clause_reference: "4.1 / 6.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "الخطة ومواءمتها مع أهداف الجامعة العامة"
+
+  - sequence_order: 10
+    item_code: "CHK-ADM-10"
+    criteria_text_verbatim: "مؤشرات الأداء"
+    clause_reference: "9.1.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "مؤشرات سرعة الإنجاز ودقة تقديم الخدمات"

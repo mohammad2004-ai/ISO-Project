@@ -1,0 +1,229 @@
+import ipaddress
+import os
+from pathlib import Path
+from typing import List, Optional
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, Field
+
+
+_DEFAULT_ROOT = Path(__file__).parent.parent.resolve()
+_ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+
+
+class ConfigurationError(ValueError):
+    """Raised when startup configuration violates safety, air-gap, or validity constraints."""
+
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    norm = raw.strip().lower()
+    if norm in ("true", "1", "yes", "on"):
+        return True
+    if norm in ("false", "0", "no", "off"):
+        return False
+    raise ConfigurationError(f"Invalid boolean environment variable {name}={raw!r}")
+
+
+def _parse_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise ConfigurationError(f"Invalid integer environment variable {name}={raw!r}") from exc
+
+
+def _parse_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError as exc:
+        raise ConfigurationError(f"Invalid float environment variable {name}={raw!r}") from exc
+
+
+def is_loopback_host(hostname: str) -> bool:
+    """Returns True strictly for local loopback hosts (localhost, 127.0.0.1, ::1)."""
+    if not hostname:
+        return False
+    cleaned = hostname.strip().strip("[]").lower()
+    if cleaned in ("localhost", "localhost."):
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
+class Settings(BaseModel):
+    """Application settings with environment variable overrides and sensible local defaults."""
+
+    # Base workspace directory
+    WORKSPACE_DIR: Path = Field(
+        default_factory=lambda: Path(os.environ.get("ZU_WORKSPACE_DIR", str(_DEFAULT_ROOT)))
+    )
+
+    # Reference assets directory inside workspace (optional at runtime)
+    REFERENCE_DIR: Path = Field(
+        default_factory=lambda: Path(os.environ.get(
+            "ZU_REFERENCE_DIR",
+            str(_DEFAULT_ROOT / "LAST DRAFTقوائم الفحص")
+        ))
+    )
+
+    # Declarative definitions directory inside workspace
+    DEFINITIONS_DIR: Path = Field(
+        default_factory=lambda: Path(os.environ.get(
+            "ZU_DEFINITIONS_DIR",
+            str(_DEFAULT_ROOT / "data_definitions")
+        ))
+    )
+
+    # Configurable external calibration directory (defaults to repo scratch calibration assets)
+    CALIBRATION_DIR: Path = Field(
+        default_factory=lambda: Path(os.environ.get(
+            "ZU_CALIBRATION_DIR",
+            str(_DEFAULT_ROOT / "data" / "scratch_calibration")
+        ))
+    )
+
+    # Local SQLite database path
+    DATABASE_PATH: Path = Field(
+        default_factory=lambda: Path(os.environ.get(
+            "ZU_DB_PATH",
+            str(_DEFAULT_ROOT / "data" / "zu_audit.db")
+        ))
+    )
+
+    # SQLite WAL mode
+    SQLITE_WAL_MODE: bool = True
+
+    # Similarity threshold for RapidFuzz candidate retrieval (0.0 to 1.0)
+    CANDIDATE_SIMILARITY_THRESHOLD: float = Field(
+        default_factory=lambda: _parse_float_env("ZU_SIMILARITY_THRESHOLD", 0.65)
+    )
+
+    # Cloud LLM / External API flag (STRICTLY DISABLED - AIR-GAPPED ONLY)
+    ENABLE_CLOUD_API: bool = Field(
+        default_factory=lambda: _parse_bool_env("ZU_ENABLE_CLOUD_API", False)
+    )
+
+    # Local HTTP Service Binding (loopback-only)
+    API_HOST: str = Field(
+        default_factory=lambda: os.environ.get("ZU_API_HOST", "127.0.0.1").strip()
+    )
+    API_PORT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_API_PORT", 8001)
+    )
+    LOG_LEVEL: str = Field(
+        default_factory=lambda: os.environ.get("ZU_LOG_LEVEL", "INFO").strip().upper()
+    )
+
+    # Local LLM / Multi-Agent Configurations
+    OLLAMA_HOST: str = Field(
+        default_factory=lambda: os.environ.get("ZU_OLLAMA_HOST", "http://localhost:11434").strip()
+    )
+    LOCAL_MODEL_NAME: str = Field(
+        default_factory=lambda: os.environ.get("ZU_LOCAL_MODEL", "qwen2.5:3b").strip()
+    )
+    FALLBACK_MODEL_NAME: str = Field(
+        default_factory=lambda: os.environ.get("ZU_FALLBACK_MODEL", "qwen2.5:1.5b").strip()
+    )
+    LOCAL_LLM_TIMEOUT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_LLM_TIMEOUT", 45)
+    )
+    MAX_CRITIC_RETRIES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_CRITIC_RETRIES", 2)
+    )
+    MULTI_AGENT_ENABLED: bool = Field(
+        default_factory=lambda: _parse_bool_env("ZU_MULTI_AGENT_ENABLED", True)
+    )
+
+
+def reload_settings_from_env() -> Settings:
+    """Instantiates fresh Settings from current process environment variables."""
+    return Settings()
+
+
+def validate_startup_configuration(
+    cfg: Optional[Settings] = None,
+    *,
+    check_definitions_dir: bool = True,
+) -> List[str]:
+    """Validates startup settings fail-closed against air-gap and service invariants.
+
+    Returns a list of non-fatal warning strings (e.g., optional reference directories
+    absent at runtime). Raises ConfigurationError on any invalid or unsafe configuration.
+    """
+    target = cfg or settings
+    warnings: List[str] = []
+
+    if target.ENABLE_CLOUD_API is not False:
+        raise ConfigurationError(
+            "Air-gap violation: ENABLE_CLOUD_API must remain False. Cloud LLM APIs are forbidden."
+        )
+
+    if not target.LOCAL_MODEL_NAME or not target.LOCAL_MODEL_NAME.strip():
+        raise ConfigurationError("LOCAL_MODEL_NAME (ZU_LOCAL_MODEL) must be non-empty.")
+
+    if not is_loopback_host(target.API_HOST):
+        raise ConfigurationError(
+            f"Unsafe API_HOST={target.API_HOST!r}: service must bind strictly to a loopback interface "
+            "(127.0.0.1, localhost, or ::1)."
+        )
+
+    if not (1 <= int(target.API_PORT) <= 65535):
+        raise ConfigurationError(
+            f"Invalid API_PORT={target.API_PORT!r}: must be an integer between 1 and 65535."
+        )
+
+    parsed_ollama = urlparse(target.OLLAMA_HOST)
+    if parsed_ollama.scheme not in ("http", "https") or not is_loopback_host(parsed_ollama.hostname or ""):
+        raise ConfigurationError(
+            f"Air-gap violation for OLLAMA_HOST={target.OLLAMA_HOST!r}: "
+            "must be a valid http(s) URL targeting a local loopback host."
+        )
+
+    if target.LOCAL_LLM_TIMEOUT <= 0:
+        raise ConfigurationError(
+            f"Invalid LOCAL_LLM_TIMEOUT={target.LOCAL_LLM_TIMEOUT}: must be > 0 seconds."
+        )
+
+    if target.MAX_CRITIC_RETRIES < 0:
+        raise ConfigurationError(
+            f"Invalid MAX_CRITIC_RETRIES={target.MAX_CRITIC_RETRIES}: must be >= 0."
+        )
+
+    if not (0.0 <= target.CANDIDATE_SIMILARITY_THRESHOLD <= 1.0):
+        raise ConfigurationError(
+            f"Invalid CANDIDATE_SIMILARITY_THRESHOLD={target.CANDIDATE_SIMILARITY_THRESHOLD}: "
+            "must be between 0.0 and 1.0."
+        )
+
+    if target.LOG_LEVEL.upper() not in _ALLOWED_LOG_LEVELS:
+        raise ConfigurationError(
+            f"Invalid LOG_LEVEL={target.LOG_LEVEL!r}: expected one of {sorted(_ALLOWED_LOG_LEVELS)}."
+        )
+
+    if check_definitions_dir and not Path(target.DEFINITIONS_DIR).exists():
+        raise ConfigurationError(
+            f"Required DEFINITIONS_DIR does not exist: {target.DEFINITIONS_DIR}"
+        )
+
+    if not Path(target.REFERENCE_DIR).exists():
+        warnings.append(
+            f"Optional REFERENCE_DIR does not exist at runtime: {target.REFERENCE_DIR} "
+            "(checklist reference-asset tests/loaders requiring external files will be unavailable unless ZU_REFERENCE_DIR is set)."
+        )
+
+    return warnings
+
+
+settings = Settings()
+
+

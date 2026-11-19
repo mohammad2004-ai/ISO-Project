@@ -1,0 +1,1049 @@
+"""FastAPI HTTP Service Boundary for ZU-AuditIntel Multi-Agent System.
+
+Exposes clean JSON endpoints on loopback for ZU-ISO-System (.NET) integration
+without direct subprocess/script hacks. All AI outputs remain advisory drafts
+subject to Quality Manager / Auditor review.
+"""
+import argparse
+import base64
+import binascii
+from datetime import datetime, timezone
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+from typing import Any, Dict, List, Optional
+import uuid
+
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
+import uvicorn
+
+from config.logging_config import logger
+from config.settings import (
+    ConfigurationError,
+    Settings,
+    reload_settings_from_env,
+    settings,
+    validate_startup_configuration,
+)
+from src.agents.audit_graph import create_sqlite_checkpointer
+from src.agents.inference.local_engine import LocalInferenceEngine
+from src.agents.orchestrator import LeadOrchestratorAgent
+from src.agents.protocols import AgentRole, AgentStatus, AgentTraceEntry, CriticVerdict
+from src.core.exceptions import IngestionError, OfficeLockFileIgnoredError
+from src.core.models import (
+    ApplicableCriterion,
+    AuditFinding,
+    AuditSession,
+    DossierDocument,
+    DossierManifest,
+    EpistemicBreakdown,
+    SourceLocator,
+)
+from src.core.normalization import normalize_arabic_for_search
+from src.core.state_types import (
+    ApplicabilityStatus,
+    AuditConclusionCategory,
+    DocumentRole,
+    HumanReviewState,
+    IntakeExtractionStatus,
+)
+from src.ingestion.docx_parser import parse_docx_file
+from src.ingestion.pdf_parser import parse_pdf_file
+from src.storage.database import DatabaseManager
+from src.storage.repository import AuditRepository
+
+_MAX_EVIDENCE_PAYLOAD_BYTES = 25 * 1024 * 1024
+
+
+class EvidenceInputPayload(BaseModel):
+    """Evidence snippet / file bytes supplied by the calling backend."""
+    document_id: str
+    document_code: Optional[str] = None
+    original_filename: str
+    sha256_hash: str = Field(default_factory=lambda: "0" * 64)
+    page_number: int = 1
+    paragraph_index: Optional[int] = 1
+    text: str = ""
+    document_role: DocumentRole = DocumentRole.AUDIT_EVIDENCE
+    evidence_version_id: Optional[str] = None
+    version_number: Optional[int] = None
+    evidence_document_id: Optional[str] = None
+    mime_type: Optional[str] = None
+    content_base64: Optional[str] = None
+    source_extraction_note: Optional[str] = None
+
+
+class CriterionInputPayload(BaseModel):
+    """Single ISO requirement / audit checklist item to evaluate."""
+    criterion_id: str
+    template_id: str = "ZU-ISO-V1"
+    sequence_order: int = 1
+    item_code: str
+    criteria_text: str
+    clause_reference: str
+    applicability_status: ApplicabilityStatus = ApplicabilityStatus.APPLICABLE
+    applicability_justification: Optional[str] = None
+    is_conditional_flag: bool = False
+    iso_requirement_id: Optional[str] = None
+    clause_number: Optional[str] = None
+    expected_evidence_hint: Optional[str] = None
+
+    @field_validator("criterion_id", "item_code", "criteria_text", "clause_reference")
+    @classmethod
+    def _non_empty_text(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("Field must be a non-empty string.")
+        return value
+
+
+class AnalyzeItemRequest(BaseModel):
+    """Request to evaluate a single ISO criterion against supplied evidence."""
+    session_id: str = Field(default_factory=lambda: f"SESS-{uuid.uuid4().hex[:8]}")
+    correlation_id: Optional[str] = None
+    criterion: CriterionInputPayload
+    evidences: List[EvidenceInputPayload] = Field(default_factory=list)
+    model_override: Optional[str] = None
+    persist_session: bool = False
+
+    @field_validator("session_id")
+    @classmethod
+    def _non_empty_session(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("session_id must be non-empty.")
+        return value.strip()
+
+
+class AnalyzeAuditRequest(BaseModel):
+    """Batch request to evaluate multiple ISO criteria for an audit."""
+    session_id: str = Field(default_factory=lambda: f"SESS-{uuid.uuid4().hex[:8]}")
+    audit_id: Optional[str] = None
+    correlation_id: Optional[str] = None
+    entity_code: str = "HEALTH_CENTER"
+    standard_code: Optional[str] = None
+    scope_snapshot_sha256: Optional[str] = None
+    evidence_version_ids: List[str] = Field(default_factory=list)
+    items: List[CriterionInputPayload] = Field(default_factory=list)
+    evidences: List[EvidenceInputPayload] = Field(default_factory=list)
+    model_override: Optional[str] = None
+    persist_session: bool = True
+
+    @field_validator("session_id", "entity_code")
+    @classmethod
+    def _non_empty_identifiers(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("Identifier must be non-empty.")
+        return value.strip()
+
+
+class TraceSummaryDto(BaseModel):
+    trace_id: str
+    criterion_id: str
+    agent_role: str
+    status: str
+    model_name: Optional[str] = None
+    execution_time_ms: float
+    input_summary: str
+    output_summary: str
+    critic_verdict: Optional[str] = None
+    critic_notes: Optional[str] = None
+
+
+class AnalyzeItemResponse(BaseModel):
+    session_id: str
+    correlation_id: Optional[str] = None
+    advisory_only: bool = True
+    advisory_notice: str = (
+        "مخرجات النظام استشارية فقط؛ الصلاحية النهائية لاعتماد نتائج التدقيق محفوظة لمدقق الجودة البشري."
+    )
+    degraded_mode: bool = False
+    used_llm_inference: bool = False
+    execution_status: str = "DEGRADED_NO_LLM"
+    used_model_names: List[str] = Field(default_factory=list)
+    finding: AuditFinding
+    epistemic_summary: Optional[EpistemicBreakdown] = None
+    agent_errors_count: int = 0
+    agent_errors: List[str] = Field(default_factory=list)
+    extraction_warnings: List[str] = Field(default_factory=list)
+    traces: List[TraceSummaryDto] = Field(default_factory=list)
+
+
+class AnalyzeAuditResponse(BaseModel):
+    session_id: str
+    audit_id: Optional[str] = None
+    correlation_id: Optional[str] = None
+    entity_code: str
+    standard_code: Optional[str] = None
+    scope_snapshot_sha256: Optional[str] = None
+    advisory_only: bool = True
+    advisory_notice: str = (
+        "مخرجات النظام استشارية فقط؛ الصلاحية النهائية لاعتماد نتائج التدقيق محفوظة لمدقق الجودة البشري."
+    )
+    degraded_mode: bool = False
+    used_llm_inference: bool = False
+    execution_status: str = "DEGRADED_NO_LLM"
+    used_model_names: List[str] = Field(default_factory=list)
+    findings_count: int
+    summary_by_category: Dict[str, int] = Field(default_factory=dict)
+    findings: List[AuditFinding] = Field(default_factory=list)
+    epistemic_summary: Optional[EpistemicBreakdown] = None
+    agent_errors_count: int = 0
+    agent_errors: List[str] = Field(default_factory=list)
+    evaluated_evidence_version_ids: List[str] = Field(default_factory=list)
+    extraction_warnings: List[str] = Field(default_factory=list)
+    traces_count: int
+    traces: List[TraceSummaryDto] = Field(default_factory=list)
+    generated_at_utc: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class HealthResponse(BaseModel):
+    status: str
+    correlation_id: Optional[str] = None
+    process_healthy: bool = True
+    service_ready: bool = True
+    inference_ready: bool = False
+    advisory_only: bool = True
+    air_gapped: bool = True
+    multi_agent_enabled: bool
+    configured_model: str
+    ollama_host: str
+    ollama_connected: bool
+    ollama_model_ready: bool
+    available_models: List[str] = Field(default_factory=list)
+    configuration_warnings: List[str] = Field(default_factory=list)
+    error_message: Optional[str] = None
+
+
+class ReadinessResponse(BaseModel):
+    status: str
+    correlation_id: Optional[str] = None
+    service_ready: bool
+    db_ready: bool
+    inference_ready: bool
+    configured_model: str
+    ollama_host: str
+    available_models: List[str] = Field(default_factory=list)
+    configuration_warnings: List[str] = Field(default_factory=list)
+    error_message: Optional[str] = None
+
+
+_TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log"}
+
+
+def _decode_and_extract_evidence_bytes(
+    session_id: str,
+    ev: EvidenceInputPayload,
+    max_payload_bytes: int,
+) -> tuple[DossierDocument, List[SourceLocator], List[str]]:
+    """Decodes base64 evidence bytes safely, verifies SHA-256, and extracts locators."""
+    try:
+        raw_bytes = base64.b64decode(ev.content_base64 or "", validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Malformed base64 content for evidence '{ev.original_filename}': {exc}",
+        ) from exc
+
+    if len(raw_bytes) > max_payload_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Evidence '{ev.original_filename}' exceeds maximum payload size ({max_payload_bytes} bytes).",
+        )
+
+    actual_sha = hashlib.sha256(raw_bytes).hexdigest().lower()
+    expected_sha = (ev.sha256_hash or "").strip().lower()
+    if expected_sha and expected_sha != ("0" * 64) and expected_sha != actual_sha:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"SHA-256 mismatch for evidence '{ev.original_filename}': "
+                f"expected={expected_sha}, actual={actual_sha}"
+            ),
+        )
+
+    safe_name = Path(ev.original_filename or "").name or f"{ev.document_id}.bin"
+    ext = Path(safe_name).suffix.lower()
+    mime = (ev.mime_type or "").lower()
+    warnings: List[str] = []
+
+    if not ext and "pdf" in mime:
+        ext = ".pdf"
+        safe_name = f"{safe_name}.pdf"
+    elif not ext and "wordprocessingml" in mime:
+        ext = ".docx"
+        safe_name = f"{safe_name}.docx"
+
+    doc_type = ext.lstrip(".").upper()[:10] if ext else "BIN"
+    if not raw_bytes:
+        warnings.append(f"الملف '{safe_name}' فارغ (0 بايت).")
+        return (
+            DossierDocument(
+                document_id=ev.document_id,
+                session_id=session_id,
+                file_path=f"api-evidence/{safe_name}",
+                relative_path=safe_name,
+                original_filename=safe_name,
+                file_type=doc_type,
+                file_size_bytes=0,
+                file_hash_sha256=actual_sha,
+                intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                ocr_status_message="Empty file payload (0 bytes).",
+                document_role=ev.document_role,
+            ),
+            [],
+            warnings,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="zu_audit_ev_") as tmp_dir:
+        tmp_path = Path(tmp_dir) / safe_name
+        tmp_path.write_bytes(raw_bytes)
+
+        if ext == ".pdf" or "application/pdf" in mime:
+            try:
+                locators, page_count, total_blocks, _, intake_status, rationale = parse_pdf_file(
+                    tmp_path,
+                    document_id=ev.document_id,
+                )
+            except (IngestionError, Exception) as exc:
+                warnings.append(f"تعذر تحليل ملف PDF '{safe_name}': {exc}")
+                return (
+                    DossierDocument(
+                        document_id=ev.document_id,
+                        session_id=session_id,
+                        file_path=f"api-evidence/{safe_name}",
+                        relative_path=safe_name,
+                        original_filename=safe_name,
+                        file_type="PDF",
+                        file_size_bytes=len(raw_bytes),
+                        file_hash_sha256=actual_sha,
+                        intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                        ocr_status_message=str(exc),
+                        document_role=ev.document_role,
+                    ),
+                    [],
+                    warnings,
+                )
+
+            if intake_status == IntakeExtractionStatus.OCR_REQUIRED:
+                warnings.append(f"ملف PDF '{safe_name}' ممسوح ضوئياً ويحتاج OCR: {rationale}")
+            return (
+                DossierDocument(
+                    document_id=ev.document_id,
+                    session_id=session_id,
+                    file_path=f"api-evidence/{safe_name}",
+                    relative_path=safe_name,
+                    original_filename=safe_name,
+                    file_type="PDF",
+                    file_size_bytes=len(raw_bytes),
+                    file_hash_sha256=actual_sha,
+                    intake_status=intake_status,
+                    page_count=page_count,
+                    paragraph_count=total_blocks,
+                    ocr_status_message=rationale,
+                    document_role=ev.document_role,
+                ),
+                locators,
+                warnings,
+            )
+
+        if ext == ".docx" or "wordprocessingml" in mime:
+            try:
+                locators, table_count, paragraph_count, _ = parse_docx_file(
+                    tmp_path,
+                    document_id=ev.document_id,
+                )
+            except (IngestionError, OfficeLockFileIgnoredError, Exception) as exc:
+                warnings.append(f"تعذر تحليل ملف DOCX '{safe_name}': {exc}")
+                return (
+                    DossierDocument(
+                        document_id=ev.document_id,
+                        session_id=session_id,
+                        file_path=f"api-evidence/{safe_name}",
+                        relative_path=safe_name,
+                        original_filename=safe_name,
+                        file_type="DOCX",
+                        file_size_bytes=len(raw_bytes),
+                        file_hash_sha256=actual_sha,
+                        intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                        ocr_status_message=str(exc),
+                        document_role=ev.document_role,
+                    ),
+                    [],
+                    warnings,
+                )
+
+            return (
+                DossierDocument(
+                    document_id=ev.document_id,
+                    session_id=session_id,
+                    file_path=f"api-evidence/{safe_name}",
+                    relative_path=safe_name,
+                    original_filename=safe_name,
+                    file_type="DOCX",
+                    file_size_bytes=len(raw_bytes),
+                    file_hash_sha256=actual_sha,
+                    intake_status=IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED,
+                    page_count=1,
+                    table_count=table_count,
+                    paragraph_count=paragraph_count,
+                    document_role=ev.document_role,
+                ),
+                locators,
+                warnings,
+            )
+
+        if ext in _TEXT_EXTENSIONS or mime.startswith("text/"):
+            decoded_text = raw_bytes.decode("utf-8", errors="replace")
+            locators: List[SourceLocator] = []
+            for p_idx, line in enumerate(decoded_text.splitlines(), start=1):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                locators.append(
+                    SourceLocator(
+                        document_id=ev.document_id,
+                        original_filename=safe_name,
+                        file_hash_sha256=actual_sha,
+                        page_number=1,
+                        paragraph_index=p_idx,
+                        verbatim_text=stripped,
+                        normalized_text=normalize_arabic_for_search(stripped),
+                    )
+                )
+            return (
+                DossierDocument(
+                    document_id=ev.document_id,
+                    session_id=session_id,
+                    file_path=f"api-evidence/{safe_name}",
+                    relative_path=safe_name,
+                    original_filename=safe_name,
+                    file_type=doc_type,
+                    file_size_bytes=len(raw_bytes),
+                    file_hash_sha256=actual_sha,
+                    intake_status=(
+                        IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED
+                        if locators
+                        else IntakeExtractionStatus.EXTRACTION_FAILED
+                    ),
+                    page_count=1,
+                    paragraph_count=len(locators),
+                    ocr_status_message=None if locators else "No readable text lines extracted.",
+                    document_role=ev.document_role,
+                ),
+                locators,
+                warnings,
+            )
+
+    warnings.append(f"تنسيق الملف '{safe_name}' غير مدعوم للاستخراج التلقائي دون اختلاق.")
+    return (
+        DossierDocument(
+            document_id=ev.document_id,
+            session_id=session_id,
+            file_path=f"api-evidence/{safe_name}",
+            relative_path=safe_name,
+            original_filename=safe_name,
+            file_type=doc_type,
+            file_size_bytes=len(raw_bytes),
+            file_hash_sha256=actual_sha,
+            intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+            ocr_status_message=f"Unsupported evidence binary format ({ext or mime or 'unknown'}).",
+            document_role=ev.document_role,
+        ),
+        [],
+        warnings,
+    )
+
+
+def _build_manifest_and_locators(
+    session_id: str,
+    evidences: List[EvidenceInputPayload],
+    max_payload_bytes: int = _MAX_EVIDENCE_PAYLOAD_BYTES,
+) -> tuple[DossierManifest, List[SourceLocator], List[str], List[str]]:
+    docs: Dict[str, DossierDocument] = {}
+    locators: List[SourceLocator] = []
+    evaluated_version_ids: List[str] = []
+    extraction_warnings: List[str] = []
+
+    for idx, ev in enumerate(evidences, start=1):
+        if ev.evidence_version_id and ev.evidence_version_id not in evaluated_version_ids:
+            evaluated_version_ids.append(ev.evidence_version_id)
+
+        if ev.content_base64 is not None:
+            doc, extracted_locs, warnings = _decode_and_extract_evidence_bytes(
+                session_id=session_id,
+                ev=ev,
+                max_payload_bytes=max_payload_bytes,
+            )
+            docs[ev.document_id] = doc
+            locators.extend(extracted_locs)
+            extraction_warnings.extend(warnings)
+            if extracted_locs or not (ev.text or "").strip():
+                continue
+
+        clean_text = (ev.text or "").strip()
+        if not clean_text:
+            if ev.source_extraction_note:
+                extraction_warnings.append(f"{ev.original_filename}: {ev.source_extraction_note}")
+            continue
+
+        file_hash = ev.sha256_hash or hashlib.sha256(ev.document_id.encode("utf-8")).hexdigest()
+        if ev.document_id not in docs:
+            ext = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "PDF"
+            docs[ev.document_id] = DossierDocument(
+                document_id=ev.document_id,
+                session_id=session_id,
+                file_path=f"api-evidence/{ev.original_filename}",
+                relative_path=ev.original_filename,
+                original_filename=ev.original_filename,
+                file_type=ext[:10],
+                file_size_bytes=max(1, len(clean_text.encode("utf-8"))),
+                file_hash_sha256=file_hash,
+                intake_status=IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED,
+                document_role=ev.document_role,
+            )
+
+        locators.append(
+            SourceLocator(
+                document_id=ev.document_id,
+                original_filename=ev.original_filename,
+                file_hash_sha256=file_hash,
+                page_number=max(1, ev.page_number),
+                paragraph_index=ev.paragraph_index if ev.paragraph_index is not None else idx,
+                verbatim_text=clean_text,
+                normalized_text=normalize_arabic_for_search(clean_text),
+            )
+        )
+
+    doc_list = list(docs.values())
+    manifest_seed = "|".join(sorted(f"{d.document_id}:{d.file_hash_sha256}" for d in doc_list))
+    manifest_hash = hashlib.sha256(manifest_seed.encode("utf-8")).hexdigest()
+    manifest = DossierManifest(
+        manifest_id=f"MAN-{uuid.uuid4().hex[:8]}",
+        session_id=session_id,
+        total_documents=len(doc_list),
+        manifest_hash_sha256=manifest_hash,
+        documents=doc_list,
+    )
+    return manifest, locators, evaluated_version_ids, extraction_warnings
+
+
+def _to_criterion(payload: CriterionInputPayload) -> ApplicableCriterion:
+    is_cond = payload.is_conditional_flag or ("**" in payload.criteria_text)
+    return ApplicableCriterion(
+        criterion_id=payload.criterion_id,
+        template_id=payload.template_id,
+        sequence_order=payload.sequence_order,
+        item_code=payload.item_code,
+        criteria_text_verbatim=payload.criteria_text,
+        criteria_text_normalized=normalize_arabic_for_search(payload.criteria_text),
+        clause_reference=payload.clause_reference,
+        expected_evidence_hint=payload.expected_evidence_hint,
+        applicability_status=payload.applicability_status,
+        applicability_justification=payload.applicability_justification,
+        is_conditional_flag=is_cond,
+    )
+
+
+def _is_non_llm_model(model_name: Optional[str]) -> bool:
+    if not model_name:
+        return True
+    upper = model_name.upper()
+    return (
+        "RULE_GUARD" in upper
+        or "DETERMINISTIC" in upper
+        or "AGENT_ERROR" in upper
+    )
+
+
+def _summarize_traces(
+    traces: List[AgentTraceEntry],
+    agent_errors: Optional[List[str]] = None,
+) -> tuple[List[TraceSummaryDto], List[str], bool, bool, str]:
+    dtos: List[TraceSummaryDto] = []
+    models: List[str] = []
+    used_llm_inference = False
+    has_error = bool(agent_errors)
+    llm_roles = {
+        AgentRole.EVIDENCE_ANALYSIS,
+        AgentRole.COMPLIANCE_GAP,
+        AgentRole.VERIFICATION_CRITIC,
+    }
+    has_llm_fallback = False
+
+    for t in traces:
+        if t.model_name and t.model_name not in models:
+            models.append(t.model_name)
+        if t.status == AgentStatus.ERROR or (t.model_name and "AGENT_ERROR" in t.model_name.upper()):
+            has_error = True
+        if t.status in (AgentStatus.DEGRADED_NO_LLM, AgentStatus.ERROR):
+            if t.agent_role in llm_roles:
+                has_llm_fallback = True
+        elif t.agent_role == AgentRole.COMPLIANCE_GAP and _is_non_llm_model(t.model_name):
+            # ComplianceGapAnalysisAgent fell back to deterministic rules instead of local LLM
+            has_llm_fallback = True
+        elif t.agent_role in llm_roles and t.status == AgentStatus.SUCCESS and not _is_non_llm_model(t.model_name):
+            used_llm_inference = True
+
+        dtos.append(
+            TraceSummaryDto(
+                trace_id=t.trace_id,
+                criterion_id=t.criterion_id,
+                agent_role=t.agent_role.value,
+                status=t.status.value,
+                model_name=t.model_name,
+                execution_time_ms=t.execution_time_ms,
+                input_summary=t.input_summary,
+                output_summary=t.output_summary,
+                critic_verdict=t.critic_verdict.value if t.critic_verdict else None,
+                critic_notes=t.critic_notes,
+            )
+        )
+
+    if has_error:
+        execution_status = "AGENT_ERROR"
+        degraded = True
+    elif used_llm_inference and not has_llm_fallback:
+        execution_status = "COMPLETED_WITH_LLM"
+        degraded = False
+    else:
+        execution_status = "DEGRADED_NO_LLM"
+        degraded = True
+
+    return dtos, models, degraded, used_llm_inference, execution_status
+
+
+def _aggregate_epistemic(findings: List[AuditFinding]) -> EpistemicBreakdown:
+    def _dedup(items: List[str]) -> List[str]:
+        seen = set()
+        out = []
+        for item in items:
+            if item and item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
+
+    verified: List[str] = []
+    unsupported: List[str] = []
+    uncertain: List[str] = []
+    errors: List[str] = []
+    for f in findings:
+        eb = f.epistemic_breakdown
+        if not eb:
+            continue
+        verified.extend(eb.verified_facts)
+        unsupported.extend(eb.unsupported_claims)
+        uncertain.extend(eb.uncertainties)
+        errors.extend(eb.agent_errors)
+    return EpistemicBreakdown(
+        verified_facts=_dedup(verified),
+        unsupported_claims=_dedup(unsupported),
+        uncertainties=_dedup(uncertain),
+        agent_errors=_dedup(errors),
+    )
+
+
+def _ensure_session_persisted(
+    repository: AuditRepository,
+    session_id: str,
+    entity_code: str,
+    manifest: DossierManifest,
+    locators: List[SourceLocator],
+) -> None:
+    session = AuditSession(
+        session_id=session_id,
+        entity_id=entity_code,
+        checklist_id="ZU-CHK-ADMIN-2026",
+        checklist_version="1.0",
+        standard_id="ISO21001",
+        standard_edition="2025",
+        dossier_manifest_id=manifest.manifest_id,
+        status="IN_REVIEW",
+    )
+    repository.save_audit_session(session)
+    repository.save_dossier_manifest(manifest, locators)
+
+
+def create_app(
+    repository: Optional[AuditRepository] = None,
+    checkpoint_db_path: Optional[str] = None,
+    config: Optional[Settings] = None,
+) -> FastAPI:
+    """Creates a configured FastAPI application instance after validating startup invariants."""
+    active_config = config or settings
+    config_warnings = validate_startup_configuration(active_config, check_definitions_dir=True)
+    for warn in config_warnings:
+        logger.warning(f"[FastAPI:Startup] {warn}")
+
+    app = FastAPI(
+        title="ZU-AuditIntel Multi-Agent API",
+        version="1.0.0",
+        description="Local air-gapped LangGraph multi-agent compliance analysis service for ZU-ISO-System.",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5000", "http://127.0.0.1:5000"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
+        expose_headers=["X-Correlation-ID"],
+    )
+
+    @app.middleware("http")
+    async def _correlation_id_middleware(http_request: Request, call_next):
+        incoming = (http_request.headers.get("X-Correlation-ID") or "").strip()[:128]
+        corr_id = incoming or f"CORR-{uuid.uuid4().hex[:12]}"
+        http_request.state.correlation_id = corr_id
+        response = await call_next(http_request)
+        effective_corr = getattr(http_request.state, "correlation_id", corr_id)
+        response.headers["X-Correlation-ID"] = effective_corr
+        return response
+
+    def _get_repository() -> AuditRepository:
+        if repository is not None:
+            return repository
+        db_mgr = DatabaseManager(db_path=active_config.DATABASE_PATH)
+        return AuditRepository(manager=db_mgr)
+
+    def _build_orchestrator(
+        model_override: Optional[str] = None,
+        *,
+        persist_session: bool = True,
+    ) -> LeadOrchestratorAgent:
+        active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
+        if not active_model or not active_model.strip():
+            raise HTTPException(status_code=422, detail="model_override / LOCAL_MODEL_NAME must be non-empty.")
+        ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
+        engine = LocalInferenceEngine(model_name=active_model.strip(), host=ollama_host)
+        repo = _get_repository() if persist_session else None
+        checkpointer = create_sqlite_checkpointer(db_path=checkpoint_db_path)
+        return LeadOrchestratorAgent(
+            repository=repo,
+            inference_engine=engine,
+            checkpointer=checkpointer,
+            max_retries=active_config.MAX_CRITIC_RETRIES,
+            persist_traces=persist_session,
+        )
+
+    @app.get("/health", response_model=HealthResponse)
+    def health_check(
+        http_request: Request,
+        model_override: Optional[str] = None,
+    ) -> HealthResponse:
+        corr_id = getattr(http_request.state, "correlation_id", None)
+        active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
+        # Also honor monkeypatched settings.OLLAMA_HOST in tests or active_config override
+        ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
+        engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
+        health = engine.check_health(force_refresh=True)
+        inference_ready = bool(health.is_connected and health.is_model_ready)
+        return HealthResponse(
+            status="healthy",
+            correlation_id=corr_id,
+            process_healthy=True,
+            service_ready=True,
+            inference_ready=inference_ready,
+            advisory_only=True,
+            air_gapped=(active_config.ENABLE_CLOUD_API is False),
+            multi_agent_enabled=active_config.MULTI_AGENT_ENABLED,
+            configured_model=active_model,
+            ollama_host=health.host,
+            ollama_connected=health.is_connected,
+            ollama_model_ready=health.is_model_ready,
+            available_models=health.available_models,
+            configuration_warnings=config_warnings,
+            error_message=health.error_message,
+        )
+
+    @app.get("/ready", response_model=ReadinessResponse)
+    def readiness_check(
+        http_request: Request,
+        require_inference: bool = False,
+        model_override: Optional[str] = None,
+    ) -> ReadinessResponse:
+        corr_id = getattr(http_request.state, "correlation_id", None)
+        try:
+            runtime_warnings = validate_startup_configuration(active_config, check_definitions_dir=True)
+        except ConfigurationError as exc:
+            raise HTTPException(status_code=503, detail=f"Configuration invalid: {exc}") from exc
+
+        db_ready = False
+        try:
+            repo = _get_repository()
+            with repo.db.get_connection() as conn:
+                conn.execute("SELECT 1;").fetchone()
+            db_ready = True
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Local SQLite repository unavailable: {exc}") from exc
+
+        active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
+        ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
+        engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
+        health = engine.check_health(force_refresh=True)
+        inference_ready = bool(health.is_connected and health.is_model_ready)
+
+        if require_inference and not inference_ready:
+            raise HTTPException(
+                status_code=503,
+                detail=health.error_message or f"Configured Ollama model '{active_model}' is not ready.",
+            )
+
+        return ReadinessResponse(
+            status="ready" if inference_ready else "degraded_no_inference",
+            correlation_id=corr_id,
+            service_ready=db_ready,
+            db_ready=db_ready,
+            inference_ready=inference_ready,
+            configured_model=active_model,
+            ollama_host=health.host,
+            available_models=health.available_models,
+            configuration_warnings=runtime_warnings,
+            error_message=health.error_message,
+        )
+
+    @app.post("/api/v1/analyze-item", response_model=AnalyzeItemResponse)
+    def analyze_item(
+        request: AnalyzeItemRequest,
+        http_request: Request,
+        x_correlation_id: Optional[str] = Header(default=None, alias="X-Correlation-ID"),
+    ) -> AnalyzeItemResponse:
+        corr_id = (
+            (x_correlation_id or "").strip()[:128]
+            or (request.correlation_id or "").strip()[:128]
+            or getattr(http_request.state, "correlation_id", None)
+            or f"CORR-{uuid.uuid4().hex[:12]}"
+        )
+        http_request.state.correlation_id = corr_id
+
+        orchestrator = _build_orchestrator(
+            request.model_override,
+            persist_session=request.persist_session,
+        )
+        manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
+            request.session_id,
+            request.evidences,
+        )
+        criterion = _to_criterion(request.criterion)
+
+        if request.persist_session:
+            _ensure_session_persisted(
+                orchestrator.repository,
+                request.session_id,
+                "HEALTH_CENTER",
+                manifest,
+                locators,
+            )
+
+        finding, traces = orchestrator.orchestrate_item(
+            session_id=request.session_id,
+            criterion=criterion,
+            dossier_manifest=manifest,
+            all_locators=locators,
+            thread_id=f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}",
+        )
+
+        if request.persist_session:
+            orchestrator.repository.save_audit_findings([finding])
+            orchestrator.repository.save_agent_traces(traces)
+
+        epistemic_summary = _aggregate_epistemic([finding])
+        trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+            traces,
+            epistemic_summary.agent_errors,
+        )
+        logger.info(
+            f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
+            f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
+        )
+        return AnalyzeItemResponse(
+            session_id=request.session_id,
+            correlation_id=corr_id,
+            advisory_only=True,
+            degraded_mode=degraded,
+            used_llm_inference=used_llm,
+            execution_status=exec_status,
+            used_model_names=used_models,
+            finding=finding,
+            epistemic_summary=epistemic_summary,
+            agent_errors_count=len(epistemic_summary.agent_errors),
+            agent_errors=epistemic_summary.agent_errors,
+            extraction_warnings=extraction_warnings,
+            traces=trace_dtos,
+        )
+
+    @app.post("/api/v1/analyze-audit", response_model=AnalyzeAuditResponse)
+    def analyze_audit(
+        request: AnalyzeAuditRequest,
+        http_request: Request,
+        x_correlation_id: Optional[str] = Header(default=None, alias="X-Correlation-ID"),
+    ) -> AnalyzeAuditResponse:
+        corr_id = (
+            (x_correlation_id or "").strip()[:128]
+            or (request.correlation_id or "").strip()[:128]
+            or getattr(http_request.state, "correlation_id", None)
+            or f"CORR-{uuid.uuid4().hex[:12]}"
+        )
+        http_request.state.correlation_id = corr_id
+
+        if not request.items:
+            raise HTTPException(status_code=422, detail="At least one checklist item is required.")
+
+        orchestrator = _build_orchestrator(
+            request.model_override,
+            persist_session=request.persist_session,
+        )
+        manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
+            request.session_id,
+            request.evidences,
+        )
+        for ev_ver in request.evidence_version_ids:
+            if ev_ver and ev_ver not in evaluated_version_ids:
+                evaluated_version_ids.append(ev_ver)
+
+        if request.persist_session:
+            _ensure_session_persisted(
+                orchestrator.repository,
+                request.session_id,
+                request.entity_code,
+                manifest,
+                locators,
+            )
+
+        findings: List[AuditFinding] = []
+        all_traces: List[AgentTraceEntry] = []
+        batch_run_id = uuid.uuid4().hex[:6]
+
+        for item in request.items:
+            criterion = _to_criterion(item)
+            try:
+                finding, item_traces = orchestrator.orchestrate_item(
+                    session_id=request.session_id,
+                    criterion=criterion,
+                    dossier_manifest=manifest,
+                    all_locators=locators,
+                    thread_id=f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}",
+                )
+                findings.append(finding)
+                all_traces.extend(item_traces)
+            except Exception as exc:
+                err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
+                logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
+                all_traces.append(
+                    AgentTraceEntry(
+                        session_id=request.session_id,
+                        criterion_id=criterion.criterion_id,
+                        agent_role=AgentRole.LEAD_ORCHESTRATOR,
+                        status=AgentStatus.ERROR,
+                        model_name="AGENT_ERROR_GUARD",
+                        execution_time_ms=0.0,
+                        input_summary=f"Criterion: {criterion.item_code}",
+                        output_summary=err_msg[:300],
+                        critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
+                        critic_notes=err_msg,
+                    )
+                )
+                findings.append(
+                    AuditFinding(
+                        finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
+                        session_id=request.session_id,
+                        criterion_id=criterion.criterion_id,
+                        item_code=criterion.item_code,
+                        criteria_text=criterion.criteria_text_verbatim,
+                        clause_reference=criterion.clause_reference,
+                        conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
+                        summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
+                        review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
+                        advisory_only=True,
+                        epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                    )
+                )
+
+        if request.persist_session:
+            orchestrator.repository.save_audit_findings(findings)
+            orchestrator.repository.save_agent_traces(all_traces)
+
+        summary_counts: Dict[str, int] = {}
+        for f in findings:
+            key = f.conclusion_category.value
+            summary_counts[key] = summary_counts.get(key, 0) + 1
+
+        epistemic_summary = _aggregate_epistemic(findings)
+        trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+            all_traces,
+            epistemic_summary.agent_errors,
+        )
+        logger.info(
+            f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
+            f"entity={request.entity_code} items={len(findings)} status={exec_status} "
+            f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
+            f"warnings={len(extraction_warnings)}"
+        )
+
+        return AnalyzeAuditResponse(
+            session_id=request.session_id,
+            audit_id=request.audit_id,
+            correlation_id=corr_id,
+            entity_code=request.entity_code,
+            standard_code=request.standard_code,
+            scope_snapshot_sha256=request.scope_snapshot_sha256,
+            advisory_only=True,
+            degraded_mode=degraded,
+            used_llm_inference=used_llm,
+            execution_status=exec_status,
+            used_model_names=used_models,
+            findings_count=len(findings),
+            summary_by_category=summary_counts,
+            findings=findings,
+            epistemic_summary=epistemic_summary,
+            agent_errors_count=len(epistemic_summary.agent_errors),
+            agent_errors=epistemic_summary.agent_errors,
+            evaluated_evidence_version_ids=evaluated_version_ids,
+            extraction_warnings=extraction_warnings,
+            traces_count=len(trace_dtos),
+            traces=trace_dtos,
+        )
+
+    return app
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Validated loopback startup entrypoint for the ZU-AuditIntel FastAPI service."""
+    parser = argparse.ArgumentParser(description="ZU-AuditIntel Local Multi-Agent FastAPI Service")
+    parser.add_argument("--host", default=None, help="Loopback host to bind (default: ZU_API_HOST / 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=None, help="Port to bind (default: ZU_API_PORT / 8001)")
+    parser.add_argument("--check-config", action="store_true", help="Validate startup configuration and exit")
+    args = parser.parse_args(argv)
+
+    cfg = reload_settings_from_env()
+    if args.host is not None:
+        cfg = cfg.model_copy(update={"API_HOST": args.host})
+    if args.port is not None:
+        cfg = cfg.model_copy(update={"API_PORT": args.port})
+
+    try:
+        warnings = validate_startup_configuration(cfg, check_definitions_dir=True)
+    except ConfigurationError as exc:
+        logger.error(f"[Startup] Configuration validation failed: {exc}")
+        return 2
+
+    for warn in warnings:
+        logger.warning(f"[Startup] {warn}")
+
+    if args.check_config:
+        logger.info(
+            f"[Startup] Configuration OK (host={cfg.API_HOST}, port={cfg.API_PORT}, "
+            f"ollama={cfg.OLLAMA_HOST}, model={cfg.LOCAL_MODEL_NAME})"
+        )
+        return 0
+
+    application = create_app(config=cfg)
+    uvicorn.run(
+        application,
+        host=cfg.API_HOST,
+        port=cfg.API_PORT,
+        log_level=cfg.LOG_LEVEL.lower(),
+    )
+    return 0
+
+
+app = create_app()

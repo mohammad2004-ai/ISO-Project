@@ -1,0 +1,20 @@
+entity_id: "ZU-ENT-IT"
+name_ar: "كلية تكنولوجيا المعلومات"
+name_en: "Faculty of Information Technology"
+entity_type: "ACADEMIC_FACULTY"
+parent_id: "ZU-ROOT"
+is_active: true
+operational_profile:
+  manages_academic_curricula: true
+  conducts_student_surveys: true
+  operates_teaching_laboratories: true
+  operates_clinical_or_medical_facilities: false
+  operates_high_precision_calibration_labs: false
+  manages_independent_procurement: false
+assigned_checklists:
+  - checklist_template_id: "ZU-CHK-COLLEGE-2026"
+    version: "2026.1"
+    status: "APPROVED"
+  - checklist_template_id: "ZU-CHK-WEBSITE-2026"
+    version: "2026.1"
+    status: "APPROVED"

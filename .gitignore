@@ -21,6 +21,12 @@ jspm_packages/
 .yarn/
 .vite/
 .vitest-cache/
+**/.venv/
+**/venv/
+**/env/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
 
 # 3. Frontend Build Outputs
 **/dist/

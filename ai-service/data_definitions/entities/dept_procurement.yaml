@@ -1,0 +1,17 @@
+entity_id: "ZU-ENT-PROC"
+name_ar: "دائرة اللوازم والمشتريات"
+name_en: "Department of Supplies and Procurement"
+entity_type: "ADMINISTRATIVE_UNIT"
+parent_id: "ZU-ROOT"
+is_active: true
+operational_profile:
+  manages_academic_curricula: false
+  conducts_student_surveys: false
+  operates_teaching_laboratories: false
+  operates_clinical_or_medical_facilities: false
+  operates_high_precision_calibration_labs: false
+  manages_independent_procurement: true
+assigned_checklists:
+  - checklist_template_id: "ZU-CHK-ADMIN-2026"
+    version: "2026.1"
+    status: "APPROVED"

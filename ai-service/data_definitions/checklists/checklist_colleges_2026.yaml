@@ -1,0 +1,184 @@
+checklist_id: "ZU-CHK-COLLEGE-2026"
+title_ar: "قائمة فحص التدقيق الداخلي للكليات"
+version: "2026.1"
+applicable_entity_types:
+  - "ACADEMIC_FACULTY"
+  - "ACADEMIC_DEPARTMENT"
+governance_status: "DOCUMENTED_IN_WORKING_DRAFT"
+items:
+  - sequence_order: 1
+    item_code: "CHK-COL-01"
+    criteria_text_verbatim: "الهيكل التنظيمي"
+    clause_reference: "5.3"
+    is_conditional_flag: false
+    expected_evidence_hint: "الهيكل التنظيمي المعتمد والمحدث للكلية والأقسام"
+
+  - sequence_order: 2
+    item_code: "CHK-COL-02"
+    criteria_text_verbatim: "الوصف الوظيفي"
+    clause_reference: "5.3 / 7.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "بطاقات الوصف الوظيفي للكادر الأكاديمي والإداري"
+
+  - sequence_order: 3
+    item_code: "CHK-COL-03"
+    criteria_text_verbatim: "السياسة التعليمية"
+    clause_reference: "5.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "وثيقة السياسة التعليمية المعلنة والمعتمدة"
+
+  - sequence_order: 4
+    item_code: "CHK-COL-04"
+    criteria_text_verbatim: "بيئة العمل"
+    clause_reference: "7.1.4"
+    is_conditional_flag: false
+    expected_evidence_hint: "توفر متطلبات السلامة وبيئة التدريس والبنية التحتية"
+
+  - sequence_order: 5
+    item_code: "CHK-COL-05"
+    criteria_text_verbatim: "آلية ضبط الوثائق"
+    clause_reference: "7.5.2 / 7.5.3"
+    is_conditional_flag: false
+    expected_evidence_hint: "سجل حصر الوثائق وضبط النماذج والترويسات الرسمية"
+
+  - sequence_order: 6
+    item_code: "CHK-COL-06"
+    criteria_text_verbatim: "حفظ السجلات"
+    clause_reference: "7.5.3"
+    is_conditional_flag: false
+    expected_evidence_hint: "ملفات الأرشفة الورقية والإلكترونية وسجلات المحاضر"
+
+  - sequence_order: 7
+    item_code: "CHK-COL-07"
+    criteria_text_verbatim: "التدريب"
+    clause_reference: "7.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "خطة التدريب السنوية وسجلات حضور الورش والبرامج"
+
+  - sequence_order: 8
+    item_code: "CHK-COL-08"
+    criteria_text_verbatim: "هدف الجودة"
+    clause_reference: "6.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "أهداف الجودة المعتمدة والمقاسة للكلية"
+
+  - sequence_order: 9
+    item_code: "CHK-COL-09"
+    criteria_text_verbatim: "الخطة الاستراتيجية"
+    clause_reference: "4.1 / 6.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "الخطة الاستراتيجية للكلية ومواءمتها مع خطة الجامعة"
+
+  - sequence_order: 10
+    item_code: "CHK-COL-10"
+    criteria_text_verbatim: "مؤشرات الأداء"
+    clause_reference: "9.1.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "بطاقات قياس مؤشرات الأداء والتقارير الدورية"
+
+  - sequence_order: 11
+    item_code: "CHK-COL-11"
+    criteria_text_verbatim: "الخطة التنفيذية"
+    clause_reference: "6.2 / 8.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "الخطة التنفيذية السنوية ونسب الإنجاز المحققة"
+
+  - sequence_order: 12
+    item_code: "CHK-COL-12"
+    criteria_text_verbatim: "تحليل SWOT"
+    clause_reference: "4.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "مصفوفة تحليل نقاط القوة والضعف والفرص والتهديدات"
+
+  - sequence_order: 13
+    item_code: "CHK-COL-13"
+    criteria_text_verbatim: "خطة الفرص"
+    clause_reference: "6.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "خطة استثمار الفرص المنبثقة عن تحليل البيئة"
+
+  - sequence_order: 14
+    item_code: "CHK-COL-14"
+    criteria_text_verbatim: "إدارة المخاطر"
+    clause_reference: "6.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "سجل إدارة المخاطر الأكاديمية والتشغيلية وخطط المعالجة"
+
+  - sequence_order: 15
+    item_code: "CHK-COL-15"
+    criteria_text_verbatim: "البحث العلمي"
+    clause_reference: "8.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "خطة البحث العلمي والأولويات البحثية ونتاج النشر"
+
+  - sequence_order: 16
+    item_code: "CHK-COL-16"
+    criteria_text_verbatim: "متابعة الخريجين"
+    clause_reference: "9.1.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "قاعدة بيانات الخريجين واستبانات أرباب العمل ونسب التوظيف"
+
+  - sequence_order: 17
+    item_code: "CHK-COL-17"
+    criteria_text_verbatim: "التعليم الإلكتروني"
+    clause_reference: "7.1.4 / 8.5.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "تفعيل منصات التعليم الإلكتروني ومحتوى المساقات المحوسبة"
+
+  - sequence_order: 18
+    item_code: "CHK-COL-18"
+    criteria_text_verbatim: "الأطراف المعنية"
+    clause_reference: "4.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "حصر الأطراف المعنية وتحديد آليات التواصل والتغذية الراجعة"
+
+  - sequence_order: 19
+    item_code: "CHK-COL-19"
+    criteria_text_verbatim: "آلية تصميم وتطوير البرامج الدراسية"
+    clause_reference: "8.2.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "محاضر تطوير الخطط الدراسية وتحكيمها ومطابقتها للاعتماد"
+
+  - sequence_order: 20
+    item_code: "CHK-COL-20"
+    criteria_text_verbatim: "آلية طرح المساقات في الفصول الدراسية"
+    clause_reference: "8.5.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "الجداول الدراسية وتوزيع العبء التدريسي وتوفر الشعب"
+
+  - sequence_order: 21
+    item_code: "CHK-COL-21"
+    criteria_text_verbatim: "آلية إعداد الامتحانات ورصد النتائج"
+    clause_reference: "9.1.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "نماذج الامتحانات وجداول المواصفات ومحاضر رصد العلامات"
+
+  - sequence_order: 22
+    item_code: "CHK-COL-22"
+    criteria_text_verbatim: "تحليل النتائج إحصائيًا"
+    clause_reference: "9.1.1"
+    is_conditional_flag: false
+    expected_evidence_hint: "تقارير التحليل الإحصائي للامتحانات ومخرجات التعلم"
+
+  - sequence_order: 23
+    item_code: "CHK-COL-23"
+    criteria_text_verbatim: "آلية إدارة معايرة أجهزة الفحص والقياس**"
+    clause_reference: "7.1.5"
+    is_conditional_flag: true
+    applicability_rule_id: "RULE-CALIB-01"
+    expected_evidence_hint: "شهادات المعايرة الدورية وسجلات صيانة الأجهزة"
+
+  - sequence_order: 24
+    item_code: "CHK-COL-24"
+    criteria_text_verbatim: "خطط السلامة ومكافحة العدوى **"
+    clause_reference: "7.1.4"
+    is_conditional_flag: true
+    applicability_rule_id: "RULE-INFECT-01"
+    expected_evidence_hint: "بروتوكولات السلامة والتعامل مع النفايات الطبية والمكافحة"
+
+  - sequence_order: 25
+    item_code: "CHK-COL-25"
+    criteria_text_verbatim: "استبانات رضا الطلبة وتحليلها"
+    clause_reference: "9.1.2"
+    is_conditional_flag: false
+    expected_evidence_hint: "تقارير استبانات تقييم المدرس والمساق وخطط التحسين المنبثقة"
