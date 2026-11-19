@@ -269,6 +269,24 @@ namespace ZU.IsoSystem.Api.Services
         public string? ExpectedEvidenceHint { get; set; }
     }
 
+    public class FastApiEvidenceMetadata
+    {
+        [JsonPropertyName("document_code")]
+        public string? DocumentCode { get; set; }
+        [JsonPropertyName("title")]
+        public string? Title { get; set; }
+        [JsonPropertyName("category")]
+        public string? Category { get; set; }
+        [JsonPropertyName("version_number")]
+        public int? VersionNumber { get; set; }
+        [JsonPropertyName("revision_reason")]
+        public string? RevisionReason { get; set; }
+        [JsonPropertyName("validation_notes")]
+        public string? ValidationNotes { get; set; }
+        [JsonPropertyName("transmission_mode")]
+        public string? TransmissionMode { get; set; }
+    }
+
     public class FastApiEvidencePayload
     {
         [JsonPropertyName("document_id")]
@@ -297,6 +315,8 @@ namespace ZU.IsoSystem.Api.Services
         public string? ContentBase64 { get; set; }
         [JsonPropertyName("source_extraction_note")]
         public string? SourceExtractionNote { get; set; }
+        [JsonPropertyName("metadata")]
+        public FastApiEvidenceMetadata? Metadata { get; set; }
         [JsonPropertyName("document_role")]
         public string DocumentRole { get; set; } = "AUDIT_EVIDENCE";
     }
@@ -1913,6 +1933,37 @@ namespace ZU.IsoSystem.Api.Services
             return false;
         }
 
+        private static bool IsValidSha256Hex(string? sha)
+        {
+            if (string.IsNullOrWhiteSpace(sha))
+            {
+                return false;
+            }
+
+            var trimmed = sha.Trim();
+            if (trimmed.Length != 64)
+            {
+                return false;
+            }
+
+            var allZero = true;
+            foreach (var c in trimmed)
+            {
+                var isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex)
+                {
+                    return false;
+                }
+
+                if (c != '0')
+                {
+                    allZero = false;
+                }
+            }
+
+            return !allZero;
+        }
+
         private async Task<(List<FastApiEvidencePayload> Payloads, List<AiAnalysisRunEvidenceVersion> Records, List<string> Warnings)>
             BuildEvidencePayloadsAsync(List<EvidenceRequirementMapping> mappings, CancellationToken cancellationToken)
         {
@@ -1937,22 +1988,30 @@ namespace ZU.IsoSystem.Api.Services
                     : $"{doc.DocumentCode}.pdf";
                 var ext = Path.GetExtension(originalFilename);
 
-                var metaSb = new StringBuilder();
-                metaSb.AppendLine($"رمز الوثيقة: {doc.DocumentCode} | العنوان: {doc.Title} | التصنيف: {doc.Category} | النسخة: v{ver.VersionNumber}");
-                if (!string.IsNullOrWhiteSpace(ver.RevisionReason))
+                var metadata = new FastApiEvidenceMetadata
                 {
-                    metaSb.AppendLine($"سبب الإصدار/الوصف: {ver.RevisionReason}");
-                }
-                if (!string.IsNullOrWhiteSpace(ver.ValidationNotes))
-                {
-                    metaSb.AppendLine($"ملاحظات التحقق: {ver.ValidationNotes}");
-                }
+                    DocumentCode = doc.DocumentCode,
+                    Title = doc.Title,
+                    Category = doc.Category,
+                    VersionNumber = ver.VersionNumber,
+                    RevisionReason = ver.RevisionReason,
+                    ValidationNotes = ver.ValidationNotes
+                };
 
                 string transmissionMode = "MetadataOnly";
                 string? extractionNote = null;
                 string? contentBase64 = null;
 
-                if (!string.IsNullOrWhiteSpace(ver.StoragePath) && ExtractableDocumentExtensions.Contains(ext))
+                var expectedSha = (ver.Sha256Hash ?? string.Empty).Trim().ToLowerInvariant();
+                var hasValidStoredSha = IsValidSha256Hex(expectedSha);
+
+                if (!hasValidStoredSha)
+                {
+                    transmissionMode = "Skipped";
+                    extractionNote = $"تم استبعاد محتوى الملف '{originalFilename}' لعدم وجود بصمة SHA-256 صالحة أو لاستخدام بصمة صفرية/غير مكتملة في السجل.";
+                    warnings.Add(extractionNote);
+                }
+                else if (!string.IsNullOrWhiteSpace(ver.StoragePath) && ExtractableDocumentExtensions.Contains(ext))
                 {
                     try
                     {
@@ -1986,9 +2045,8 @@ namespace ZU.IsoSystem.Api.Services
                             {
                                 var rawBytes = ms.ToArray();
                                 var computedSha = Convert.ToHexString(SHA256.HashData(rawBytes)).ToLowerInvariant();
-                                var expectedSha = (ver.Sha256Hash ?? string.Empty).Trim().ToLowerInvariant();
 
-                                if (expectedSha.Length == 64 && !string.Equals(expectedSha, computedSha, StringComparison.Ordinal))
+                                if (!string.Equals(expectedSha, computedSha, StringComparison.Ordinal))
                                 {
                                     transmissionMode = "Skipped";
                                     extractionNote = $"تم استبعاد محتوى الملف '{originalFilename}' بسبب عدم تطابق بصمة SHA-256 بين السجل والتخزين.";
@@ -2000,11 +2058,6 @@ namespace ZU.IsoSystem.Api.Services
                                          ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
                                 {
                                     remainingBudgetBytes -= rawBytes.Length;
-                                    var textBody = Encoding.UTF8.GetString(rawBytes);
-                                    if (!string.IsNullOrWhiteSpace(textBody))
-                                    {
-                                        metaSb.AppendLine(textBody.Length > 16384 ? textBody[..16384] : textBody);
-                                    }
                                     contentBase64 = Convert.ToBase64String(rawBytes);
                                     transmissionMode = "Utf8Text";
                                 }
@@ -2032,9 +2085,8 @@ namespace ZU.IsoSystem.Api.Services
                     extractionNote = $"التنسيق '{ext}' غير قابل للاستخراج النصي الآلي؛ أُرسلت البيانات الوصفية فقط.";
                 }
 
-                var safeSha = !string.IsNullOrWhiteSpace(ver.Sha256Hash) && ver.Sha256Hash.Trim().Length == 64
-                    ? ver.Sha256Hash.Trim().ToLowerInvariant()
-                    : new string('0', 64);
+                metadata.TransmissionMode = transmissionMode;
+                var safeSha = hasValidStoredSha ? expectedSha : string.Empty;
 
                 records.Add(new AiAnalysisRunEvidenceVersion
                 {
@@ -2061,9 +2113,10 @@ namespace ZU.IsoSystem.Api.Services
                     Sha256Hash = safeSha,
                     PageNumber = 1,
                     ParagraphIndex = evidences.Count + 1,
-                    Text = metaSb.ToString().Trim(),
+                    Text = string.Empty,
                     ContentBase64 = contentBase64,
                     SourceExtractionNote = extractionNote,
+                    Metadata = metadata,
                     DocumentRole = "AUDIT_EVIDENCE"
                 });
             }

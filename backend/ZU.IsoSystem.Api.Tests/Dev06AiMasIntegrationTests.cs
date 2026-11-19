@@ -1502,5 +1502,226 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Contains("POST-ASSERT-02", postflightSql);
             Assert.Contains("^[0-9a-f]{64}$", postflightSql);
         }
+
+        [Fact]
+        public async Task NetPayloadBuilder_SeparatesMetadataFromText_AndRejectsZeroOrMismatchedSha256()
+        {
+            var (db, auditSvc, policySvc, _, storage) = BuildCoreServices();
+            var (audit, qmId, unitId, _, r1, _, _) = await SetupHealthCenterAuditInAssessmentAsync(db, auditSvc);
+
+            // 1. Valid PDF
+            var validPdfBytes = BuildSearchableMinimalPdf("Valid sterile protocol 2026");
+            var validVer = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-VALID-01", "valid.pdf", "application/pdf", validPdfBytes);
+            validVer.EvidenceDocument.Title = "Decoy PDF Title";
+            validVer.RevisionReason = "Decoy Revision Reason";
+            validVer.ValidationNotes = "Decoy Validation Notes";
+
+            // 2. Zero-placeholder SHA-256
+            var zeroPdfBytes = BuildSearchableMinimalPdf("Zero SHA decoy content");
+            var zeroVer = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-ZERO-01", "zero_sha.pdf", "application/pdf", zeroPdfBytes);
+            zeroVer.Sha256Hash = new string('0', 64);
+
+            // 3. Mismatched SHA-256
+            var mismatchPdfBytes = BuildSearchableMinimalPdf("Tampered file bytes");
+            var mismatchVer = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-MISMATCH-01", "mismatch.pdf", "application/pdf", mismatchPdfBytes);
+            mismatchVer.Sha256Hash = new string('f', 64);
+
+            db.Store.FixupNavigations();
+
+            string? capturedRequestJson = null;
+            await using var server = new LoopbackTestServer(async (ctx, _) =>
+            {
+                if (ctx.Request.Url!.AbsolutePath == "/health")
+                {
+                    await LoopbackTestServer.WriteJsonAsync(ctx, 200, "{\"status\":\"healthy\",\"air_gapped\":true}");
+                    return;
+                }
+
+                var corr = ctx.Request.Headers["X-Correlation-ID"] ?? "CORR-TEST";
+                using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                capturedRequestJson = await reader.ReadToEndAsync();
+                using var reqDoc = JsonDocument.Parse(capturedRequestJson);
+                var sessionId = reqDoc.RootElement.GetProperty("session_id").GetString() ?? "SESS";
+                var okJson = CreateAnalyzeAuditJsonResponse(
+                    sessionId,
+                    corr,
+                    "DEGRADED_NO_LLM",
+                    false,
+                    true,
+                    new List<string>(),
+                    new List<string> { validVer.Id.ToString("D") },
+                    audit.ScopeSnapshotSha256,
+                    r1,
+                    validVer.Id.ToString("D"),
+                    validVer.Sha256Hash);
+                await LoopbackTestServer.WriteJsonAsync(ctx, 200, okJson, corr);
+            });
+
+            var aiSettings = new AiServiceSettings
+            {
+                Enabled = true,
+                BaseUrl = server.BaseUrl,
+                ConnectTimeoutSeconds = 5,
+                HealthTimeoutSeconds = 5,
+                TimeoutSeconds = 30
+            };
+            var aiClient = CreateRealHttpAiClient(aiSettings);
+            var svc = CreateAiAdvisoryService(db, aiClient, storage, policySvc, aiSettings);
+            var note = "QM explicit supplemental observation 2026";
+            await svc.RunAdvisoryAnalysisAsync(
+                audit.Id,
+                new TriggerAiAnalysisRequest { SupplementalEvidenceText = note },
+                qmId);
+
+            Assert.NotNull(capturedRequestJson);
+            using var captured = JsonDocument.Parse(capturedRequestJson!);
+            var evidences = captured.RootElement.GetProperty("evidences").EnumerateArray().ToList();
+
+            var validEv = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-VALID-01");
+            Assert.Equal(string.Empty, validEv.GetProperty("text").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(validEv.GetProperty("content_base64").GetString()));
+            Assert.Equal("Decoy PDF Title", validEv.GetProperty("metadata").GetProperty("title").GetString());
+            Assert.Equal("Base64File", validEv.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+
+            var zeroEv = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-ZERO-01");
+            Assert.Equal(string.Empty, zeroEv.GetProperty("text").GetString());
+            Assert.Equal(JsonValueKind.Null, zeroEv.GetProperty("content_base64").ValueKind);
+            Assert.Equal(string.Empty, zeroEv.GetProperty("sha256_hash").GetString());
+            Assert.Equal("Skipped", zeroEv.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+
+            var mismatchEv = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-MISMATCH-01");
+            Assert.Equal(string.Empty, mismatchEv.GetProperty("text").GetString());
+            Assert.Equal(JsonValueKind.Null, mismatchEv.GetProperty("content_base64").ValueKind);
+            Assert.Equal("Skipped", mismatchEv.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+
+            var suppEv = evidences.Single(e => e.GetProperty("document_code").GetString() == "QM-NOTE");
+            Assert.Equal(note, suppEv.GetProperty("text").GetString());
+            var expectedNoteSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(note))).ToLowerInvariant();
+            Assert.Equal(expectedNoteSha, suppEv.GetProperty("sha256_hash").GetString());
+        }
+
+        [Fact]
+        public async Task NetToPythonAiService_EndToEnd_ScannedPdfAndMetadataOnlyNeverBecomeVerifiedCitations()
+        {
+            var repoRoot = LocateIsoRepoRoot();
+            var aiServiceDir = Path.Combine(repoRoot, "ai-service");
+            var desktopDir = Directory.GetParent(repoRoot)!.FullName;
+            var pythonExe = Path.Combine(aiServiceDir, ".venv", "Scripts", "python.exe");
+            if (!File.Exists(pythonExe))
+            {
+                pythonExe = Path.Combine(desktopDir, "\u0631\u0631", ".venv", "Scripts", "python.exe");
+            }
+            Assert.True(File.Exists(pythonExe), $"Expected Python venv interpreter at '{pythonExe}'.");
+
+            var port = GetFreeLoopbackPort();
+            var baseUrl = $"http://127.0.0.1:{port}";
+            var tempSqlitePath = Path.Combine(_tempRoot, "mas_provenance_e2e.db");
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = pythonExe,
+                Arguments = $"-m src.api --host 127.0.0.1 --port {port}",
+                WorkingDirectory = aiServiceDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.Environment["PYTHONIOENCODING"] = "utf-8";
+            psi.Environment["PYTHONUTF8"] = "1";
+            psi.Environment["PYTHONPATH"] = aiServiceDir;
+            psi.Environment["ZU_API_HOST"] = "127.0.0.1";
+            psi.Environment["ZU_API_PORT"] = port.ToString();
+            psi.Environment["ZU_OLLAMA_HOST"] = "http://127.0.0.1:19999";
+            psi.Environment["ZU_DB_PATH"] = tempSqlitePath;
+
+            using var proc = new Process { StartInfo = psi };
+            Assert.True(proc.Start(), "Failed to start ai-service FastAPI subprocess.");
+
+            try
+            {
+                using (var probeHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(2) })
+                {
+                    var ready = false;
+                    var deadline = DateTime.UtcNow.AddSeconds(20);
+                    while (DateTime.UtcNow < deadline && !proc.HasExited)
+                    {
+                        try
+                        {
+                            var resp = await probeHttp.GetAsync($"{baseUrl}/health");
+                            if (resp.IsSuccessStatusCode)
+                            {
+                                ready = true;
+                                break;
+                            }
+                        }
+                        catch { }
+                        await Task.Delay(250);
+                    }
+                    Assert.True(ready, "ai-service FastAPI did not become healthy in time.");
+                }
+
+                var (db, auditSvc, policySvc, _, storage) = BuildCoreServices();
+                var (audit, qmId, unitId, _, r1, _, _) = await SetupHealthCenterAuditInAssessmentAsync(db, auditSvc);
+
+                // Minimal blank PDF (0 text streams -> OCR_REQUIRED) with decoy metadata matching criterion keywords
+                const string blankPdfAscii =
+                    "%PDF-1.4\n" +
+                    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n" +
+                    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n" +
+                    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n" +
+                    "xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n" +
+                    "trailer << /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n";
+                var scannedBytes = Encoding.ASCII.GetBytes(blankPdfAscii);
+
+                var scanVer = await AddEvidenceVersionAsync(
+                    db, storage, unitId, audit.Id, r1, qmId, "EV-SCAN-DECOY", "decoy_infection_control_scan.pdf",
+                    "application/pdf", scannedBytes);
+                scanVer.EvidenceDocument.Title = "ضبط العدوى والسلامة المهنية في المركز الصحي";
+                scanVer.RevisionReason = "ضبط العدوى والسلامة المهنية في المركز الصحي";
+                scanVer.ValidationNotes = "ضبط العدوى والسلامة المهنية في المركز الصحي";
+
+                // Also add a zero-SHA file that must be skipped by .NET
+                var zeroBytes = BuildSearchableMinimalPdf("Should never be trusted due to zero SHA");
+                var zeroVer = await AddEvidenceVersionAsync(
+                    db, storage, unitId, audit.Id, r1, qmId, "EV-ZERO-E2E", "zero_e2e.pdf",
+                    "application/pdf", zeroBytes);
+                zeroVer.Sha256Hash = new string('0', 64);
+
+                db.Store.FixupNavigations();
+
+                var aiSettings = new AiServiceSettings
+                {
+                    Enabled = true,
+                    BaseUrl = baseUrl,
+                    ConnectTimeoutSeconds = 5,
+                    HealthTimeoutSeconds = 5,
+                    TimeoutSeconds = 60
+                };
+                var aiClient = CreateRealHttpAiClient(aiSettings);
+                var svc = CreateAiAdvisoryService(db, aiClient, storage, policySvc, aiSettings);
+                var result = await svc.RunAdvisoryAnalysisAsync(audit.Id, new TriggerAiAnalysisRequest(), qmId);
+
+                Assert.NotNull(result);
+                Assert.Equal("DEGRADED_NO_LLM", result.ExecutionStatus);
+                Assert.Contains(result.ExtractionWarnings, w => w.Contains("OCR", StringComparison.OrdinalIgnoreCase));
+                Assert.Contains(result.ExtractionWarnings, w => w.Contains("SHA-256", StringComparison.OrdinalIgnoreCase));
+                Assert.All(result.Drafts, d =>
+                {
+                    Assert.Empty(d.MatchedLocators);
+                    Assert.NotEqual("COMPLIANT", d.AiConclusionCategory);
+                });
+            }
+            finally
+            {
+                if (!proc.HasExited)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                }
+            }
+        }
     }
 }

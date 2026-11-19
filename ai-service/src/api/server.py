@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any, Dict, List, Optional
 import uuid
@@ -56,6 +57,39 @@ from src.storage.database import DatabaseManager
 from src.storage.repository import AuditRepository
 
 _MAX_EVIDENCE_PAYLOAD_BYTES = 25 * 1024 * 1024
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_ZERO_SHA256 = "0" * 64
+
+
+def _is_valid_sha256(value: Optional[str]) -> bool:
+    """Returns True strictly for non-zero 64-character hex SHA-256 digests."""
+    if not value:
+        return False
+    cleaned = value.strip()
+    if not _SHA256_HEX_RE.fullmatch(cleaned):
+        return False
+    return cleaned != _ZERO_SHA256
+
+
+def _validate_sha256_or_raise(value: Optional[str], filename: str, context: str) -> str:
+    """Rejects missing, malformed, or zero-placeholder SHA-256 digests with HTTP 422."""
+    cleaned = (value or "").strip().lower()
+    if not cleaned:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Missing SHA-256 fingerprint for {context} '{filename}'.",
+        )
+    if not _SHA256_HEX_RE.fullmatch(cleaned):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Malformed SHA-256 fingerprint for {context} '{filename}'.",
+        )
+    if cleaned == _ZERO_SHA256:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Zero-placeholder SHA-256 fingerprint is prohibited for {context} '{filename}'.",
+        )
+    return cleaned
 
 
 class EvidenceInputPayload(BaseModel):
@@ -63,7 +97,7 @@ class EvidenceInputPayload(BaseModel):
     document_id: str
     document_code: Optional[str] = None
     original_filename: str
-    sha256_hash: str = Field(default_factory=lambda: "0" * 64)
+    sha256_hash: str = ""
     page_number: int = 1
     paragraph_index: Optional[int] = 1
     text: str = ""
@@ -74,6 +108,7 @@ class EvidenceInputPayload(BaseModel):
     mime_type: Optional[str] = None
     content_base64: Optional[str] = None
     source_extraction_note: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 
 class CriterionInputPayload(BaseModel):
@@ -252,9 +287,13 @@ def _decode_and_extract_evidence_bytes(
             detail=f"Evidence '{ev.original_filename}' exceeds maximum payload size ({max_payload_bytes} bytes).",
         )
 
+    expected_sha = _validate_sha256_or_raise(
+        ev.sha256_hash,
+        ev.original_filename,
+        "uploaded file evidence",
+    )
     actual_sha = hashlib.sha256(raw_bytes).hexdigest().lower()
-    expected_sha = (ev.sha256_hash or "").strip().lower()
-    if expected_sha and expected_sha != ("0" * 64) and expected_sha != actual_sha:
+    if expected_sha != actual_sha:
         raise HTTPException(
             status_code=422,
             detail=(
@@ -327,6 +366,7 @@ def _decode_and_extract_evidence_bytes(
                 )
 
             if intake_status == IntakeExtractionStatus.OCR_REQUIRED:
+                locators = []
                 warnings.append(f"ملف PDF '{safe_name}' ممسوح ضوئياً ويحتاج OCR: {rationale}")
             return (
                 DossierDocument(
@@ -479,18 +519,56 @@ def _build_manifest_and_locators(
             docs[ev.document_id] = doc
             locators.extend(extracted_locs)
             extraction_warnings.extend(warnings)
-            if extracted_locs or not (ev.text or "").strip():
-                continue
+            if ev.source_extraction_note:
+                note_msg = f"{ev.original_filename}: {ev.source_extraction_note}"
+                if note_msg not in extraction_warnings:
+                    extraction_warnings.append(note_msg)
+            # Never fall back to ev.text or metadata when content_base64 was provided.
+            continue
 
         clean_text = (ev.text or "").strip()
         if not clean_text:
-            if ev.source_extraction_note:
-                extraction_warnings.append(f"{ev.original_filename}: {ev.source_extraction_note}")
+            ext = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "BIN"
+            provenance_sha = (ev.sha256_hash or "").strip().lower()
+            if not _is_valid_sha256(provenance_sha):
+                provenance_sha = "UNVERIFIED"
+            note_text = ev.source_extraction_note or "Metadata-only provenance record; no extractable evidence content."
+            extraction_warnings.append(f"{ev.original_filename}: {note_text}")
+            if ev.document_id not in docs:
+                docs[ev.document_id] = DossierDocument(
+                    document_id=ev.document_id,
+                    session_id=session_id,
+                    file_path=f"api-evidence/{ev.original_filename}",
+                    relative_path=ev.original_filename,
+                    original_filename=ev.original_filename,
+                    file_type=ext[:10],
+                    file_size_bytes=0,
+                    file_hash_sha256=provenance_sha,
+                    intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                    ocr_status_message=note_text,
+                    document_role=ev.document_role,
+                )
             continue
 
-        file_hash = ev.sha256_hash or hashlib.sha256(ev.document_id.encode("utf-8")).hexdigest()
+        expected_sha = _validate_sha256_or_raise(
+            ev.sha256_hash,
+            ev.original_filename,
+            "text evidence",
+        )
+        clean_sha = hashlib.sha256(clean_text.encode("utf-8")).hexdigest().lower()
+        raw_sha = hashlib.sha256((ev.text or "").encode("utf-8")).hexdigest().lower()
+        if expected_sha not in (clean_sha, raw_sha):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"SHA-256 mismatch for text evidence '{ev.original_filename}': "
+                    f"expected={expected_sha}, actual={clean_sha}"
+                ),
+            )
+
+        file_hash = expected_sha
         if ev.document_id not in docs:
-            ext = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "PDF"
+            ext = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "TXT"
             docs[ev.document_id] = DossierDocument(
                 document_id=ev.document_id,
                 session_id=session_id,

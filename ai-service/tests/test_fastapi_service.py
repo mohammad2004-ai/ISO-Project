@@ -76,6 +76,7 @@ def test_analyze_item_falls_back_gracefully_when_ollama_offline(tmp_path, monkey
     monkeypatch.setattr(settings, "OLLAMA_HOST", "http://127.0.0.1:19999")
 
     client, _ = _build_test_client(tmp_path)
+    ev_text = "خطة التثقيف الصحي المعتمدة لعام 2026 موقعة من مدير المركز الصحي ومرفق سجل المحاضرات الشهرية."
     payload = {
         "session_id": "SESS-API-001",
         "criterion": {
@@ -89,9 +90,10 @@ def test_analyze_item_falls_back_gracefully_when_ollama_offline(tmp_path, monkey
                 "document_id": "DOC-HC-1",
                 "document_code": "HC-PLAN-2026",
                 "original_filename": "health_education_plan_2026.pdf",
+                "sha256_hash": hashlib.sha256(ev_text.encode("utf-8")).hexdigest(),
                 "page_number": 1,
                 "paragraph_index": 1,
-                "text": "خطة التثقيف الصحي المعتمدة لعام 2026 موقعة من مدير المركز الصحي ومرفق سجل المحاضرات الشهرية.",
+                "text": ev_text,
             }
         ],
         "persist_session": False,
@@ -110,6 +112,7 @@ def test_analyze_audit_persists_session_findings_and_traces(tmp_path, monkeypatc
     monkeypatch.setattr(settings, "OLLAMA_HOST", "http://127.0.0.1:19999")
 
     client, repo = _build_test_client(tmp_path)
+    ev_text = "كشف الكادر الطبي والتمريضي المعتمد في المركز الصحي لعام 2026."
     payload = {
         "session_id": "SESS-BATCH-001",
         "entity_code": "HEALTH_CENTER",
@@ -131,9 +134,10 @@ def test_analyze_audit_persists_session_findings_and_traces(tmp_path, monkeypatc
             {
                 "document_id": "DOC-HC-2",
                 "original_filename": "clinic_staffing_2026.pdf",
+                "sha256_hash": hashlib.sha256(ev_text.encode("utf-8")).hexdigest(),
                 "page_number": 1,
                 "paragraph_index": 1,
-                "text": "كشف الكادر الطبي والتمريضي المعتمد في المركز الصحي لعام 2026.",
+                "text": ev_text,
             }
         ],
         "persist_session": True,

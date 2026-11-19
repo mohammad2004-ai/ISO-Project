@@ -1,5 +1,6 @@
 """Level 2 (Multi-Agent Internal Integration) & Level 3 (Controlled Local Qwen3:4b-instruct Runtime) Tests."""
 
+import hashlib
 import httpx
 from fastapi.testclient import TestClient
 import pytest
@@ -315,6 +316,7 @@ def test_level2_fastapi_distinguishes_agent_error_from_domain_finding(tmp_path, 
     client = TestClient(app)
 
     # Normal degraded execution returns DEGRADED_NO_LLM (0 agent_errors)
+    ok_text = "بروتوكول مكافحة العدوى المعتمد والموقع لعام 2026"
     payload_ok = {
         "session_id": "SESS-L2-API-OK",
         "entity_code": "HEALTH_CENTER",
@@ -330,7 +332,8 @@ def test_level2_fastapi_distinguishes_agent_error_from_domain_finding(tmp_path, 
             {
                 "document_id": "D1",
                 "original_filename": "infection.pdf",
-                "text": "بروتوكول مكافحة العدوى المعتمد والموقع لعام 2026",
+                "sha256_hash": hashlib.sha256(ok_text.encode("utf-8")).hexdigest(),
+                "text": ok_text,
             }
         ],
         "persist_session": False,
@@ -400,6 +403,9 @@ def test_level3_qwen3_4b_live_synthetic_health_center_multi_agent_e2e(tmp_path, 
             {
                 "document_id": "HC-L3-DOC1",
                 "original_filename": "hc_infection_sop_2026.pdf",
+                "sha256_hash": hashlib.sha256(
+                    "بروتوكول مكافحة العدوى والسلامة المهنية المعتمد والموقع من مدير المركز الصحي لعام 2026، متضمناً جدول التعقيم اليومي.".encode("utf-8")
+                ).hexdigest(),
                 "page_number": 1,
                 "paragraph_index": 1,
                 "text": "بروتوكول مكافحة العدوى والسلامة المهنية المعتمد والموقع من مدير المركز الصحي لعام 2026، متضمناً جدول التعقيم اليومي.",
@@ -407,6 +413,9 @@ def test_level3_qwen3_4b_live_synthetic_health_center_multi_agent_e2e(tmp_path, 
             {
                 "document_id": "HC-L3-DOC2",
                 "original_filename": "hc_complaints_draft.docx",
+                "sha256_hash": hashlib.sha256(
+                    "مسودة غير معتمدة لتنظيم شكاوى المراجعين في المركز الصحي قيد الإعداد ولم يتم توقيعها أو العمل بها.".encode("utf-8")
+                ).hexdigest(),
                 "page_number": 1,
                 "paragraph_index": 2,
                 "text": "مسودة غير معتمدة لتنظيم شكاوى المراجعين في المركز الصحي قيد الإعداد ولم يتم توقيعها أو العمل بها.",

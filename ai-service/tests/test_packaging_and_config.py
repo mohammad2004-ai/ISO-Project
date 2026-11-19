@@ -1,5 +1,6 @@
 """Regression tests for offline packaging, startup validation, loopback enforcement, and HTTP probes."""
 
+import hashlib
 import os
 from pathlib import Path
 import socket
@@ -199,6 +200,7 @@ def test_real_uvicorn_loopback_http_smoke(tmp_path):
         assert ready_resp.status_code == 200
         assert ready_resp.json()["db_ready"] is True
 
+        smoke_text = "تم اعتماد الخطة الاستراتيجية للكلية للعام الأكاديمي 2026 وفق معايير الجودة."
         analyze_resp = httpx.post(
             f"{base_url}/api/v1/analyze-item",
             json={
@@ -213,9 +215,9 @@ def test_real_uvicorn_loopback_http_smoke(tmp_path):
                     {
                         "document_id": "DOC-SMOKE-1",
                         "original_filename": "plan.pdf",
-                        "sha256_hash": "a" * 64,
+                        "sha256_hash": hashlib.sha256(smoke_text.encode("utf-8")).hexdigest(),
                         "page_number": 1,
-                        "text": "تم اعتماد الخطة الاستراتيجية للكلية للعام الأكاديمي 2026 وفق معايير الجودة.",
+                        "text": smoke_text,
                     }
                 ],
                 "persist_session": False,
