@@ -615,9 +615,14 @@ namespace ZU.IsoSystem.Api.Tests
         {
             try
             {
+                const string probeScript =
+                    "import sys; " +
+                    "v = f'{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}'; " +
+                    "sys.exit(f'Detected Python {v}, minimum required is 3.11') if sys.version_info < (3, 11) else None; " +
+                    "import fastapi, langgraph, pymupdf, docx";
                 var args = string.IsNullOrEmpty(prefixArgs)
-                    ? "-c \"import fastapi, langgraph, pymupdf, docx\""
-                    : $"{prefixArgs} -c \"import fastapi, langgraph, pymupdf, docx\"";
+                    ? $"-c \"{probeScript}\""
+                    : $"{prefixArgs} -c \"{probeScript}\"";
                 var psi = new ProcessStartInfo
                 {
                     FileName = executable,

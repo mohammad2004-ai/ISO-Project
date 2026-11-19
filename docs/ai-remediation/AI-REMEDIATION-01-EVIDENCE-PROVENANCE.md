@@ -231,5 +231,5 @@ Explicit confirmation: the `secrete/` directory was **never inspected, read, mod
 
 - **Commit Message:** `test(ai-service): stabilize provenance integration checks`
 - **Branch:** `main` (`origin/main`)
-- **Commit SHA:** Recorded on `origin/main` as the direct child of `40612ce916bee14d49292fc5b9b9eb06a4734e38`.
+- **Commit SHA:** `f50f618bb333774ecef547f25a47fa88990dee37`
 
