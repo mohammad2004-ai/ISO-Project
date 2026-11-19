@@ -544,14 +544,123 @@ namespace ZU.IsoSystem.Api.Tests
             }
         }
 
+        private static (string Executable, string PrefixArgs) ResolvePythonInterpreter(string aiServiceDir)
+        {
+            var configured = Environment.GetEnvironmentVariable("ZU_AI_PYTHON_EXE");
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                var candidate = configured.Trim().Trim('"');
+                if (!File.Exists(candidate))
+                {
+                    Assert.Fail(
+                        $"Configured ZU_AI_PYTHON_EXE='{candidate}' does not point to an existing executable " +
+                        $"(working directory: '{aiServiceDir}').");
+                }
+                ValidatePythonInterpreter(candidate, string.Empty, aiServiceDir, "ZU_AI_PYTHON_EXE");
+                return (candidate, string.Empty);
+            }
+
+            var venvCandidates = new[]
+            {
+                Path.Combine(aiServiceDir, ".venv", "Scripts", "python.exe"),
+                Path.Combine(aiServiceDir, ".venv", "bin", "python"),
+            };
+            foreach (var venv in venvCandidates)
+            {
+                if (File.Exists(venv))
+                {
+                    ValidatePythonInterpreter(venv, string.Empty, aiServiceDir, "repository .venv");
+                    return (venv, string.Empty);
+                }
+            }
+
+            var pathCandidates = new List<(string Exe, string PrefixArgs)>
+            {
+                ("python", string.Empty),
+                ("python3", string.Empty),
+            };
+            if (OperatingSystem.IsWindows())
+            {
+                pathCandidates.Add(("py", "-3"));
+            }
+
+            var probeErrors = new List<string>();
+            foreach (var (exe, prefix) in pathCandidates)
+            {
+                if (TryProbePythonInterpreter(exe, prefix, out var error))
+                {
+                    return (exe, prefix);
+                }
+                probeErrors.Add($"{exe}{(string.IsNullOrEmpty(prefix) ? string.Empty : " " + prefix)}: {error}");
+            }
+
+            Assert.Fail(
+                $"No usable Python interpreter with ai-service dependencies (fastapi, langgraph, pymupdf, docx) was found for working directory '{aiServiceDir}'. " +
+                "Set ZU_AI_PYTHON_EXE or create 'ai-service/.venv' and install 'ai-service/requirements.txt'. " +
+                $"Probed PATH candidates: {string.Join(" | ", probeErrors)}");
+            return default;
+        }
+
+        private static void ValidatePythonInterpreter(string executable, string prefixArgs, string aiServiceDir, string source)
+        {
+            if (!TryProbePythonInterpreter(executable, prefixArgs, out var error))
+            {
+                Assert.Fail(
+                    $"Selected Python interpreter from {source} ('{executable}') failed validation for working directory '{aiServiceDir}': {error}. " +
+                    "Ensure Python 3.11+ and ai-service/requirements.txt dependencies are installed.");
+            }
+        }
+
+        private static bool TryProbePythonInterpreter(string executable, string prefixArgs, out string error)
+        {
+            try
+            {
+                var args = string.IsNullOrEmpty(prefixArgs)
+                    ? "-c \"import fastapi, langgraph, pymupdf, docx\""
+                    : $"{prefixArgs} -c \"import fastapi, langgraph, pymupdf, docx\"";
+                var psi = new ProcessStartInfo
+                {
+                    FileName = executable,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                using var proc = Process.Start(psi);
+                if (proc == null)
+                {
+                    error = "process failed to start";
+                    return false;
+                }
+                if (!proc.WaitForExit(10000))
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    error = "validation timed out";
+                    return false;
+                }
+                if (proc.ExitCode != 0)
+                {
+                    var stderr = proc.StandardError.ReadToEnd().Trim();
+                    error = string.IsNullOrWhiteSpace(stderr) ? $"exit code {proc.ExitCode}" : stderr;
+                    return false;
+                }
+                error = string.Empty;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         [Fact]
         public async Task LivePythonSubprocess_HealthReadiness_And_AnalyzeAudit_DegradedNoInference_PersistsStructuredHistory()
         {
             var repoRoot = LocateIsoRepoRoot();
-            var desktopDir = Directory.GetParent(repoRoot)!.FullName;
-            var pythonDir = Path.Combine(desktopDir, "\u0631\u0631");
-            var pythonExe = Path.Combine(pythonDir, ".venv", "Scripts", "python.exe");
-            Assert.True(File.Exists(pythonExe), $"Expected Python venv interpreter at '{pythonExe}'.");
+            var pythonDir = Path.Combine(repoRoot, "ai-service");
+            var (pythonExe, pythonPrefixArgs) = ResolvePythonInterpreter(pythonDir);
 
             var port = GetFreeLoopbackPort();
             var baseUrl = $"http://127.0.0.1:{port}";
@@ -560,10 +669,13 @@ namespace ZU.IsoSystem.Api.Tests
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
 
+            var apiArgs = string.IsNullOrEmpty(pythonPrefixArgs)
+                ? $"-m src.api --host 127.0.0.1 --port {port}"
+                : $"{pythonPrefixArgs} -m src.api --host 127.0.0.1 --port {port}";
             var psi = new ProcessStartInfo
             {
                 FileName = pythonExe,
-                Arguments = $"-m src.api --host 127.0.0.1 --port {port}",
+                Arguments = apiArgs,
                 WorkingDirectory = pythonDir,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -1608,22 +1720,19 @@ namespace ZU.IsoSystem.Api.Tests
         {
             var repoRoot = LocateIsoRepoRoot();
             var aiServiceDir = Path.Combine(repoRoot, "ai-service");
-            var desktopDir = Directory.GetParent(repoRoot)!.FullName;
-            var pythonExe = Path.Combine(aiServiceDir, ".venv", "Scripts", "python.exe");
-            if (!File.Exists(pythonExe))
-            {
-                pythonExe = Path.Combine(desktopDir, "\u0631\u0631", ".venv", "Scripts", "python.exe");
-            }
-            Assert.True(File.Exists(pythonExe), $"Expected Python venv interpreter at '{pythonExe}'.");
+            var (pythonExe, pythonPrefixArgs) = ResolvePythonInterpreter(aiServiceDir);
 
             var port = GetFreeLoopbackPort();
             var baseUrl = $"http://127.0.0.1:{port}";
             var tempSqlitePath = Path.Combine(_tempRoot, "mas_provenance_e2e.db");
 
+            var apiArgs = string.IsNullOrEmpty(pythonPrefixArgs)
+                ? $"-m src.api --host 127.0.0.1 --port {port}"
+                : $"{pythonPrefixArgs} -m src.api --host 127.0.0.1 --port {port}";
             var psi = new ProcessStartInfo
             {
                 FileName = pythonExe,
-                Arguments = $"-m src.api --host 127.0.0.1 --port {port}",
+                Arguments = apiArgs,
                 WorkingDirectory = aiServiceDir,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

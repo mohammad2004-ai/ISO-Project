@@ -97,6 +97,6 @@ def test_streamlit_apptest_run():
     app_file = project_root / "src" / "ui" / "app.py"
 
     at = AppTest.from_file(str(app_file))
-    at.run()
+    at.run(timeout=15.0)
     assert len(at.exception) == 0, f"AppTest encountered exceptions: {at.exception}"
 

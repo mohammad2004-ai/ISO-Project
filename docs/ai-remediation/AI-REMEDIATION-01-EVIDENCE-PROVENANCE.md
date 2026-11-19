@@ -167,3 +167,69 @@ Python _build_manifest_and_locators
 ## 11. `secrete/` Directory Confirmation
 
 Explicit confirmation: the `secrete/` directory was **never inspected, read, modified, copied, staged, uploaded, renamed, or deleted**, and remains completely untouched on disk and excluded via `.gitignore`.
+
+---
+
+## 12. Remediation 01.1 — Test Portability & Stability
+
+**Baseline Commit:** `40612ce916bee14d49292fc5b9b9eb06a4734e38`
+
+### 12.1 Issues Addressed
+
+1. **Machine-Specific Python Path in `.NET` E2E Tests**:
+   `backend/ZU.IsoSystem.Api.Tests/Dev06AiMasIntegrationTests.cs` previously contained a developer-specific fallback path (`C:\Users\moham\Desktop\رر\.venv\Scripts\python.exe`) in `LivePythonSubprocess_HealthReadiness_And_AnalyzeAudit_DegradedNoInference_PersistsStructuredHistory` and `NetToPythonAiService_EndToEnd_ScannedPdfAndMetadataOnlyNeverBecomeVerifiedCitations`.
+2. **Transient Streamlit AppTest Timeout Under Batch Load**:
+   `ai-service/tests/test_startup_imports.py::test_streamlit_apptest_run` called `at.run()` with Streamlit's 3-second default timeout, causing a transient timeout during the 73-test batch run despite passing standalone.
+
+### 12.2 Corrections Implemented
+
+- **Deterministic Python Interpreter Resolution (`ResolvePythonInterpreter`)**:
+  1. Checks `ZU_AI_PYTHON_EXE` environment variable first. If supplied, validates that the file exists and passes dependency probing (`import fastapi, langgraph, pymupdf, docx`), failing immediately via `Assert.Fail(...)` with a clear diagnostic if invalid (never silently falling back).
+  2. Checks repository-relative virtual environments: `ai-service/.venv/Scripts/python.exe` and `ai-service/.venv/bin/python`.
+  3. Probes `PATH` candidates (`python`, `python3`, and `py -3` on Windows) for an interpreter with required `ai-service` dependencies.
+  4. Validates the resolved interpreter before launching `src.api`, keeping `WorkingDirectory` at `ai-service/` and preserving all isolated environment variables, loopback binding, temporary SQLite DB, readiness probe, timeout, and process cleanup.
+  5. Because `xunit` `2.9.3` (without `SkippableFact` or new NuGet dependencies) does not support native runtime dynamic skipping, missing or invalid Python configuration fails explicitly with setup instructions (`Set ZU_AI_PYTHON_EXE or create 'ai-service/.venv' and install 'ai-service/requirements.txt'`).
+- **Streamlit AppTest Timeout (`ai-service/tests/test_startup_imports.py`)**:
+  Updated `at.run()` to `at.run(timeout=15.0)` while preserving `assert len(at.exception) == 0`.
+
+### 12.3 Exact Files Changed
+
+- `backend/ZU.IsoSystem.Api.Tests/Dev06AiMasIntegrationTests.cs`
+- `ai-service/tests/test_startup_imports.py`
+- `docs/ai-remediation/AI-REMEDIATION-01-EVIDENCE-PROVENANCE.md`
+
+### 12.4 Validation Commands & Observed Outcomes
+
+- **.NET AI Integration Tests** (with `ZU_AI_PYTHON_EXE` configured):
+  ```powershell
+  dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj --filter "FullyQualifiedName~Dev06AiMasIntegrationTests"
+  ```
+  Result: **9 passed, 0 failed, 0 skipped** (18s).
+- **.NET Invalid `ZU_AI_PYTHON_EXE` Diagnostic Check**:
+  ```powershell
+  $env:ZU_AI_PYTHON_EXE = "C:\nonexistent\python.exe"
+  dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj --no-build --filter "FullyQualifiedName~NetToPythonAiService_EndToEnd_ScannedPdfAndMetadataOnlyNeverBecomeVerifiedCitations"
+  ```
+  Result: **1 failed** (expected explicit diagnostic: `Configured ZU_AI_PYTHON_EXE='C:\nonexistent\python.exe' does not point to an existing executable (working directory: '...\ai-service').`).
+- **Full .NET Backend Suite** (with `ZU_AI_PYTHON_EXE` configured):
+  ```powershell
+  dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj
+  ```
+  Result: **560 passed, 0 failed, 0 skipped** (1m 26s).
+- **Full Python Batch Run** (from `ai-service`):
+  ```powershell
+  pytest tests/test_evidence_provenance_and_integrity.py tests/test_fastapi_service.py tests/test_critic_feedback_and_reliability.py tests/test_packaging_and_config.py tests/test_startup_imports.py tests/test_agents_individual_matrix.py tests/test_multi_agent_integration_matrix.py tests/test_arabic_normalization.py tests/test_declarative_registry.py tests/test_hasher.py tests/test_ledger_tampering.py tests/test_storage.py tests/test_exporters.py
+  ```
+  Result: **72 passed, 1 skipped** in 38.28s. `test_streamlit_apptest_run` **PASSED** inside the full batch. Only `test_level3_qwen3_4b_live_synthetic_health_center_multi_agent_e2e` was skipped because local Ollama was offline.
+- **Standalone Python Startup Suite**:
+  ```powershell
+  pytest tests/test_startup_imports.py
+  ```
+  Result: **5 passed, 0 failed, 0 skipped** in 4.23s.
+
+### 12.5 Follow-Up Commit
+
+- **Commit Message:** `test(ai-service): stabilize provenance integration checks`
+- **Branch:** `main` (`origin/main`)
+- **Commit SHA:** Recorded on `origin/main` as the direct child of `40612ce916bee14d49292fc5b9b9eb06a4734e38`.
+
