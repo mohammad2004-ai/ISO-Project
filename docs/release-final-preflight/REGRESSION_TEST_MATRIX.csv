@@ -1,0 +1,12 @@
+Step,VerificationScope,TargetOrArtifact,Executed,Passed,Failed,Skipped,Notes
+Preflight_01,Backend_Build,"dotnet build backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj -c Release --no-incremental",1,1,0,0,"0 Warnings, 0 Errors after ZU.IsoSystem.Api.csproj & Program.cs edits"
+Preflight_02,Backend_Publish,"dotnet publish backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj -c Release (isolated extract)",1,1,0,0,"25 files emitted; appsettings.Development.json=False in publish, True in bin/Release/net10.0"
+Preflight_03,Offline_DotNet_Suite,"dotnet test --filter 338 offline tests (incl. Dev101ProductionHardeningTests, JwtConfigurationTests, EvidenceOptionBAndScannerTests)",338,338,0,0,"0 Failed, 0 Skipped; includes new 5-case Production DB TLS & placeholder fail-closed suite"
+Preflight_04,DB_FailClosed_Case1,"Production startup with ISO_DATABASE_CONNECTION_STRING missing (fallback to appsettings.json)",1,1,0,0,"Throws InvalidOperationException (fails closed)"
+Preflight_05,DB_FailClosed_Case2,"Production startup with Password=YOUR_DATABASE_PASSWORD;Ssl Mode=Require",1,1,0,0,"Throws InvalidOperationException (placeholder rejected)"
+Preflight_06,DB_FailClosed_Case3,"Production startup with Ssl Mode=Prefer",1,1,0,0,"Throws InvalidOperationException (non-TLS/downgrade SslMode rejected)"
+Preflight_07,DB_FailClosed_Case4,"Production startup with real test password + Ssl Mode=Require",1,1,0,0,"Starts cleanly and serves HTTPS client"
+Preflight_08,DB_FailClosed_Case5,"Production startup with real test password + Ssl Mode=VerifyFull",1,1,0,0,"Starts cleanly and serves HTTPS client"
+Preflight_09,Git_Archive_And_Scan,"Isolated git write-tree / git archive (398 files before preflight docs -> 404 after)",1,1,0,0,"2 benign hits in runtime/prod DB scope (placeholder + DDL header comment); 0 live secrets"
+Preflight_10,Frontend_Production_Build,"npm --prefix frontend run build (tsc -b && vite build)",1,1,0,0,"Unchanged since custody gate (Node v24.19.0, 4 files in frontend/dist)"
+

@@ -1,0 +1,32 @@
+Layer,SuiteOrCheck,Environment,Executed,Passed,Failed,Skipped,ArtifactOrCommand,Notes
+Frontend Static,tsc -b --noEmit,Windows Node/TS,1,1,0,0,cd frontend; npx tsc -b --noEmit,0 TypeScript errors after final .tsx edit
+Frontend Static,oxlint (npm run lint),Windows Node (40 files / 116 rules),1,1,0,0,cd frontend; npm run lint,0 errors (30 non-blocking warnings)
+Frontend Build,vite build (npm run build),Vite v8.3.5,1,1,0,0,cd frontend; npm run build,2052 modules transformed; clean dist/ output
+Frontend Unit,Vitest (9 files total),jsdom v5.0.5,60,60,0,0,cd frontend; npm test,Includes DEV-07 AuditChecklistModal (2) + AuditReportModal (2) + 56 V1 unit tests
+Backend Offline,AdversarialRemediationTests,InMemory / Offline (.NET 10),118,118,0,0,offline.trx,Executed post-edit after all source edits
+Backend Offline,Dev04WorkflowPoliciesAndReportsTests,InMemory / Offline (.NET 10),8,8,0,0,offline.trx,V1 scope policy & report tests
+Backend Offline,Dev06AiMasIntegrationTests,InMemory / Offline (.NET 10),7,7,0,0,offline.trx,AI advisory boundary tests
+Backend Offline,Dev07OfficialChecklistTests,InMemory / Offline (.NET 10),7,7,0,0,offline.trx,DEV-07 catalog/status/gate/Section5-7-8-10 unit & service tests
+Backend Offline,EvidenceOptionBAndScannerTests,InMemory / Offline (.NET 10),28,28,0,0,offline.trx,Contains parameterized Theory formatting 28 unique TestIds
+Backend Offline,DatabaseHardeningRunnerTests,InMemory / Offline (.NET 10),14,14,0,0,offline.trx,Migration hardening tests
+Backend Offline,SqlPayloadLexicalScannerTests,InMemory / Offline (.NET 10),115,115,0,0,offline.trx,SQL lexical safety scanner tests
+Backend Offline,JwtConfigurationTests,InMemory / Offline (.NET 10),16,16,0,0,offline.trx,JWT fail-closed config tests
+Backend Offline,QualityManagerUiCompletionTests,InMemory / Offline (.NET 10),5,5,0,0,offline.trx,V1 QM workflow API tests
+Backend Offline,V1Priority5And6Tests,InMemory / Offline (.NET 10),4,4,0,0,offline.trx,V1 priority 5 & 6 tests
+Backend PG,V14_1_ScannerPostgreSqlIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55436),3,3,0,0,pg_v14.trx,Isolated scanner least-privilege role & transaction tests
+Backend PG,ApiIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55436),25,25,0,0,pg_main.trx,Real PG HTTP integration tests
+Backend PG,AuditCyclesAndHierarchyTests,PostgreSQL 18.6 (127.0.0.1:55436),8,8,0,0,pg_main.trx,Audit cycle & org hierarchy PG tests
+Backend PG,AuditSchedulingTests,PostgreSQL 18.6 (127.0.0.1:55436),24,24,0,0,pg_main.trx,Audit scheduling & role visibility PG tests
+Backend PG,AuditTransitionTests,PostgreSQL 18.6 (127.0.0.1:55436),36,36,0,0,pg_main.trx,State machine T-01..T-09 + concurrency PG tests
+Backend PG,DashboardAndFilteringTests,PostgreSQL 18.6 (127.0.0.1:55436),10,10,0,0,pg_main.trx,QM dashboard metrics & filter PG tests
+Backend PG,Dev07PostgreSqlChecklistIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55436),2,2,0,0,pg_main.trx,13/31/36/90/7 schema + TOP-0365 reject + Section5/7/8 + trigger guard on real PG
+Backend PG,EvidenceHardeningAndConcurrencyTests,PostgreSQL 18.6 (127.0.0.1:55436),11,11,0,0,pg_main.trx,Concurrent evidence uploads & storage budget PG tests
+Backend PG,EvidenceManagementTests,PostgreSQL 18.6 (127.0.0.1:55436),19,19,0,0,pg_main.trx,Evidence upload/download/versioning PG tests
+Backend PG,QualityOfficerTests,PostgreSQL 18.6 (127.0.0.1:55436),17,17,0,0,pg_main.trx,Exclusive QM Quality Officer appoint/remove lineage PG tests
+E2E Chromium,01-auth-and-governance.spec.ts,Live Vite 5174 + API 5299 + PG 55436,5,5,0,0,pw_part1_results.json,Auth & V1 governance E2E
+E2E Chromium,02-standards-and-scope.spec.ts,Live Vite 5174 + API 5299 + PG 55436,3,3,0,0,pw_part1_results.json,ISO 21001 empty catalog & scope snapshot E2E
+E2E Chromium,03-health-center-full-workflow-and-scanner.spec.ts,Live Vite 5174 + API 5299 + PG 55436,1,1,0,0,pw_part1_results.json,Full HEALTH_CENTER lifecycle + scanner + CAP + report E2E
+E2E Chromium,04-rtl-ltr-visual.spec.ts,Live Vite 5174 + API 5299 + PG 55436,2,2,0,0,pw_part1_results.json,Arabic RTL & English LTR at 1440px and 1024px
+E2E Chromium,06-official-checklist-and-report-alignment.spec.ts,Live Vite 5174 + API 5299 + PG 55436,1,1,0,0,pw_part1_results.json,DEV-07 13/31/36 checklist + TOP-0365 rejection + Section 5/7/8/10 + PDF/DOCX E2E
+E2E Chromium,05-restart-persistence.spec.ts,Live Vite 5174 + Restarted API 5299 + PG 55436,1,1,0,0,pw_part2_results.json,Cross-process API termination & PG persistence E2E
+

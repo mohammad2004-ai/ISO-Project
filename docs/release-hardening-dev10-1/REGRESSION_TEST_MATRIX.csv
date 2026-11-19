@@ -1,0 +1,39 @@
+SuiteGroup,Layer,TestSuiteOrCommand,TargetOrScope,Executed,Passed,Failed,Skipped,ArtifactOrNotes
+DotNet_Offline,Backend_Unit_Contract,AdversarialRemediationTests,"Security & lexical/runtime adversarial suites",118,118,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,DatabaseHardeningRunnerTests,"Harden runner behavior & safety guards",14,14,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,Dev04WorkflowPoliciesAndReportsTests,"V1 scope/policy/report rules",8,8,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,Dev06AiMasIntegrationTests,"Decoupled advisory AI client & circuit breaker",7,7,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,Dev07OfficialChecklistTests,"Official 13/31/36 checklist & report alignment",7,7,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,Dev08OperationalReadinessGateTests,"Authorization gate validation & historical block",3,3,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,Dev09AuthorizationProvenanceTests,"Cycle lock & provenance trust boundary",6,6,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,Dev101ProductionHardeningTests,"AllowedHosts/CORS/ForwardedHeaders/HSTS/HTTPS/Health/AI",6,6,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,EvidenceOptionBAndScannerTests,"Scanner fail-closed contract & dedicated scheme auth",28,28,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,JwtConfigurationTests,"Environment-strict JWT validation (no fallback secret)",16,16,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,QualityManagerUiCompletionTests,"QM UI completion backend parity",5,5,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,SqlPayloadLexicalScannerTests,"SQL static lexical scanner validation",115,115,0,0,dev101_offline.trx
+DotNet_Offline,Backend_Unit_Contract,V1Priority5And6Tests,"V1 priority workflow contracts",4,4,0,0,dev101_offline.trx
+DotNet_PostgreSQL,Backend_Integration,ApiIntegrationTests,"Core API endpoints & health probe on PG 18.6 (55442)",25,25,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,AuditCyclesAndHierarchyTests,"Academic cycle & hierarchy persistence",8,8,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,AuditSchedulingTests,"HC audit creation & scheduling rules",24,24,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,AuditTransitionTests,"Audit state-machine transition guards",36,36,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,DashboardAndFilteringTests,"Dashboard metrics & unit scoping",10,10,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,Dev07PostgreSqlChecklistIntegrationTests,"13/31/36 checklist DB immutability & scoring",2,2,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,Dev08PostgreSqlGateIntegrationTests,"Closure gate DB triggers & TOP-0365 rejection",1,1,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,Dev09PostgreSqlProvenanceIntegrationTests,"ExternallyVerified DB trigger rejection & cycle lock",2,2,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,EvidenceHardeningAndConcurrencyTests,"Evidence optimistic concurrency & immutability",11,11,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,EvidenceManagementTests,"Evidence document/version/mapping persistence",19,19,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,QualityOfficerTests,"QM-exclusive QO appointment/removal lineage",17,17,0,0,dev101_pg_main.trx
+DotNet_PostgreSQL,Backend_Integration,V14_1_ScannerPostgreSqlIntegrationTests,"Dedicated scanner role & append-only event ledger",3,3,0,0,dev101_pg_v14.trx
+Frontend,Static_Lint,"npm --prefix frontend run lint (oxlint)","40 files / 116 rules",1,1,0,0,"0 errors; 30 pre-existing warnings"
+Frontend,Unit_Component,"npm --prefix frontend run test -- --run (Vitest 5.0.5)","9 test files",63,63,0,0,"All 63 tests passed"
+Frontend,Production_Build,"npm --prefix frontend run build (tsc -b && vite build)","TypeScript + Vite bundle",1,1,0,0,"Succeeded cleanly (dist output)"
+Playwright_E2E,Browser_Acceptance,"01-auth-and-governance.spec.ts","Auth, QM/QO/LA boundaries, QO handover, non-pilot 403",5,5,0,0,"1440x900 Chromium -> API 5299 + PG 55442"
+Playwright_E2E,Browser_Acceptance,"02-standards-and-scope.spec.ts","ISO 21001 empty honesty, TOP-0365 reject, scope hash",3,3,0,0,"1440x900 Chromium -> API 5299 + PG 55442"
+Playwright_E2E,Browser_Acceptance,"03-health-center-full-workflow-and-scanner.spec.ts","HC full lifecycle Draft -> Closed + scanner fail-closed + CAP + PDF",1,1,0,0,"50.9s full workflow"
+Playwright_E2E,Browser_Acceptance,"04-rtl-ltr-visual.spec.ts","Arabic RTL & English LTR desktop-1440 + laptop-1024",2,2,0,0,"Zero horizontal overflow / errors"
+Playwright_E2E,Browser_Acceptance,"06-official-checklist-and-report-alignment.spec.ts","13/31/36 checklist, TOP-0365 block, 10-section PDF/DOCX",1,1,0,0,"16.2s end-to-end"
+Playwright_E2E,Browser_Persistence,"05-restart-persistence.spec.ts","Fresh API daemon restart -> DB & storage persistence",1,1,0,0,"12.1s post-restart verification"
+Database_Prod_DDL,DDL_Verification,"15-step clean chain + negative fail-closed tests","Isolated PG 18.6 zu_iso_db (55442)",1,1,0,0,"46 tables, 0 users, 13/31/36 checklist, 2026/2027 cycle"
+Database_Rollback,Compatibility_Proof,"DEV09_1 rollback + 2x idempotent re-apply","Isolated PG 18.6 zu_iso_db (55442)",1,1,0,0,"Constraint reverted cleanly & re-hardened idempotently"
+Git_Archive_Build,Release_Engineering,"Curated git write-tree/archive + secret scan + dotnet publish","382 curated files (aa30d55...)",1,1,0,0,"0 live secrets in runtime deployables; 26 publish files"
+

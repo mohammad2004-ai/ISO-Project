@@ -1,0 +1,40 @@
+Category,SuiteOrSpec,Environment,Total,Passed,Failed,Skipped,Flaky,ScopeNotes
+NET_Offline,AdversarialRemediationTests,InMemory / Pure Unit,118,118,0,0,0,Offline security/domain unit suite (dev08_offline.trx)
+NET_Offline,Dev04WorkflowPoliciesAndReportsTests,InMemory / Pure Unit,8,8,0,0,0,Scope/policy/report rules incl. DEV-08 authorization gate checks (dev08_offline.trx)
+NET_Offline,Dev06AiMasIntegrationTests,InMemory / Pure Unit,7,7,0,0,0,AI advisory decoupling and circuit-breaker tests (dev08_offline.trx)
+NET_Offline,Dev07OfficialChecklistTests,InMemory / Pure Unit,7,7,0,0,0,13/31/36 checklist API/service unit tests (dev08_offline.trx)
+NET_Offline,Dev08OperationalReadinessGateTests,InMemory / Pure Unit,3,3,0,0,0,DEV08-01 XOR finding + DEV08-02 gate/placeholder/diagnostic tests (dev08_offline.trx)
+NET_Offline,EvidenceOptionBAndScannerTests,InMemory / Pure Unit,28,28,0,0,0,Scanner fail-closed and storage unit tests (dev08_offline.trx)
+NET_Offline,Infrastructure.Migrations.DatabaseHardeningRunnerTests,Pure Unit,14,14,0,0,0,Migration hardening runner verification (dev08_offline.trx)
+NET_Offline,Infrastructure.Migrations.SqlPayloadLexicalScannerTests,Pure Unit,115,115,0,0,0,SQL migration lexical safety checks (dev08_offline.trx)
+NET_Offline,JwtConfigurationTests,Pure Unit,16,16,0,0,0,Fail-closed JWT secret/issuer/audience startup tests (dev08_offline.trx)
+NET_Offline,QualityManagerUiCompletionTests,Pure Unit,5,5,0,0,0,QM-only UI completion API contract tests (dev08_offline.trx)
+NET_Offline,V1Priority5And6Tests,Pure Unit,4,4,0,0,0,Priority 5/6 V1 governance unit tests (dev08_offline.trx)
+NET_PostgreSQL_V14,V14_1_ScannerPostgreSqlIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55438),3,3,0,0,0,Least-privilege scanner worker vs app role denial & ordered ledger (dev08_pg_v14.trx)
+NET_PostgreSQL_Main,ApiIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55438),25,25,0,0,0,Live API + PG integration baseline (dev08_pg_main.trx)
+NET_PostgreSQL_Main,AuditCyclesAndHierarchyTests,PostgreSQL 18.6 (127.0.0.1:55438),8,8,0,0,0,Audit cycles & organizational hierarchy PG checks (dev08_pg_main.trx)
+NET_PostgreSQL_Main,AuditSchedulingTests,PostgreSQL 18.6 (127.0.0.1:55438),24,24,0,0,0,Scheduling & HEALTH_CENTER pilot restrictions on PG (dev08_pg_main.trx)
+NET_PostgreSQL_Main,AuditTransitionTests,PostgreSQL 18.6 (127.0.0.1:55438),36,36,0,0,0,T-01..T-10 transitions & concurrency/idempotency on PG (dev08_pg_main.trx)
+NET_PostgreSQL_Main,DashboardAndFilteringTests,PostgreSQL 18.6 (127.0.0.1:55438),10,10,0,0,0,Dashboard metrics & role filtering on PG (dev08_pg_main.trx)
+NET_PostgreSQL_Main,Dev07PostgreSqlChecklistIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55438),2,2,0,0,0,DEV-07 institutional checklist + 10-section report PG integration (dev08_pg_main.trx)
+NET_PostgreSQL_Main,Dev08PostgreSqlGateIntegrationTests,PostgreSQL 18.6 (127.0.0.1:55438),1,1,0,0,0,Live API (400/409) + PG SQLSTATE 23514 triggers & XOR constraint verification (dev08_pg_main.trx)
+NET_PostgreSQL_Main,EvidenceHardeningAndConcurrencyTests,PostgreSQL 18.6 (127.0.0.1:55438),11,11,0,0,0,Evidence concurrency & SHA-256 integrity on PG (dev08_pg_main.trx)
+NET_PostgreSQL_Main,EvidenceManagementTests,PostgreSQL 18.6 (127.0.0.1:55438),19,19,0,0,0,Evidence lifecycle & PendingScan gate on PG (dev08_pg_main.trx)
+NET_PostgreSQL_Main,QualityOfficerTests,PostgreSQL 18.6 (127.0.0.1:55438),17,17,0,0,0,University-wide QM Quality Officer appointment/removal on PG (dev08_pg_main.trx)
+Frontend_Build_Lint,oxlint + tsc -b + vite build,Node / Vite 8.3.5,3,3,0,0,0,oxlint 0 errors (30 warnings across 40 files) + tsc exit 0 + vite build 2052 modules
+Frontend_Vitest,AuditReportModal.test.tsx,Vitest jsdom,3,3,0,0,0,Section 5 Observation exclusion / 5-tier Acceptable / Section 7 / DEV-08 gate block
+Frontend_Vitest,RemoveOfficerModal.test.tsx,Vitest jsdom,10,10,0,0,0,Quality Officer termination modal
+Frontend_Vitest,StartEvidenceCollectionModal.test.tsx,Vitest jsdom,10,10,0,0,0,T-02 readiness modal
+Frontend_Vitest,PromoteAuditModal.test.tsx,Vitest jsdom,12,12,0,0,0,T-01 promotion modal validation
+Frontend_Vitest,AppOfficersWorkflow.test.tsx,Vitest jsdom,4,4,0,0,0,Officers grid & Terminated history lineage
+Frontend_Vitest,EvidenceWorkspaceModal.test.tsx,Vitest jsdom,10,10,0,0,0,Scanner banner / QM-only controls / evaluation gate
+Frontend_Vitest,V1UiCompletion.test.tsx,Vitest jsdom,7,7,0,0,0,Empty ISO_21001_2025 honesty & EvidenceWorkspace flows
+Frontend_Vitest,V1WorkflowAndAi.test.tsx,Vitest jsdom,3,3,0,0,0,AI advisory-only UI workflow checks
+Frontend_Vitest,AuditChecklistModal.test.tsx,Vitest jsdom,2,2,0,0,0,13-domain/31-question/36-evidence modal tests
+Browser_E2E_Phase1,01-auth-and-governance.spec.ts,Chromium + Vite 5174 + API 5299 + PG 55438,5,5,0,0,0,Invalid login / QM persistence / 403 non-QM / FAC_IT QO handover / non-pilot 403
+Browser_E2E_Phase1,02-standards-and-scope.spec.ts,Chromium + Vite 5174 + API 5299 + PG 55438,3,3,0,0,0,Empty ISO 21001 honesty / PENDING decree block / SHA-256 scope freeze
+Browser_E2E_Phase1,03-health-center-full-workflow-and-scanner.spec.ts,Chromium + Vite 5174 + API 5299 + PG 55438,1,1,0,0,0,Synthetic HC Draft->Closed with fail-closed scanner / CAP / DEV-08 gate warning+auth / PDF+DOCX
+Browser_E2E_Phase1,04-rtl-ltr-visual.spec.ts,Chromium + Vite 5174 + API 5299 + PG 55438,2,2,0,0,0,Arabic RTL & English LTR overflow checks at 1440px and 1024px
+Browser_E2E_Phase1,06-official-checklist-and-report-alignment.spec.ts,Chromium + Vite 5174 + API 5299 + PG 55438,1,1,0,0,0,13/31/36 checklist / TOP-0365 rejection / 10-section report / PDF+DOCX RTL+LTR
+Browser_E2E_Phase2,05-restart-persistence.spec.ts,Chromium + Restarted API 5299 + PG 55438,1,1,0,0,0,Executed AFTER killing & restarting API daemon; verified closed audit/report/evidence/CAP/QO persisted
+

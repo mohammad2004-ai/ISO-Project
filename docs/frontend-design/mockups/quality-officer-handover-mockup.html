@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZU-ISO-System — Quality Officer Handover Visual Mockup</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: 'Cairo', 'Inter', system-ui, sans-serif;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    [dir="ltr"] body {
+      font-family: 'Inter', 'Cairo', system-ui, sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col justify-center items-center p-4 antialiased">
+
+  <!-- MODAL CONTAINER (ELEVATED CARD) -->
+  <div class="bg-white rounded-2xl shadow-xl border border-slate-300 w-full max-w-3xl overflow-hidden flex flex-col">
+    
+    <!-- MODAL HEADER -->
+    <div class="bg-[#1D58A7] text-white p-5 flex items-start justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="p-1 rounded bg-white/10 text-amber-300 font-bold text-xs">حوكمة الجودة</span>
+          <span class="text-xs text-blue-200">صلاحية حصرية لمدير الجودة (Quality Manager Only)</span>
+        </div>
+        <h2 class="text-lg font-bold mt-1">تعيين واستبدال ضابط الجودة — نقل المهام بالفرز اليدوي</h2>
+        <p class="text-xs text-blue-100 mt-0.5">الوحدة المستهدفة: كلية تكنولوجيا المعلومات (IT_FACULTY) | [MOCK DATA]</p>
+      </div>
+      <a href="dashboard-mockup.html" class="text-blue-200 hover:text-white p-1 rounded" title="إغلاق والعودة">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </a>
+    </div>
+
+    <!-- WIZARD STEP INDICATOR -->
+    <div class="bg-slate-50 border-b border-slate-200 px-6 py-3 flex items-center justify-between text-xs">
+      <div class="flex items-center gap-2" id="step-ind-1">
+        <span class="w-6 h-6 rounded-full bg-[#1D58A7] text-white flex items-center justify-center font-bold">1</span>
+        <span class="font-bold text-slate-900">اختيار المرشح والسبب</span>
+      </div>
+      <div class="w-8 h-0.5 bg-slate-300"></div>
+      <div class="flex items-center gap-2 text-slate-400" id="step-ind-2">
+        <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold">2</span>
+        <span>فرز وتوزيع المهام المفتوحة</span>
+      </div>
+      <div class="w-8 h-0.5 bg-slate-300"></div>
+      <div class="flex items-center gap-2 text-slate-400" id="step-ind-3">
+        <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold">3</span>
+        <span>المراجعة والاعتماد النهائي</span>
+      </div>
+    </div>
+
+    <!-- MODAL BODY: STEP VIEWS -->
+    <div class="p-6 flex-1 overflow-y-auto">
+      
+      <!-- ================= STEP 1: CANDIDATE & JUSTIFICATION ================= -->
+      <div id="step-view-1" class="space-y-4">
+        
+        <!-- Outgoing Officer Card -->
+        <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-4 flex items-center justify-between">
+          <div>
+            <div class="text-[11px] font-bold text-amber-800">ضابط الجودة الحالي المستبدل:</div>
+            <div class="text-sm font-bold text-slate-900 mt-0.5">د. أحمد الزعبي (أستاذ مشارك - قسم علم الحاسوب)</div>
+            <div class="text-xs text-slate-600 mt-1 flex items-center gap-4">
+              <span>الرقم الوظيفي: <strong class="font-mono-code" dir="ltr">41082</strong></span>
+              <span>تاريخ التعيين: 2025-09-01</span>
+              <span class="text-amber-900 font-semibold">المهام المفتوحة: 2 مسودات + 1 رد CAR معلق</span>
+            </div>
+          </div>
+          <span class="bg-amber-200 text-amber-900 text-xs px-2.5 py-1 rounded-full font-bold">قيد الاستبدال</span>
+        </div>
+
+        <!-- New Candidate Selector -->
+        <div class="space-y-1.5">
+          <label class="block text-xs font-bold text-slate-800">
+            اختيار ضابط الجودة الجديد (من أعضاء هيئة التدريس / موظفي الجامعة):
+          </label>
+          <div class="relative">
+            <select class="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-medium">
+              <option selected>د. سامر حداد — أستاذ مشارك، قسم علم الحاسوب (رقم وظيفي: 48920)</option>
+              <option>د. رشا العبادي — أستاذ مساعد، قسم هندسة البرمجيات (رقم وظيفي: 49102)</option>
+              <option>أ. إبراهيم الخالدي — مدرس، قسم الأمن السيبراني (رقم وظيفي: 47810)</option>
+            </select>
+          </div>
+          <p class="text-[11px] text-slate-500">تم جلب القائمة من دليل الموظفين المعتمد بعمادة شؤون أعضاء هيئة التدريس.</p>
+        </div>
+
+        <!-- Mandatory Justification -->
+        <div class="space-y-1.5">
+          <label class="block text-xs font-bold text-slate-800 flex items-center justify-between">
+            <span>السبب الإداري الإلزامي للاستبدال والتدوير:</span>
+            <span class="text-[10px] text-red-600 font-normal">مطلوب لتوثيق سجل التدقيق</span>
+          </label>
+          <textarea rows="3" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 leading-relaxed" placeholder="أدخل المبرر الإداري وقرار التعيين الرسمي...">بناءً على قرار مجلس العمداء رقم 842 بتدوير المهام الإدارية وضباط الجودة للعام الجامعي 2026/2025، وتكليف الزميل د. سامر حداد بمهام ضابط الجودة لكلية تكنولوجيا المعلومات خلفاً للدكتور أحمد الزعبي.</textarea>
+        </div>
+
+      </div>
+
+      <!-- ================= STEP 2: TASK-BY-TASK DISPOSITION TABLE ================= -->
+      <div id="step-view-2" class="space-y-4 hidden">
+        
+        <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900">
+          <strong>إجراء الفرز اليدوي للمهام:</strong> حدد مصير كل مهمة مفتوحة تخص الضابط السابق بدقة. لن يتم النقل التلقائي العشوائي.
+        </div>
+
+        <div class="border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+          <table class="w-full text-xs text-start">
+            <thead class="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+              <tr>
+                <th class="p-3 text-start">البند / رمز المهمة</th>
+                <th class="p-3 text-start">وصف المهمة المعلقة</th>
+                <th class="p-3 text-start">تاريخ البدء</th>
+                <th class="p-3 text-start">الإجراء المحدد (Disposition)</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              
+              <!-- Item 1: Draft Evidence -->
+              <tr class="hover:bg-slate-50">
+                <td class="p-3 font-mono-code font-bold text-[#1D58A7]" dir="ltr">ISO 8.5.1</td>
+                <td class="p-3">
+                  <div class="font-bold text-slate-800">مسودة محضر مراجعة الخطة الاسترشادية</div>
+                  <div class="text-[10px] text-slate-500 font-mono-code">DOC-DRAFT-01</div>
+                </td>
+                <td class="p-3 text-slate-500">2026-10-15</td>
+                <td class="p-3">
+                  <select class="w-full text-xs p-1.5 border border-slate-300 rounded bg-white text-slate-900 font-semibold">
+                    <option selected>تحويل إلى الضابط الجديد (د. سامر حداد)</option>
+                    <option>أرشفة / إلغاء المسودة</option>
+                    <option>إحالة للإشراف المشترك</option>
+                  </select>
+                </td>
+              </tr>
+
+              <!-- Item 2: Stale Draft -->
+              <tr class="hover:bg-slate-50">
+                <td class="p-3 font-mono-code font-bold text-[#1D58A7]" dir="ltr">ISO 7.1.5</td>
+                <td class="p-3">
+                  <div class="font-bold text-slate-800">مسودة شهادات معايرة أجهزة المختبرات</div>
+                  <div class="text-[10px] text-slate-500 font-mono-code">DOC-DRAFT-02 (ملف قديم)</div>
+                </td>
+                <td class="p-3 text-slate-500">2026-09-20</td>
+                <td class="p-3">
+                  <select class="w-full text-xs p-1.5 border border-slate-300 rounded bg-white text-slate-900 font-semibold">
+                    <option>تحويل إلى الضابط الجديد (د. سامر حداد)</option>
+                    <option selected>أرشفة / إلغاء المسودة (ملف مكرر)</option>
+                    <option>إحالة للعميد</option>
+                  </select>
+                </td>
+              </tr>
+
+              <!-- Item 3: CAR Response -->
+              <tr class="hover:bg-slate-50">
+                <td class="p-3 font-mono-code font-bold text-red-700" dir="ltr">CAR-2026-IT-002</td>
+                <td class="p-3">
+                  <div class="font-bold text-slate-800">رد معلق على عدم مطابقة (حرجة)</div>
+                  <div class="text-[10px] text-red-600 font-semibold">موعد الاستحقاق خلال 5 أيام</div>
+                </td>
+                <td class="p-3 text-slate-500">2026-10-24</td>
+                <td class="p-3">
+                  <select class="w-full text-xs p-1.5 border border-slate-300 rounded bg-white text-slate-900 font-semibold">
+                    <option>تحويل إلى الضابط الجديد (د. سامر حداد)</option>
+                    <option selected>تصعيد إلى عميد الكلية للمتابعة المباشرة</option>
+                  </select>
+                </td>
+              </tr>
+
+            </tbody>
+          </table>
+        </div>
+
+        <p class="text-[11px] text-slate-500">
+          ملاحظة حوكمة: كافة الوثائق المعتمدة والمرفوعة سابقاً تبقى منسوبة تاريخياً في السجل للدكتور أحمد الزعبي ولن يتم حذف أو تعديل اسم الكاتب الأصلي.
+        </p>
+
+      </div>
+
+      <!-- ================= STEP 3: SUMMARY & FINAL COMMIT ================= -->
+      <div id="step-view-3" class="space-y-4 hidden">
+        
+        <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-2 text-xs">
+          <div class="font-bold text-emerald-900 text-sm flex items-center gap-2">
+            <svg class="w-5 h-5 text-emerald-600" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+            <span>ملخص قرار التعيين وتوزيع المهام المعتمد:</span>
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-slate-700 pt-1">
+            <div>• الوحدة المستهدفة: <strong>كلية تكنولوجيا المعلومات</strong></div>
+            <div>• الضابط السابق: <strong>د. أحمد الزعبي (سحب الصلاحيات فورياً)</strong></div>
+            <div>• الضابط الجديد: <strong>د. سامر حداد (تفعيل الحساب)</strong></div>
+            <div>• المهام المحولة للجديد: <strong>1 مسودة (DOC-DRAFT-01)</strong></div>
+            <div>• المهام الملغاة/المؤرشفة: <strong>1 مسودة قديمة (DOC-DRAFT-02)</strong></div>
+            <div>• المهام المصعدة للعميد: <strong>1 رد حالة عدم مطابقة (CAR-002)</strong></div>
+          </div>
+        </div>
+
+        <!-- Legal Acknowledgment -->
+        <div class="bg-slate-50 border border-slate-300 rounded-xl p-4 text-xs space-y-2">
+          <label class="flex items-start gap-2.5 cursor-pointer">
+            <input type="checkbox" id="legal-ack-chk" class="mt-0.5 rounded text-[#1D58A7] focus:ring-blue-500">
+            <span class="text-slate-800 leading-relaxed font-semibold">
+              أقر بصفتي مديراً لعمادة الجودة والاعتماد بصحة القرارات المبينة أعلاه، وأدرك أن سحب صلاحيات التعديل السابقة ونقل المهام سيتم تنفيذه على الخادم مباشرة مع تسجيل المعاملة في السجل العدلي للتدقيق (Audit Trail Table).
+            </span>
+          </label>
+        </div>
+
+      </div>
+
+    </div>
+
+    <!-- MODAL FOOTER WITH NAV BUTTONS -->
+    <div class="bg-slate-50 border-t border-slate-200 px-6 py-4 flex items-center justify-between">
+      <button onclick="prevStep()" id="btn-prev" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg hidden">
+        ◀ السابق
+      </button>
+      <div></div>
+      <div class="flex items-center gap-2">
+        <a href="dashboard-mockup.html" class="px-4 py-2 text-xs text-slate-600 hover:bg-slate-200 rounded-lg">إلغاء الأمر</a>
+        <button onclick="nextStep()" id="btn-next" class="px-5 py-2 text-xs font-bold bg-[#1D58A7] hover:bg-blue-900 text-white rounded-lg shadow-sm">
+          التالي: فرز المهام المعلقة ▶
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    let currentStep = 1;
+    function showStep(step) {
+      currentStep = step;
+      document.getElementById('step-view-1').classList.toggle('hidden', step !== 1);
+      document.getElementById('step-view-2').classList.toggle('hidden', step !== 2);
+      document.getElementById('step-view-3').classList.toggle('hidden', step !== 3);
+
+      document.getElementById('btn-prev').classList.toggle('hidden', step === 1);
+      
+      const nextBtn = document.getElementById('btn-next');
+      if (step === 1) {
+        nextBtn.textContent = 'التالي: فرز المهام المعلقة ▶';
+        nextBtn.className = "px-5 py-2 text-xs font-bold bg-[#1D58A7] hover:bg-blue-900 text-white rounded-lg shadow-sm";
+      } else if (step === 2) {
+        nextBtn.textContent = 'التالي: مراجعة الملخص النهائي ▶';
+        nextBtn.className = "px-5 py-2 text-xs font-bold bg-[#1D58A7] hover:bg-blue-900 text-white rounded-lg shadow-sm";
+      } else if (step === 3) {
+        nextBtn.textContent = '🔒 اعتماد التعيين ونقل الصلاحيات رسمياً';
+        nextBtn.className = "px-6 py-2 text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg shadow-sm";
+      }
+
+      // Update indicator styles
+      for (let i = 1; i <= 3; i++) {
+        const ind = document.getElementById('step-ind-' + i);
+        if (i < step) {
+          ind.className = "flex items-center gap-2 text-emerald-700 font-bold";
+        } else if (i === step) {
+          ind.className = "flex items-center gap-2 text-[#1D58A7] font-bold";
+        } else {
+          ind.className = "flex items-center gap-2 text-slate-400";
+        }
+      }
+    }
+
+    function nextStep() {
+      if (currentStep < 3) {
+        showStep(currentStep + 1);
+      } else {
+        const chk = document.getElementById('legal-ack-chk');
+        if (!chk.checked) {
+          alert('يرجى تأكيد الإقرار الإداري للمتابعة.');
+          return;
+        }
+        alert('تمت المعاملة بنجاح: تم تعيين د. سامر حداد ضابطاً للجودة وتم ترحيل وتوثيق المهام في سجل التدقيق غير القابل للتعديل [MOCK COMMIT].');
+        window.location.href = 'dashboard-mockup.html';
+      }
+    }
+
+    function prevStep() {
+      if (currentStep > 1) {
+        showStep(currentStep - 1);
+      }
+    }
+  </script>
+</body>
+</html>
+

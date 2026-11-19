@@ -1,0 +1,287 @@
+using System;
+using System.Collections.Generic;
+using System.Security.Claims;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using ZU.IsoSystem.Api.Models.DTOs;
+using ZU.IsoSystem.Api.Services;
+using ZU.IsoSystem.Api.Services.Security;
+
+namespace ZU.IsoSystem.Api.Controllers
+{
+    [ApiController]
+    [Authorize]
+    public class InstitutionalChecklistController : ControllerBase
+    {
+        private readonly IInstitutionalChecklistService _service;
+        private readonly IResourceAuthorizationService _authz;
+
+        public InstitutionalChecklistController(IInstitutionalChecklistService service, IResourceAuthorizationService authz)
+        {
+            _service = service;
+            _authz = authz;
+        }
+
+        private async Task<ActionResult?> AuthorizeAuditReadAsync(Guid auditId)
+        {
+            if (!TryGetCallerUserId(out var callerUserId))
+            {
+                return Unauthorized();
+            }
+
+            var authCheck = await _authz.AuthorizeAuditReadAsync(callerUserId, auditId);
+            if (!authCheck.Caller.IsQualityManager && !authCheck.IsAllowed)
+            {
+                return Forbid();
+            }
+            if (!authCheck.AuditExists)
+            {
+                return NotFound(new ErrorResponseDto
+                {
+                    ErrorCode = AuditTransitionErrorCodes.AuditNotFound,
+                    Message = "عملية التدقيق غير موجودة."
+                });
+            }
+            return authCheck.IsAllowed ? null : Forbid();
+        }
+
+        [HttpGet("api/v1/checklist/catalog")]
+        public async Task<ActionResult<InstitutionalChecklistCatalogDto>> GetCatalog([FromQuery] string? unitCode = null)
+        {
+            if (!TryGetCallerUserId(out var callerUserId))
+            {
+                return Unauthorized();
+            }
+
+            var caller = await _authz.GetCallerContextAsync(callerUserId);
+            if (!caller.IsActiveUser || !caller.IsQualityManager)
+            {
+                return Forbid();
+            }
+
+            return Ok(await _service.GetActiveCatalogAsync(unitCode));
+        }
+
+        [HttpGet("api/v1/checklist/health-center-guide")]
+        public async Task<ActionResult<InstitutionalChecklistCatalogDto>> GetHealthCenterRequirementsGuide()
+        {
+            if (!TryGetCallerUserId(out var callerUserId))
+            {
+                return Unauthorized();
+            }
+
+            var authCheck = await _authz.AuthorizeHealthCenterSubmissionAsync(
+                callerUserId,
+                allowQualityManager: true,
+                allowHealthCenterRep: true);
+
+            if (!authCheck.IsAllowed)
+            {
+                return Forbid();
+            }
+
+            return Ok(await _service.GetActiveCatalogAsync(QualityManagerAuthorizationGuard.V1PilotUnitCode));
+        }
+
+        [HttpGet("api/v1/audits/{auditId:guid}/checklist")]
+        public async Task<ActionResult<AuditChecklistWorkspaceDto>> GetAuditChecklist(Guid auditId)
+        {
+            var authError = await AuthorizeAuditReadAsync(auditId);
+            if (authError != null) return authError;
+
+            try
+            {
+                return Ok(await _service.GetAuditChecklistWorkspaceAsync(auditId));
+            }
+            catch (AuditNotFoundException ex)
+            {
+                return NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = ex.Message });
+            }
+        }
+
+        [HttpPut("api/v1/audits/{auditId:guid}/checklist/questions/{questionId:guid}/assessment")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistQuestionStateDto>> UpdateQuestionAssessment(
+            Guid auditId,
+            Guid questionId,
+            [FromBody] UpdateChecklistQuestionAssessmentRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                return Ok(await _service.UpdateQuestionAssessmentAsync(auditId, questionId, request, callerUserId));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPut("api/v1/audits/{auditId:guid}/checklist/evidence-items/{requiredEvidenceItemId:guid}/observation")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistRequiredEvidenceSlotDto>> UpdateEvidenceSlotObservation(
+            Guid auditId,
+            Guid requiredEvidenceItemId,
+            [FromBody] UpdateChecklistEvidenceObservationRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                return Ok(await _service.UpdateEvidenceSlotObservationAsync(auditId, requiredEvidenceItemId, request, callerUserId));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/audits/{auditId:guid}/checklist/evidence-items/{requiredEvidenceItemId:guid}/link-evidence")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistRequiredEvidenceSlotDto>> LinkEvidenceToSlot(
+            Guid auditId,
+            Guid requiredEvidenceItemId,
+            [FromBody] LinkChecklistEvidenceRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                return Ok(await _service.LinkEvidenceToSlotAsync(auditId, requiredEvidenceItemId, request, callerUserId));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpDelete("api/v1/audits/{auditId:guid}/checklist/evidence-links/{linkId:guid}")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<IActionResult> DeactivateEvidenceLink(Guid auditId, Guid linkId)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                await _service.DeactivateEvidenceLinkAsync(auditId, linkId, callerUserId);
+                return NoContent();
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/audits/{auditId:guid}/checklist/questions/{questionId:guid}/findings")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistLinkedFindingDto>> CreateFindingForQuestion(
+            Guid auditId,
+            Guid questionId,
+            [FromBody] CreateChecklistQuestionFindingRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                var created = await _service.CreateFindingForQuestionAsync(auditId, questionId, request, callerUserId);
+                return StatusCode(201, created);
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/audits/{auditId:guid}/checklist/questions/{questionId:guid}/link-finding")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistLinkedFindingDto>> LinkExistingFinding(
+            Guid auditId,
+            Guid questionId,
+            [FromBody] LinkExistingFindingToChecklistQuestionRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                return Ok(await _service.LinkExistingFindingToQuestionAsync(auditId, questionId, request, callerUserId));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPut("api/v1/audits/{auditId:guid}/checklist/authorization")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditAuthorizationGateDto>> UpdateAuthorizationGate(
+            Guid auditId,
+            [FromBody] UpdateAuditAuthorizationGateRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                return Ok(await _service.UpdateAuthorizationGateAsync(auditId, request, callerUserId));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpGet("api/v1/audits/{auditId:guid}/checklist/authorization/history")]
+        public async Task<ActionResult<List<AuditAuthorizationGateEventDto>>> GetAuthorizationGateHistory(Guid auditId)
+        {
+            var authError = await AuthorizeAuditReadAsync(auditId);
+            if (authError != null) return authError;
+
+            try
+            {
+                return Ok(await _service.GetAuthorizationGateHistoryAsync(auditId));
+            }
+            catch (AuditNotFoundException ex)
+            {
+                return NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = ex.Message });
+            }
+        }
+
+        [HttpGet("api/v1/audits/{auditId:guid}/report/recommendations")]
+        public async Task<ActionResult<List<ReportRecommendationItemDto>>> GetRecommendations(Guid auditId)
+        {
+            var authError = await AuthorizeAuditReadAsync(auditId);
+            if (authError != null) return authError;
+
+            try
+            {
+                return Ok(await _service.GetReportRecommendationsAsync(auditId));
+            }
+            catch (AuditNotFoundException ex)
+            {
+                return NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = ex.Message });
+            }
+        }
+
+        [HttpPost("api/v1/audits/{auditId:guid}/report/recommendations")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<ReportRecommendationItemDto>> AddRecommendation(
+            Guid auditId,
+            [FromBody] CreateOfficialReportRecommendationRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                var created = await _service.AddReportRecommendationAsync(auditId, request, callerUserId);
+                return StatusCode(201, created);
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpDelete("api/v1/audits/{auditId:guid}/report/recommendations/{recommendationId:guid}")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<IActionResult> DeactivateRecommendation(Guid auditId, Guid recommendationId)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            try
+            {
+                await _service.DeactivateReportRecommendationAsync(auditId, recommendationId, callerUserId);
+                return NoContent();
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        private ActionResult HandleMutationException(Exception ex)
+        {
+            return ex switch
+            {
+                AuditNotFoundException notFound => NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = notFound.Message }),
+                KeyNotFoundException keyNotFound => NotFound(new ErrorResponseDto { ErrorCode = "CHECKLIST_ITEM_NOT_FOUND", Message = keyNotFound.Message }),
+                QualityManagerAuthorizationException authEx => StatusCode(403, new ErrorResponseDto { ErrorCode = authEx.ErrorCode, Message = authEx.Message }),
+                AuditScopeException scopeEx => StatusCode(403, new ErrorResponseDto { ErrorCode = scopeEx.ErrorCode, Message = scopeEx.Message }),
+                ArgumentException argEx => BadRequest(new ErrorResponseDto { ErrorCode = "CHECKLIST_VALIDATION_ERROR", Message = argEx.Message }),
+                TransitionValidationException trEx => Conflict(new ErrorResponseDto { ErrorCode = trEx.ErrorCode, Message = trEx.Message }),
+                _ => throw ex
+            };
+        }
+
+        private bool TryGetCallerUserId(out Guid userId)
+        {
+            var claim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return Guid.TryParse(claim, out userId);
+        }
+    }
+}
+

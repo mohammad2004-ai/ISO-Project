@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZU-ISO-System — Operational Dashboard Visual Mockup</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --zu-primary: #2570D8;
+      --zu-primary-dark: #1D58A7;
+      --zu-accent: #4D372C;
+      --zu-accent-tint: #F7F4F0;
+      --zu-success: #15803D;
+      --zu-warning: #B45309;
+      --zu-error: #B91C1C;
+    }
+    body {
+      font-family: 'Cairo', 'Inter', system-ui, sans-serif;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    [dir="ltr"] body {
+      font-family: 'Inter', 'Cairo', system-ui, sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col antialiased">
+
+  <!-- TOP NOTICE BAR -->
+  <div class="bg-[#4D372C] text-white text-xs px-4 py-1.5 flex flex-wrap justify-between items-center border-b border-[#3d2c23]">
+    <div class="flex items-center gap-2">
+      <span class="inline-block w-2 h-2 rounded-full bg-amber-400"></span>
+      <span class="font-medium" id="banner-text">معاينة بصرية أولية معتمدة — كافة البيانات المعروضة تمثيلية [MOCK DATA]</span>
+    </div>
+    <div class="flex items-center gap-4 text-slate-200">
+      <span class="hidden sm:inline">نظام جامعة الزرقاء للجودة والاعتماد</span>
+      <span class="font-mono-code text-[11px] bg-black/20 px-2 py-0.5 rounded" dir="ltr">ARCH-REV: 2026-10-29</span>
+    </div>
+  </div>
+
+  <!-- PERSISTENT APP HEADER -->
+  <header class="bg-[#1D58A7] text-white shadow-md sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      
+      <!-- Brand & University Crest -->
+      <div class="flex items-center gap-3">
+        <button id="sidebar-toggle" class="p-1.5 rounded hover:bg-white/10 text-white focus:outline-none focus:ring-2 focus:ring-white">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center font-bold text-lg text-amber-300 shadow-inner">
+            ZU
+          </div>
+          <div>
+            <h1 class="font-bold text-base sm:text-lg leading-tight tracking-wide" id="app-title">جامعة الزرقاء — نظام إدارة وتدقيق الجودة</h1>
+            <p class="text-xs text-blue-200 hidden sm:block" id="app-subtitle">عمادة الاعتماد وضمان الجودة | ISO 9001 &amp; ISO 21001</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Search Command Palette -->
+      <div class="hidden md:flex flex-1 max-w-md mx-4">
+        <div class="relative w-full">
+          <span class="absolute inset-y-0 start-0 flex items-center ps-3 text-blue-200 pointer-events-none">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+          </span>
+          <input type="text" readonly placeholder="بحث سريع في الكليات والبنود والأدلة... (Ctrl+K)" id="search-placeholder" class="w-full bg-white/10 hover:bg-white/15 text-white placeholder-blue-200 text-xs rounded-lg ps-9 pe-12 py-2 border border-white/20 focus:outline-none focus:ring-2 focus:ring-sky-300 transition cursor-pointer">
+          <span class="absolute inset-y-0 end-0 flex items-center pe-2 text-[10px] text-blue-200 font-mono-code">⌘K</span>
+        </div>
+      </div>
+
+      <!-- Controls: Language Toggle & Profile -->
+      <div class="flex items-center gap-3">
+        <!-- Interactive Language Switcher -->
+        <button id="lang-switch-btn" onclick="toggleLanguage()" class="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 border border-white/20 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"/></svg>
+          <span id="lang-btn-label">English</span>
+        </button>
+
+        <!-- Notification Bell -->
+        <div class="relative">
+          <button class="p-1.5 rounded hover:bg-white/10 relative text-white">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+            <span class="absolute top-0.5 end-0.5 w-4 h-4 bg-red-500 text-white rounded-full text-[10px] font-bold flex items-center justify-center">3</span>
+          </button>
+        </div>
+
+        <!-- User Profile Pill -->
+        <div class="flex items-center gap-2 border-s border-white/20 ps-3">
+          <div class="w-8 h-8 rounded-full bg-amber-400 text-[#4D372C] font-bold flex items-center justify-center text-xs shadow">
+            أ.ز
+          </div>
+          <div class="hidden lg:block text-start">
+            <div class="text-xs font-semibold leading-none" id="user-name">د. أحمد الزعبي</div>
+            <div class="text-[10px] text-blue-200 mt-0.5 flex items-center gap-1">
+              <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+              <span id="user-role-badge">مدير الجودة (صلاحية كاملة)</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </header>
+
+  <!-- ROLE SWITCHER PREVIEW STRIP (SIMULATION TOOL) -->
+  <div class="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2">
+      <span class="font-bold text-amber-800">أداة محاكاة الصلاحيات:</span>
+      <span>عرض واجهة المستخدم الحالية بناءً على الدور المعتمد:</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <button onclick="setSimulatedRole('qm')" id="btn-role-qm" class="px-2 py-1 rounded bg-[#1D58A7] text-white font-semibold">1. مدير الجودة (Quality Manager)</button>
+      <button onclick="setSimulatedRole('auditor')" id="btn-role-auditor" class="px-2 py-1 rounded bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">2. مدقق داخلي (Auditor)</button>
+      <button onclick="setSimulatedRole('qo')" id="btn-role-qo" class="px-2 py-1 rounded bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">3. ضابط جودة الكلية (Officer)</button>
+    </div>
+  </div>
+
+  <!-- MAIN BODY LAYOUT -->
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
+    
+    <!-- GREETING & AUDIT CYCLE BANNER -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <h2 class="text-xl font-bold text-slate-900" id="welcome-title">مرحباً بك، د. أحمد الزعبي</h2>
+          <span class="bg-blue-100 text-blue-800 text-xs px-2.5 py-0.5 rounded-full font-medium" id="scope-pill">نطاق الجامعة العام</span>
+        </div>
+        <p class="text-sm text-slate-600 mt-1" id="welcome-subtitle">
+          متابعة عمليات التدقيق الداخلي والامتثال لمعايير الجودة 
+          <span class="font-semibold text-slate-800">ISO 9001:2015</span> 
+          و 
+          <span class="inline-flex items-center gap-1 font-semibold text-slate-800" title="المواصفة قيد التحقق الرسمي">
+            ISO 21001:2018
+            <span class="bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.2 rounded font-normal border border-amber-300">قيد التحقق المؤسسي</span>
+          </span>
+        </p>
+      </div>
+      <div class="flex items-center gap-3">
+        <div class="text-start bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+          <div class="text-[11px] text-slate-500 font-medium">الدورة الحالية المعتمدة</div>
+          <div class="text-xs font-bold text-[#1D58A7]" id="cycle-label">العام الجامعي 2026/2025 (الفصل الأول)</div>
+        </div>
+        <div id="qm-schedule-action">
+          <button class="bg-[#1D58A7] hover:bg-blue-900 text-white text-xs px-3.5 py-2.5 rounded-lg font-semibold shadow-sm transition flex items-center gap-1.5">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            <span>جدولة تدقيق جديد</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- METRIC CARDS STRIP (4 KPI TILES) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      
+      <!-- Card 1: Active Audits -->
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm hover:shadow-md transition">
+        <div class="flex items-center justify-between text-slate-500 mb-2">
+          <span class="text-xs font-semibold" id="kpi-audits-title">عمليات التدقيق النشطة</span>
+          <div class="w-7 h-7 rounded-lg bg-blue-50 text-[#1D58A7] flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+          </div>
+        </div>
+        <div class="text-2xl font-bold text-slate-900 font-mono-code">12</div>
+        <div class="mt-2 text-xs flex items-center gap-1 text-slate-600">
+          <span class="inline-block w-2 h-2 rounded-full bg-sky-500"></span>
+          <span>3 عمليات بانتظار الإغلاق والاعتماد</span>
+        </div>
+      </div>
+
+      <!-- Card 2: Verified Evidence Documents -->
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm hover:shadow-md transition">
+        <div class="flex items-center justify-between text-slate-500 mb-2">
+          <span class="text-xs font-semibold" id="kpi-evidence-title">وثائق الأدلة المودعة</span>
+          <div class="w-7 h-7 rounded-lg bg-emerald-50 text-[#15803D] flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          </div>
+        </div>
+        <div class="text-2xl font-bold text-slate-900 font-mono-code">248</div>
+        <div class="mt-2 text-xs flex items-center gap-1.5">
+          <span class="text-emerald-700 font-semibold flex items-center gap-0.5">
+            <svg class="w-3.5 h-3.5 inline" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+            234 سليم ومتحقق منه
+          </span>
+          <span class="text-slate-400">|</span>
+          <span class="text-purple-700 font-semibold">1 محجوز أمنياً</span>
+        </div>
+      </div>
+
+      <!-- Card 3: Open Non-Conformances (CARs) -->
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm hover:shadow-md transition">
+        <div class="flex items-center justify-between text-slate-500 mb-2">
+          <span class="text-xs font-semibold" id="kpi-cars-title">حالات عدم المطابقة المفتوحة</span>
+          <div class="w-7 h-7 rounded-lg bg-red-50 text-[#B91C1C] flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          </div>
+        </div>
+        <div class="text-2xl font-bold text-slate-900 font-mono-code">7</div>
+        <div class="mt-2 text-xs flex items-center gap-1.5">
+          <span class="text-red-700 font-semibold bg-red-50 px-1.5 py-0.5 rounded border border-red-200">2 حرجة (Major)</span>
+          <span class="text-amber-700 font-medium">5 ثانوية (Minor)</span>
+        </div>
+      </div>
+
+      <!-- Card 4: Urgent Actions Required -->
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm hover:shadow-md transition">
+        <div class="flex items-center justify-between text-slate-500 mb-2">
+          <span class="text-xs font-semibold" id="kpi-actions-title">مهام تتطلب تدخلاً عاجلاً</span>
+          <div class="w-7 h-7 rounded-lg bg-amber-50 text-[#B45309] flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          </div>
+        </div>
+        <div class="text-2xl font-bold text-slate-900 font-mono-code">4</div>
+        <div class="mt-2 text-xs flex items-center gap-1 text-amber-700 font-medium">
+          <span class="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
+          <span>مواعيد استحقاق خلال أقل من 48 ساعة</span>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- MAIN TWO-COLUMN SPLIT -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      
+      <!-- COLUMN 1 (7 COLS): ACTIVE AUDIT WORKFLOWS -->
+      <div class="lg:col-span-7 space-y-4">
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <svg class="w-4 h-4 text-[#1D58A7]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+              <span>عمليات التدقيق الجارية للكليات والمراكز</span>
+            </h3>
+            <a href="#" class="text-xs font-semibold text-[#1D58A7] hover:underline">عرض كافة السجلات (12) ←</a>
+          </div>
+
+          <div class="divide-y divide-slate-100">
+            
+            <!-- Audit Item 1 -->
+            <div class="p-4 hover:bg-slate-50/80 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm text-slate-900">كلية تكنولوجيا المعلومات</span>
+                  <span class="font-mono-code text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded" dir="ltr">QA-2026-IT</span>
+                  <span class="bg-amber-100 text-amber-800 text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 border border-amber-300">
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                    مراجعة الأدلة (EvidenceReview)
+                  </span>
+                </div>
+                <div class="text-xs text-slate-500 flex items-center gap-3">
+                  <span>المعيار: ISO 9001:2015</span>
+                  <span>المدقق الرئيسي: د. عمر المصري</span>
+                  <span>ضباط الجودة: د. أحمد الزعبي</span>
+                </div>
+              </div>
+              <div class="flex sm:flex-col items-end justify-between gap-2">
+                <div class="w-32 bg-slate-200 rounded-full h-2 overflow-hidden">
+                  <div class="bg-[#1D58A7] h-2 rounded-full" style="width: 60%"></div>
+                </div>
+                <a href="audit-workspace-mockup.html" class="inline-flex items-center gap-1 text-xs font-semibold text-[#1D58A7] hover:text-blue-900 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded transition border border-blue-200">
+                  <span>فتح بيئة التدقيق</span>
+                  <svg class="w-3.5 h-3.5 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                </a>
+              </div>
+            </div>
+
+            <!-- Audit Item 2 -->
+            <div class="p-4 hover:bg-slate-50/80 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm text-slate-900">كلية الصيدلة</span>
+                  <span class="font-mono-code text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded" dir="ltr">QA-2026-PHARM</span>
+                  <span class="bg-emerald-100 text-emerald-800 text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 border border-emerald-300">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                    جاهز للإغلاق (ReadyForClosure)
+                  </span>
+                </div>
+                <div class="text-xs text-slate-500 flex items-center gap-3">
+                  <span>المعيار: ISO 9001:2015</span>
+                  <span>المدقق الرئيسي: د. رنا حداد</span>
+                </div>
+              </div>
+              <div class="flex sm:flex-col items-end justify-between gap-2">
+                <div class="w-32 bg-slate-200 rounded-full h-2 overflow-hidden">
+                  <div class="bg-emerald-600 h-2 rounded-full" style="width: 95%"></div>
+                </div>
+                <span class="text-[11px] text-emerald-700 font-semibold">بانتظار توقيع مدير الجودة</span>
+              </div>
+            </div>
+
+            <!-- Audit Item 3 -->
+            <div class="p-4 hover:bg-slate-50/80 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm text-slate-900">كلية التمريض</span>
+                  <span class="font-mono-code text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded" dir="ltr">QA-2026-NUR</span>
+                  <span class="bg-blue-100 text-blue-800 text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 border border-blue-300">
+                    <span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+                    جمع الأدلة (EvidenceCollection)
+                  </span>
+                </div>
+                <div class="text-xs text-slate-500 flex items-center gap-3">
+                  <span>المعيار: ISO 21001:2018 (قيد التحقق)</span>
+                  <span>المدقق الرئيسي: د. رنا حداد</span>
+                </div>
+              </div>
+              <div class="flex sm:flex-col items-end justify-between gap-2">
+                <div class="w-32 bg-slate-200 rounded-full h-2 overflow-hidden">
+                  <div class="bg-blue-600 h-2 rounded-full" style="width: 35%"></div>
+                </div>
+                <span class="text-[11px] text-slate-500">14 وثيقة مرفوعة</span>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- COLUMN 2 (5 COLS): URGENT ACTIONS & GOVERNANCE ALERTS -->
+      <div class="lg:col-span-5 space-y-4">
+        
+        <!-- Urgent Actions Card -->
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+          <h3 class="text-sm font-bold text-slate-900 flex items-center justify-between pb-3 border-b border-slate-200">
+            <span class="flex items-center gap-1.5 text-amber-900">
+              <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+              <span>صندوق الإجراءات والموافقات الإلزامية</span>
+            </span>
+            <span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">3 مهام</span>
+          </h3>
+
+          <div class="mt-3 space-y-3">
+            
+            <!-- Urgent Action 1: Quality Manager Sole Closure Authority -->
+            <div id="qm-closure-box" class="bg-slate-50 border border-slate-200 rounded-lg p-3 hover:border-blue-300 transition">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span class="text-xs font-bold text-slate-900">طلب اعتماد إغلاق تدقيق: كلية الصيدلة</span>
+                  </div>
+                  <p class="text-[11px] text-slate-600 mt-0.5">مقدم من المدقق الرئيسي (د. رنا حداد) بعد استيفاء جميع المتطلبات وحل حالات عدم المطابقة.</p>
+                  <div class="text-[10px] text-blue-700 font-semibold mt-1 bg-blue-50 px-2 py-0.5 rounded inline-block">
+                    🔒 صلاحية حصرية لمدير الجودة (Quality Manager Exclusive)
+                  </div>
+                </div>
+              </div>
+              <div class="mt-2.5 pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button class="px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-200 rounded">مراجعة التقرير</button>
+                <button class="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs rounded shadow-sm">اعتماد الإغلاق الرسمي</button>
+              </div>
+            </div>
+
+            <!-- Urgent Action 2: Quality Officer Appointment / Handover -->
+            <div id="qm-appointment-box" class="bg-slate-50 border border-slate-200 rounded-lg p-3 hover:border-amber-300 transition">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                    <span class="text-xs font-bold text-slate-900">تعيين ضابط جودة: كلية تكنولوجيا المعلومات</span>
+                  </div>
+                  <p class="text-[11px] text-slate-600 mt-0.5">طلب استبدال وتدوير المهام مع فرز يدوي للمهام المفتوحة والمسودات المعلقة.</p>
+                  <div class="text-[10px] text-[#4D372C] font-semibold mt-1 bg-amber-50 px-2 py-0.5 rounded inline-block">
+                    🏛 حوكمة الجودة — صاحب الصلاحية الحصرية: مدير الجودة
+                  </div>
+                </div>
+              </div>
+              <div class="mt-2.5 pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
+                <a href="quality-officer-handover-mockup.html" class="px-3 py-1 bg-[#1D58A7] hover:bg-blue-900 text-white font-semibold text-xs rounded shadow-sm flex items-center gap-1">
+                  <span>فتح نافذة التعيين وفرز المهام</span>
+                  <svg class="w-3.5 h-3.5 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                </a>
+              </div>
+            </div>
+
+            <!-- Urgent Action 3: Technical File Quarantine Alert -->
+            <div class="bg-purple-50/70 border border-purple-200 rounded-lg p-3">
+              <div class="flex items-start gap-2">
+                <span class="text-purple-700 text-base">🛑</span>
+                <div>
+                  <span class="text-xs font-bold text-purple-900">تنبيه فحص أمني: تم حجز ملف مشبوه</span>
+                  <p class="text-[11px] text-purple-800 mt-0.5">الملف: <span class="font-mono-code text-[10px]" dir="ltr">Syllabus_Annex_2026.docx</span> تم حجزه لاحتوائه على ترويسة غير مطابقة. محجوب عن المدققين والذكاء الاصطناعي.</p>
+                  <div class="text-[10px] text-purple-700 font-semibold mt-1">المستوى الفني: حجز آلي مستقل قبل مراجعة المحتوى</div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Role Authority Explanation Footer -->
+        <div class="bg-slate-100 rounded-xl p-3.5 text-xs text-slate-600 border border-slate-200">
+          <div class="font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+            <svg class="w-4 h-4 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <span>قاعدة أمنية وإجرائية معتمدة:</span>
+          </div>
+          <p class="text-[11px] leading-relaxed">
+            الضوابط وأزرار اعتماد الإغلاق أو تعيين ضباط الجودة تظهر <strong class="text-slate-900">فقط لمدير الجودة</strong> ومحمية بسياسات التفويض على الخادم في C# Web API. عند تبديل الدور إلى "مدقق" أو "ضابط"، تختفي أزرار الإغلاق والتعيين بالكامل.
+          </p>
+        </div>
+
+      </div>
+
+    </div>
+
+  </div>
+
+  <script>
+    let currentLang = 'ar';
+    function toggleLanguage() {
+      currentLang = currentLang === 'ar' ? 'en' : 'ar';
+      document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+      document.documentElement.lang = currentLang;
+
+      // Update interactive labels
+      document.getElementById('lang-btn-label').textContent = currentLang === 'ar' ? 'English' : 'العربية';
+      document.getElementById('app-title').textContent = currentLang === 'ar' ? 'جامعة الزرقاء — نظام إدارة وتدقيق الجودة' : 'Zarqa University — ISO Audit & Quality System';
+      document.getElementById('app-subtitle').textContent = currentLang === 'ar' ? 'عمادة الاعتماد وضمان الجودة | ISO 9001 & ISO 21001' : 'Deanship of Quality Assurance & Accreditation';
+      document.getElementById('search-placeholder').placeholder = currentLang === 'ar' ? 'بحث سريع في الكليات والبنود والأدلة... (Ctrl+K)' : 'Quick search colleges, clauses, evidence... (Ctrl+K)';
+      document.getElementById('banner-text').textContent = currentLang === 'ar' ? 'معاينة بصرية أولية معتمدة — كافة البيانات المعروضة تمثيلية [MOCK DATA]' : 'Approved Preliminary Visual Mockup — All displayed content is illustrative [MOCK DATA]';
+      document.getElementById('welcome-title').textContent = currentLang === 'ar' ? 'مرحباً بك، د. أحمد الزعبي' : 'Welcome back, Dr. Ahmad Al-Zoubi';
+      document.getElementById('kpi-audits-title').textContent = currentLang === 'ar' ? 'عمليات التدقيق النشطة' : 'Active Audit Engagements';
+      document.getElementById('kpi-evidence-title').textContent = currentLang === 'ar' ? 'وثائق الأدلة المودعة' : 'Deposited Evidence Documents';
+      document.getElementById('kpi-cars-title').textContent = currentLang === 'ar' ? 'حالات عدم المطابقة المفتوحة' : 'Open Non-Conformances (CARs)';
+      document.getElementById('kpi-actions-title').textContent = currentLang === 'ar' ? 'مهام تتطلب تدخلاً عاجلاً' : 'Urgent Actions Required';
+    }
+
+    function setSimulatedRole(role) {
+      const qmActions = document.getElementById('qm-schedule-action');
+      const qmClosureBox = document.getElementById('qm-closure-box');
+      const qmAppointmentBox = document.getElementById('qm-appointment-box');
+      const roleBadge = document.getElementById('user-role-badge');
+      const userName = document.getElementById('user-name');
+
+      // Reset button styles
+      ['qm', 'auditor', 'qo'].forEach(r => {
+        const btn = document.getElementById('btn-role-' + r);
+        if (r === role) {
+          btn.className = "px-2 py-1 rounded bg-[#1D58A7] text-white font-semibold";
+        } else {
+          btn.className = "px-2 py-1 rounded bg-white hover:bg-slate-100 text-slate-700 border border-slate-300";
+        }
+      });
+
+      if (role === 'qm') {
+        userName.textContent = 'د. أحمد الزعبي';
+        roleBadge.textContent = 'مدير الجودة (صلاحية كاملة)';
+        qmActions.style.display = 'block';
+        qmClosureBox.style.display = 'block';
+        qmAppointmentBox.style.display = 'block';
+      } else if (role === 'auditor') {
+        userName.textContent = 'د. عمر المصري';
+        roleBadge.textContent = 'مدقق داخلي معتمد';
+        qmActions.style.display = 'none'; // Auditor cannot schedule audits
+        qmClosureBox.style.display = 'none'; // Auditor CANNOT approve closure
+        qmAppointmentBox.style.display = 'none'; // Auditor CANNOT appoint officers
+      } else if (role === 'qo') {
+        userName.textContent = 'د. سامر حداد';
+        roleBadge.textContent = 'ضابط جودة كلية تكنولوجيا المعلومات';
+        qmActions.style.display = 'none'; // Officer cannot schedule
+        qmClosureBox.style.display = 'none'; // Officer CANNOT close audits
+        qmAppointmentBox.style.display = 'none'; // Officer CANNOT appoint officers
+      }
+    }
+  </script>
+</body>
+</html>
+

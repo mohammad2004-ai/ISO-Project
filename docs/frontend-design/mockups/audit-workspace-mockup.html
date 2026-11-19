@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZU-ISO-System — Split-Pane Audit Workspace Visual Mockup</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --zu-primary: #2570D8;
+      --zu-primary-dark: #1D58A7;
+      --zu-accent: #4D372C;
+      --zu-success: #15803D;
+      --zu-warning: #B45309;
+      --zu-error: #B91C1C;
+    }
+    body {
+      font-family: 'Cairo', 'Inter', system-ui, sans-serif;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    [dir="ltr"] body {
+      font-family: 'Inter', 'Cairo', system-ui, sans-serif;
+    }
+    .resizer-handle:hover, .resizer-handle:focus {
+      background-color: #2570D8;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 h-screen flex flex-col antialiased overflow-hidden">
+
+  <!-- TOP CONTEXT HEADER -->
+  <header class="bg-[#1D58A7] text-white px-4 py-2 flex items-center justify-between border-b border-blue-900 shadow-sm shrink-0">
+    <div class="flex items-center gap-3">
+      <a href="dashboard-mockup.html" class="p-1 hover:bg-white/10 rounded text-blue-200 hover:text-white" title="العودة للوحة المتابعة">
+        <svg class="w-5 h-5 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+      </a>
+      <div class="flex items-center gap-2">
+        <span class="font-bold text-sm" id="audit-title">تدقيق كلية تكنولوجيا المعلومات 2026</span>
+        <span class="font-mono-code text-[11px] bg-white/15 text-blue-100 px-2 py-0.5 rounded" dir="ltr">QA-2026-IT</span>
+        <span class="bg-amber-400 text-slate-900 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-800"></span>
+          مراجعة الأدلة (EvidenceReview)
+        </span>
+      </div>
+    </div>
+
+    <!-- Center Viewport Controls (Desktop vs Mobile Simulation) -->
+    <div class="hidden md:flex items-center gap-1 bg-black/20 p-1 rounded-lg text-xs">
+      <button onclick="setViewMode('desktop')" id="btn-view-desktop" class="px-2.5 py-1 rounded bg-white text-slate-900 font-bold shadow-sm">عرض مكتبي (Split-Pane 45/55)</button>
+      <button onclick="setViewMode('mobile')" id="btn-view-mobile" class="px-2.5 py-1 rounded text-blue-100 hover:text-white">محاكاة الهاتف/اللوحي (Segmented Tabs)</button>
+    </div>
+
+    <!-- Controls -->
+    <div class="flex items-center gap-3 text-xs">
+      <button onclick="toggleWorkspaceLanguage()" class="px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold flex items-center gap-1">
+        <span id="lang-btn-text">English</span>
+      </button>
+      <div class="flex items-center gap-1.5 border-s border-white/20 ps-3">
+        <span class="text-blue-200">المدقق:</span>
+        <span class="font-bold">د. عمر المصري</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- MOBILE SEGMENTED TABS (Hidden on Desktop unless simulated) -->
+  <div id="mobile-tabs-bar" class="hidden bg-white border-b border-slate-200 px-4 py-2 shrink-0">
+    <div class="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-lg text-xs font-bold text-center">
+      <button onclick="switchMobileTab('checklist')" id="tab-btn-checklist" class="py-1.5 rounded-md bg-[#1D58A7] text-white shadow-sm">📋 قائمة بنود المعيار (45%)</button>
+      <button onclick="switchMobileTab('viewer')" id="tab-btn-viewer" class="py-1.5 rounded-md text-slate-600 hover:text-slate-900">📄 عارض الوثيقة وملاحظات التدقيق (55%)</button>
+    </div>
+  </div>
+
+  <!-- WORKSPACE SPLIT-PANE CONTAINER -->
+  <main class="flex-1 flex overflow-hidden relative" id="split-container">
+    
+    <!-- PANE 1 (START SIDE - 45%): ISO CLAUSE CHECKLIST -->
+    <section id="pane-checklist" class="w-[45%] min-w-[320px] bg-white border-e border-slate-200 flex flex-col overflow-hidden shrink-0">
+      
+      <!-- Checklist Search & Filters -->
+      <div class="p-3 border-b border-slate-200 bg-slate-50 space-y-2 shrink-0">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <span>دليل بنود المواصفة:</span>
+            <span class="text-[#1D58A7]">ISO 9001:2015</span>
+          </span>
+          <span class="text-[11px] text-slate-500 font-medium">18 بنداً مطلوباً</span>
+        </div>
+        <div class="relative">
+          <input type="text" placeholder="تصفية البنود... e.g. 8.5" class="w-full text-xs bg-white border border-slate-300 rounded-md ps-7 pe-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          <svg class="w-3.5 h-3.5 absolute start-2 top-2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        </div>
+      </div>
+
+      <!-- Checklist Tree Scrollable List -->
+      <div class="flex-1 overflow-y-auto divide-y divide-slate-100 p-2 text-xs">
+        
+        <!-- Clause Chapter 4 -->
+        <div class="mb-2">
+          <div class="flex items-center justify-between p-1.5 bg-slate-100 rounded text-slate-700 font-bold cursor-pointer hover:bg-slate-200/70">
+            <span>البند 4: سياق المنظمة (Context)</span>
+            <span class="text-emerald-700 font-semibold text-[10px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">مكتمل 100%</span>
+          </div>
+          <div class="ps-3 pt-1 space-y-1">
+            <div class="p-1.5 hover:bg-slate-50 rounded flex items-center justify-between text-slate-600">
+              <span>• 4.1 فهم المنظمة وسياقها</span>
+              <span class="text-[10px] text-emerald-700 font-bold">✓ مستوفٍ</span>
+            </div>
+            <div class="p-1.5 hover:bg-slate-50 rounded flex items-center justify-between text-slate-600">
+              <span>• 4.2 فهم احتياجات الأطراف المعنية</span>
+              <span class="text-[10px] text-emerald-700 font-bold">✓ مستوفٍ</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clause Chapter 8 (Active) -->
+        <div class="mb-2">
+          <div class="flex items-center justify-between p-1.5 bg-blue-50/70 rounded text-[#1D58A7] font-bold cursor-pointer">
+            <span>البند 8: العمليات والتشغيل (Operation)</span>
+            <span class="text-amber-800 font-semibold text-[10px] bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">60% قيد المراجعة</span>
+          </div>
+          <div class="ps-3 pt-1 space-y-1">
+            
+            <div class="p-1.5 hover:bg-slate-50 rounded flex items-center justify-between text-slate-600">
+              <span>• 8.1 تخطيط وضبط العمليات</span>
+              <span class="text-[10px] text-emerald-700 font-bold">✓ مستوفٍ</span>
+            </div>
+
+            <!-- Active Selected Clause Item -->
+            <div class="p-2 bg-blue-50 border border-blue-200 rounded-lg text-slate-900 shadow-xs">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-slate-900 flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+                  <span>8.5.1 ضبط تقديم الخدمات والتعليم</span>
+                </span>
+                <span class="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded">استيفاء جزئي</span>
+              </div>
+              <p class="text-[11px] text-slate-600 mt-1">التحقق من آليات مراجعة وتعديل خطط المساقات الأكاديمية واعتمادها من المجالس المختصة.</p>
+              <div class="mt-2 flex items-center justify-between text-[11px] pt-1.5 border-t border-blue-100">
+                <span class="text-blue-800 font-semibold">الأدلة المربوطة: 2 وثائق</span>
+                <span class="font-mono-code text-[10px] bg-white px-1.5 py-0.5 rounded border text-slate-600" dir="ltr">v2 (Current)</span>
+              </div>
+            </div>
+
+            <div class="p-1.5 hover:bg-slate-50 rounded flex items-center justify-between text-slate-500">
+              <span>• 8.5.2 التمييز والتتبع</span>
+              <span class="text-[10px] text-slate-400">○ لم يُقيّم بعد</span>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Clause Chapter 9 -->
+        <div>
+          <div class="flex items-center justify-between p-1.5 bg-slate-100 rounded text-slate-700 font-bold cursor-pointer">
+            <span>البند 9: تقييم الأداء (Performance Evaluation)</span>
+            <span class="text-slate-500 font-normal text-[10px]">بانتظار المرحلة</span>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Checklist Footer -->
+      <div class="p-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-500 flex items-center justify-between shrink-0">
+        <span>نسبة التغطية الكلية للبند 8:</span>
+        <span class="font-bold text-slate-800 font-mono-code">60%</span>
+      </div>
+    </section>
+
+    <!-- RESIZABLE DIVIDER SPLITTER -->
+    <div id="drag-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-valuenow="45" aria-label="تحريك الفاصل لتعديل عرض النوافذ" class="w-1.5 bg-slate-200 hover:bg-[#2570D8] focus:bg-[#2570D8] focus:outline-none cursor-col-resize flex items-center justify-center transition-colors shrink-0 resizer-handle group" title="اسحب لتعديل العرض أو استخدم الأسهم">
+      <div class="w-0.5 h-6 bg-slate-400 group-hover:bg-white rounded"></div>
+    </div>
+
+    <!-- PANE 2 (END SIDE - 55%): DOCUMENT VIEWER & AUDITOR REVIEW -->
+    <section id="pane-viewer" class="flex-1 min-w-[420px] bg-slate-50 flex flex-col overflow-hidden">
+      
+      <!-- Document Header Bar -->
+      <div class="p-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-sm text-slate-900">IT_Curriculum_Committee_Minutes_2026.pdf</span>
+            <!-- Version Selector -->
+            <select class="text-xs bg-slate-100 border border-slate-300 rounded px-2 py-0.5 font-bold text-[#1D58A7]">
+              <option>الإصدار 2 (v2 - الحالي والأحدث)</option>
+              <option>الإصدار 1 (v1 - مؤرشف للتتبع)</option>
+            </select>
+          </div>
+          <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-3">
+            <span>القائم بالرفع: د. أحمد الزعبي (QO)</span>
+            <span>تاريخ الرفع: 2026-10-28 14:22 UTC</span>
+            <span class="font-mono-code text-slate-700 bg-slate-100 px-1 rounded" dir="ltr">SHA-256: e3b0c442... [نسخ]</span>
+          </div>
+        </div>
+
+        <!-- Technical Validation Tier Badge -->
+        <div>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300" title="تم التحقق من سلامة الملف وخلوه من البرمجيات الضارة آلياً">
+            <svg class="w-4 h-4 text-emerald-600" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+            <span>الفحص الفني: سليم ومتحقق منه (Passed)</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Main Viewer Area (Scrollable: PDF preview + AI Advisory + Decision Box) -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+        
+        <!-- COLLAPSIBLE AI ADVISORY CARD -->
+        <div class="bg-indigo-50/50 border border-indigo-200 rounded-xl overflow-hidden shadow-xs">
+          <!-- Card Header (Toggle Bar) -->
+          <div onclick="toggleAiCard()" class="px-4 py-2.5 bg-indigo-100/60 border-b border-indigo-200 flex items-center justify-between cursor-pointer select-none hover:bg-indigo-100">
+            <div class="flex items-center gap-2">
+              <span class="text-indigo-700 text-base">🤖</span>
+              <div>
+                <span class="text-xs font-bold text-indigo-950 block">توصية استشارية من الذكاء الاصطناعي — لا تمثل قرار امتثال نهائيًا.</span>
+                <span class="text-[10px] text-indigo-700 font-medium block" dir="ltr">AI Advisory — Not a Final Compliance Decision.</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs text-indigo-800 font-semibold">
+              <span class="text-[10px] bg-indigo-200 text-indigo-900 px-1.5 py-0.5 rounded font-mono-code">[MOCK DATA]</span>
+              <button id="ai-toggle-btn" class="p-1 hover:bg-indigo-200/50 rounded">▲ طي</button>
+            </div>
+          </div>
+
+          <!-- Card Expandable Content -->
+          <div id="ai-card-body" class="p-3.5 text-xs text-indigo-950 space-y-2">
+            <div class="flex items-center gap-4 text-[11px] pb-2 border-b border-indigo-100">
+              <span>نسبة المطابقة الدلالية المقترحة: <strong class="text-indigo-900 font-mono-code font-bold">86%</strong></span>
+              <span>درجة الثقة: <strong class="text-emerald-700 font-bold">مرتفعة (High)</strong></span>
+              <span>البيئة: <strong class="text-slate-700">معالجة محلية داخل الجامعة (Air-Gapped)</strong></span>
+            </div>
+            <div>
+              <span class="font-bold text-indigo-900">أهم المقاطع المستخلصة المطابقة للبند:</span>
+              <ul class="list-disc list-inside text-slate-700 mt-1 space-y-0.5">
+                <li>الصفحة 2، الفقرة 3: <em class="text-slate-900">"أقرت اللجنة تعديل خطة مساق هندسة البرمجيات لتشمل معايير الاختبار الحديثة..."</em></li>
+                <li>الصفحة 4: وجود جدول تواقيع الحضور واعتماد عميد الكلية.</li>
+              </ul>
+            </div>
+            <div class="p-2 bg-amber-50 rounded border border-amber-200 text-amber-900 text-[11px]">
+              <strong>ملاحظة القيود وعدم اليقين:</strong> التوقيع الموجود في أسفل الصفحة 4 تم مسحه ضوئياً بدقة منخفضة؛ يوصى بالتحقق العيني المباشر من التوقيع الأصلي.
+            </div>
+            <div class="text-[10px] text-slate-500 pt-1">
+              تنبيه حوكمة: هذا التحليل مخصص حصراً لمساندة القارئ البشري ولا يترتب عليه أي أثر قانوني أو اعتماد رسمي لحالة المطابقة.
+            </div>
+          </div>
+        </div>
+
+        <!-- MOCK PDF EMBEDDED STREAM VIEWER -->
+        <div class="bg-white border border-slate-300 rounded-xl p-6 shadow-sm min-h-[360px] flex flex-col justify-between">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3 text-xs text-slate-500">
+            <span class="flex items-center gap-2">
+              <span class="font-bold text-slate-800">معاينة الوثيقة المعتمدة (صفحة 2 من 4)</span>
+              <span class="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-mono-code">100% Zoom</span>
+            </span>
+            <div class="flex items-center gap-1.5">
+              <button class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 rounded font-mono-code text-[11px]">◀ السابقة</button>
+              <button class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 rounded font-mono-code text-[11px]">التالية ▶</button>
+            </div>
+          </div>
+
+          <!-- Simulated Document Page Text -->
+          <div class="py-6 px-4 space-y-3 font-serif text-slate-800 leading-relaxed text-sm bg-slate-50/50 rounded-lg border border-slate-100">
+            <div class="text-center font-bold text-base text-slate-900">جامعة الزرقاء — كلية تكنولوجيا المعلومات</div>
+            <div class="text-center text-xs text-slate-600">محضر اجتماع لجنة الخطط والمناهج رقم (4) للعام الجامعي 2026/2025</div>
+            <hr class="border-slate-200 my-2">
+            <p class="text-xs">
+              عقدت لجنة الخطط الدراسية في قسم علم الحاسوب اجتماعها الدوري برئاسة رئيس القسم وحضور كافة الأعضاء، حيث تمت مناقشة مخرجات التعلم ومتطلبات مواصفة ISO 9001:2015 الخاصة بضبط تصميم وتقديم الخدمات الأكاديمية (البند 8.5.1).
+            </p>
+            <div class="p-2 bg-yellow-100/70 border-s-4 border-yellow-500 text-xs">
+              <strong>القرار رقم (14):</strong> الموافقة على الخطة الاسترشادية المعدلة لمساق هندسة البرمجيات وإحالتها لمجلس الكلية للاعتماد النهائي.
+            </div>
+          </div>
+
+          <div class="text-center text-[11px] text-slate-400 pt-2">
+            — نهاية الصفحة المعروضة —
+          </div>
+        </div>
+
+        <!-- HUMAN AUDITOR DECISION BOX (SOLE LEGAL AUTHORITY) -->
+        <div class="bg-white border-2 border-[#1D58A7] rounded-xl p-4 shadow-sm">
+          <div class="flex items-center justify-between pb-2 border-b border-slate-200 mb-3">
+            <h4 class="text-xs font-bold text-[#1D58A7] flex items-center gap-1.5">
+              <svg class="w-4 h-4 text-[#1D58A7]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+              <span>قرار المدقق البشري للامتثال (Human Auditor Determination)</span>
+            </h4>
+            <span class="text-[10px] text-slate-500 font-semibold">السلطة القانونية الوحيدة لاعتماد الامتثال</span>
+          </div>
+
+          <!-- Sufficiency Radios -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-xs">
+            <label class="flex items-center gap-1.5 p-2 rounded border border-slate-200 cursor-pointer hover:bg-slate-50">
+              <input type="radio" name="sufficiency" value="sufficient" class="text-[#1D58A7] focus:ring-blue-500">
+              <span class="font-bold text-emerald-800">مستوفٍ كلياً (Sufficient)</span>
+            </label>
+            <label class="flex items-center gap-1.5 p-2 rounded border border-blue-300 bg-blue-50/60 cursor-pointer">
+              <input type="radio" name="sufficiency" value="partial" checked class="text-[#1D58A7] focus:ring-blue-500">
+              <span class="font-bold text-amber-800">مستوفٍ جزئياً (Partial)</span>
+            </label>
+            <label class="flex items-center gap-1.5 p-2 rounded border border-slate-200 cursor-pointer hover:bg-slate-50">
+              <input type="radio" name="sufficiency" value="insufficient" class="text-[#1D58A7] focus:ring-blue-500">
+              <span class="font-bold text-red-800">غير مستوفٍ (CAR)</span>
+            </label>
+            <label class="flex items-center gap-1.5 p-2 rounded border border-slate-200 cursor-pointer hover:bg-slate-50">
+              <input type="radio" name="sufficiency" value="na" class="text-[#1D58A7] focus:ring-blue-500">
+              <span class="text-slate-600">غير منطبق (N/A)</span>
+            </label>
+          </div>
+
+          <!-- Mandatory Auditor Notes -->
+          <div class="space-y-1 mb-3">
+            <label class="text-[11px] font-bold text-slate-700">ملاحظات وقرار المدقق الرسمي (إلزامي):</label>
+            <textarea rows="2" class="w-full text-xs p-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500" placeholder="أدخل حيثيات التقييم والملاحظات الرسمية...">تم التحقق من محضر اجتماع اللجنة، وتعتبر الأدلة مقبولة جزئياً لحين تزويد فريق التدقيق بملحق توصيف المساق المعتمد رسمياً قبل انتهاء مرحلة المراجعة.</textarea>
+          </div>
+
+          <!-- Actions -->
+          <div class="flex items-center justify-between pt-2 border-t border-slate-200">
+            <button class="px-3 py-1.5 text-xs text-red-700 hover:bg-red-50 border border-red-200 rounded-lg font-semibold flex items-center gap-1">
+              <span>تسجيل حالة عدم مطابقة (Log CAR)</span>
+            </button>
+            <div class="flex items-center gap-2">
+              <button class="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg font-medium">إلغاء التعديل</button>
+              <button class="px-4 py-1.5 text-xs bg-[#1D58A7] hover:bg-blue-900 text-white font-bold rounded-lg shadow-sm">حفظ قرار التقييم</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </section>
+
+  </main>
+
+  <script>
+    let isAiExpanded = true;
+    function toggleAiCard() {
+      isAiExpanded = !isAiExpanded;
+      document.getElementById('ai-card-body').style.display = isAiExpanded ? 'block' : 'none';
+      document.getElementById('ai-toggle-btn').textContent = isAiExpanded ? '▲ طي' : '▼ توسيع';
+    }
+
+    let isMobileSimulated = false;
+    function setViewMode(mode) {
+      isMobileSimulated = mode === 'mobile';
+      const container = document.getElementById('split-container');
+      const tabsBar = document.getElementById('mobile-tabs-bar');
+      const splitter = document.getElementById('drag-splitter');
+      const paneChecklist = document.getElementById('pane-checklist');
+      const paneViewer = document.getElementById('pane-viewer');
+
+      document.getElementById('btn-view-desktop').className = !isMobileSimulated 
+        ? "px-2.5 py-1 rounded bg-white text-slate-900 font-bold shadow-sm"
+        : "px-2.5 py-1 rounded text-blue-100 hover:text-white";
+      document.getElementById('btn-view-mobile').className = isMobileSimulated 
+        ? "px-2.5 py-1 rounded bg-white text-slate-900 font-bold shadow-sm"
+        : "px-2.5 py-1 rounded text-blue-100 hover:text-white";
+
+      if (isMobileSimulated) {
+        tabsBar.classList.remove('hidden');
+        splitter.classList.add('hidden');
+        paneChecklist.style.width = '100%';
+        paneViewer.style.width = '100%';
+        switchMobileTab('checklist');
+      } else {
+        tabsBar.classList.add('hidden');
+        splitter.classList.remove('hidden');
+        paneChecklist.style.display = 'flex';
+        paneViewer.style.display = 'flex';
+        paneChecklist.style.width = '45%';
+        paneViewer.style.width = '55%';
+      }
+    }
+
+    function switchMobileTab(tab) {
+      const paneChecklist = document.getElementById('pane-checklist');
+      const paneViewer = document.getElementById('pane-viewer');
+      const btnChecklist = document.getElementById('tab-btn-checklist');
+      const btnViewer = document.getElementById('tab-btn-viewer');
+
+      if (tab === 'checklist') {
+        paneChecklist.style.display = 'flex';
+        paneViewer.style.display = 'none';
+        btnChecklist.className = "py-1.5 rounded-md bg-[#1D58A7] text-white shadow-sm";
+        btnViewer.className = "py-1.5 rounded-md text-slate-600 hover:text-slate-900";
+      } else {
+        paneChecklist.style.display = 'none';
+        paneViewer.style.display = 'flex';
+        btnChecklist.className = "py-1.5 rounded-md text-slate-600 hover:text-slate-900";
+        btnViewer.className = "py-1.5 rounded-md bg-[#1D58A7] text-white shadow-sm";
+      }
+    }
+
+    let isRtl = true;
+    function toggleWorkspaceLanguage() {
+      isRtl = !isRtl;
+      document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+      document.documentElement.lang = isRtl ? 'ar' : 'en';
+      document.getElementById('lang-btn-text').textContent = isRtl ? 'English' : 'العربية';
+      document.getElementById('audit-title').textContent = isRtl ? 'تدقيق كلية تكنولوجيا المعلومات 2026' : 'Faculty of IT Annual Audit 2026';
+    }
+  </script>
+</body>
+</html>
+
