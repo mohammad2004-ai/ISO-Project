@@ -3,6 +3,8 @@ from datetime import datetime
 from typing import List, Optional
 
 from config.logging_config import logger
+from src.agents.evidence_signals import assess_citation_signals, detect_conflicting_citations
+from src.agents.protocols import VerbatimCitation
 from src.core.models import (
     AbsenceProvenanceRecord,
     ApplicableCriterion,
@@ -192,6 +194,41 @@ class EvidenceEvaluator:
         has_website_eval = any(r == DocumentRole.WEBSITE_EVALUATION for r in candidate_roles)
         has_direct_evidence = any(r in (DocumentRole.AUDIT_EVIDENCE, DocumentRole.INSTRUCTION_MANUAL) for r in candidate_roles)
 
+        direct_candidates = [
+            c for c in substantive_candidates
+            if role_by_doc_id.get(c.document_id, DocumentRole.AUDIT_EVIDENCE) in (
+                DocumentRole.AUDIT_EVIDENCE,
+                DocumentRole.INSTRUCTION_MANUAL,
+            )
+        ]
+        direct_signals = [
+            assess_citation_signals(
+                c.verbatim_text,
+                role_by_doc_id.get(c.document_id, DocumentRole.AUDIT_EVIDENCE),
+            )
+            for c in direct_candidates
+        ]
+        all_direct_non_proof = bool(direct_signals) and all(s.blocks_auto_conforming for s in direct_signals)
+        has_negative_signal = any(s.is_negative_finding for s in direct_signals)
+        combined_signal_note = "؛ ".join(
+            dict.fromkeys(s.summary_notes_ar for s in direct_signals if s.summary_notes_ar)
+        )
+
+        conflict_cits = [
+            VerbatimCitation(
+                document_id=c.document_id,
+                original_filename=c.original_filename,
+                file_hash_sha256=c.file_hash_sha256,
+                page_number=c.page_number,
+                paragraph_index=c.paragraph_index,
+                verbatim_quote=c.verbatim_text,
+                document_role=role_by_doc_id.get(c.document_id, DocumentRole.AUDIT_EVIDENCE),
+                exact_match_verified=True,
+            )
+            for c in substantive_candidates
+        ]
+        conflict_msg = detect_conflicting_citations(conflict_cits, criterion.criteria_text_verbatim)
+
         ocr_warning = f" (تنبيه: يتضمن ملف الأدلة وثائق ممسوحة ضوئياً بحاجة لمعالجة OCR: {', '.join(ocr_required_docs[:2])})" if ocr_required_docs else ""
 
         if only_checklist_or_standards:
@@ -199,7 +236,7 @@ class EvidenceEvaluator:
             adequacy = EvidenceAdequacyStatus.INSUFFICIENT
             conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
             summary = (
-                f"المواضع النصية المسترجعة ({max_sim:.2f}) مأخوذة من استمارة قائمة الفحص أو المعيار المرجعي وليست وثائق إثبات تشغيلية مستقلة. "
+                f"المواضع النصية المسترجعة (درجة التقارب الاسترشادية: {max_sim:.2f}) مأخوذة من استمارة قائمة الفحص أو المعيار المرجعي وليست وثائق إثبات تشغيلية مستقلة. "
                 f"تتطلب تقديم أدلة تطبيقية وقرار مدقق.{ocr_warning}"
             )
         elif has_audit_report and not has_direct_evidence:
@@ -207,7 +244,7 @@ class EvidenceEvaluator:
             adequacy = EvidenceAdequacyStatus.PARTIAL
             conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
             summary = (
-                f"عُثر على إشارة في تقرير تدقيق سابق (أصل مرجعي للاسترشاد) بنسبة تقارب ({max_sim:.2f}). "
+                f"عُثر على إشارة في تقرير تدقيق سابق (أصل مرجعي للاسترشاد، درجة التقارب الاسترشادية: {max_sim:.2f}). "
                 f"تقارير التدقيق السابقة هي أصول مرجعية ولا تُعد دليلاً قطعياً تلقائياً على الامتثال؛ يتطلب مراجعة وقرار المدقق.{ocr_warning}"
             )
         elif has_website_eval and not has_direct_evidence:
@@ -215,29 +252,42 @@ class EvidenceEvaluator:
             adequacy = EvidenceAdequacyStatus.PARTIAL
             conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
             summary = (
-                f"عُثر على قرائن في نموذج تقييم معلومات الموقع الإلكتروني بنسبة تقارب ({max_sim:.2f}). "
+                f"عُثر على قرائن في نموذج تقييم معلومات الموقع الإلكتروني (درجة التقارب الاسترشادية: {max_sim:.2f}). "
                 f"تقييم الموقع يثبت النشر الإلكتروني ولا يُغني عن الوثائق التشغيلية المعتمدة لنظام الجودة؛ يتطلب مراجعة وقرار المدقق.{ocr_warning}"
             )
-        elif has_direct_evidence and max_sim >= 0.75:
-            adequacy = EvidenceAdequacyStatus.SUFFICIENT
-            conclusion = AuditConclusionCategory.CONFORMING
-            summary = (
-                f"تم العثور على قرائن نصية داعمة للمعيار في وثائق الأدلة التشغيلية بنسبة تقارب مرشح ({max_sim:.2f}) "
-                f"في {len(substantive_candidates)} موضع استدلال. اقتراح أولي يخضع لاعتماد المدقق النهائي.{ocr_warning}"
-            )
-        elif has_direct_evidence and max_sim >= 0.50:
+        elif conflict_msg:
             adequacy = EvidenceAdequacyStatus.PARTIAL
-            conclusion = AuditConclusionCategory.OBSERVATION
+            conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
             summary = (
-                f"تم العثور على أدلة جزئية في وثائق الأدلة بنسبة تقارب ({max_sim:.2f}). "
-                f"يُقترح تسجيلها كملاحظة تخضع لتقدير المدقق.{ocr_warning}"
+                f"رُصد تضارب بين الوثائق المرفوعة حول تطبيق المعيار؛ يتطلب مراجعة مدقق الجودة. "
+                f"({conflict_msg}){ocr_warning}"
             )
-        else:
+        elif has_direct_evidence and all_direct_non_proof and has_negative_signal:
             adequacy = EvidenceAdequacyStatus.INSUFFICIENT
             conclusion = AuditConclusionCategory.POTENTIAL_NONCONFORMITY
             summary = (
-                f"الأدلة المرفوعة ضعيفة المطابقة نصياً ({max_sim:.2f}). "
-                f"حالة عدم مطابقة محتملة بانتظار قرار المدقق.{ocr_warning}"
+                f"النصوص المسترجعة تشير إلى عدم تطبيق أو نقص في متطلبات المعيار ({combined_signal_note or 'نقص دليل'}). "
+                f"عدم مطابقة محتملة بانتظار قرار المدقق.{ocr_warning}"
+            )
+        elif has_direct_evidence and all_direct_non_proof:
+            adequacy = EvidenceAdequacyStatus.INSUFFICIENT
+            conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
+            summary = (
+                f"الوثيقة المرفوعة ليست دليلاً تشغيلياً معتمداً ({combined_signal_note or 'مسودة/قالب/مقترح'})؛ "
+                f"يتطلب مراجعة مدقق الجودة.{ocr_warning}"
+            )
+        elif has_direct_evidence:
+            adequacy = EvidenceAdequacyStatus.PARTIAL
+            conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
+            summary = (
+                f"تم استرجاع {len(substantive_candidates)} موضع نصي مرشح في وثائق الأدلة التشغيلية "
+                f"(درجة التقارب الاسترشادية: {max_sim:.2f})؛ يتطلب التحقق الموضوعي من الكفاية والتطبيق الفعلي بواسطة مدقق الجودة.{ocr_warning}"
+            )
+        else:
+            adequacy = EvidenceAdequacyStatus.INSUFFICIENT
+            conclusion = AuditConclusionCategory.REQUIRES_HUMAN_REVIEW
+            summary = (
+                f"لم يتوفر دليل تشغيلي مباشر كافٍ للحكم الآلي؛ يتطلب مراجعة مدقق الجودة.{ocr_warning}"
             )
 
         verification = EvidenceVerification(

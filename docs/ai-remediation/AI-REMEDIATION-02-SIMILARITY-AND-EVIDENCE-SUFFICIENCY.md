@@ -119,3 +119,53 @@ All AI findings remain strictly advisory (`advisory_only=True`, `review_state=PR
 - **Branch:** `main` (`origin/main`)
 - **Commit Message:** `fix(ai-service): decouple compliance outcomes from similarity`
 - **Push Status:** Committed and pushed to `origin/main` after full validation.
+- **Commit SHA:** `78c80e34b9fc2101086075edba0e7dd5dbc62ba6`
+
+---
+
+## 10. Remediation 02.1 — Legacy Evaluator Path
+
+**Baseline Commit:** `78c80e34b9fc2101086075edba0e7dd5dbc62ba6`
+
+### 10.1 Scope Clarification
+
+Remediation 02 (`78c80e34b9fc2101086075edba0e7dd5dbc62ba6`) decoupled compliance conclusions from similarity in the Multi-Agent path (`ComplianceGapAnalysisAgent`). However, the legacy sequential evaluation path (`EvidenceEvaluator.evaluate_criterion` in `ai-service/src/engine/evidence_evaluator.py`) remained reachable via `AuditPipeline.run_audit` whenever `settings.MULTI_AGENT_ENABLED` is `false` or `use_multi_agent=False` is passed. Remediation 02.1 closes that legacy path.
+
+### 10.2 Former Similarity-Driven Branches Removed
+
+In `ai-service/src/engine/evidence_evaluator.py` (lines `221–241`, pre-remediation):
+- `elif has_direct_evidence and max_sim >= 0.75:` → `CONFORMING` (`SUFFICIENT`)
+- `elif has_direct_evidence and max_sim >= 0.50:` → `OBSERVATION` (`PARTIAL`)
+- `else:` → `POTENTIAL_NONCONFORMITY` (`INSUFFICIENT`)
+
+### 10.3 Corrected Conservative Fallback
+
+`EvidenceEvaluator.evaluate_criterion` now reuses `assess_citation_signals` and `detect_conflicting_citations` from `src/agents/evidence_signals.py` and enforces:
+- **Checklist / Reference Standard only:** `REQUIRES_HUMAN_REVIEW` (`INSUFFICIENT`)
+- **Historical Audit Report / Website Evaluation only:** `REQUIRES_HUMAN_REVIEW` (`PARTIAL`)
+- **Conflicting evidence:** `REQUIRES_HUMAN_REVIEW` (`PARTIAL`)
+- **Explicit negative / deficiency signals:** `POTENTIAL_NONCONFORMITY` (`INSUFFICIENT`)
+- **Blank templates, unapproved drafts, proposed plans, assertion-only text:** `REQUIRES_HUMAN_REVIEW` (`INSUFFICIENT`)
+- **Verified direct operational candidates (no negative/conflict/non-proof signals):** `REQUIRES_HUMAN_REVIEW` (`PARTIAL`)
+- **No candidates / trivial-only fragments:** Preserves `EVIDENCE_NOT_PROVIDED` and `AbsenceProvenanceRecord`
+- **Diagnostics only:** `max_sim` remains strictly in `candidate_similarity_score`, `max_similarity_observed`, and retrieval telemetry. All findings remain `PROPOSED_BY_SYSTEM`.
+
+### 10.4 Tests Added & Exact Outcomes
+
+Added in `ai-service/tests/test_audit_engine.py`:
+- `test_legacy_evaluator_high_similarity_and_similarity_independence` (similarity `0.95` vs `0.20` on identical content)
+- `test_legacy_evaluator_preserves_content_based_signals_and_role_guards` (negative signals, blank templates/drafts/plans/assertions, checklist/reference/report/website roles)
+- `test_audit_pipeline_legacy_mode_reaches_decoupled_evaluator` (`AuditPipeline.run_audit(..., use_multi_agent=False)`)
+
+Executed commands and observed outcomes (from `ai-service/`):
+- `pytest tests/test_audit_engine.py`: **7 passed, 0 failed** in **0.92s**.
+- Full Python regression batch (including `tests/test_audit_engine.py`): **82 passed, 1 skipped** in **44.94s** (`test_level3_qwen3_4b_live_synthetic_health_center_multi_agent_e2e` skipped because local Ollama was offline).
+
+### 10.5 Files Changed & Follow-Up Commit
+
+- `ai-service/src/engine/evidence_evaluator.py`
+- `ai-service/tests/test_audit_engine.py`
+- `docs/ai-remediation/AI-REMEDIATION-02-SIMILARITY-AND-EVIDENCE-SUFFICIENCY.md`
+- **Commit Message:** `fix(ai-service): decouple legacy evaluator from similarity`
+- **Branch:** `main` (`origin/main`)
+
