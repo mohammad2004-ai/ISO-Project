@@ -59,7 +59,90 @@ from src.ingestion.pdf_parser import parse_pdf_file
 from src.storage.database import DatabaseManager
 from src.storage.repository import AuditRepository
 
-_MAX_EVIDENCE_PAYLOAD_BYTES = 25 * 1024 * 1024
+_MAX_EVIDENCE_PAYLOAD_BYTES = 15 * 1024 * 1024
+_MAX_CUMULATIVE_EVIDENCE_BYTES = 30 * 1024 * 1024
+
+
+class _RequestBodyTooLarge(Exception):
+    """Internal signal raised when an incoming ASGI request exceeds its byte budget."""
+
+
+class RequestBodyLimitMiddleware:
+    """Enforces a hard request-body ceiling before FastAPI/Pydantic buffers JSON."""
+
+    def __init__(self, app, max_body_bytes: int):
+        self.app = app
+        self.max_body_bytes = int(max_body_bytes)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = scope.get("headers", [])
+        for name, value in headers:
+            if name.lower() == b"content-length":
+                try:
+                    declared_length = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if declared_length > self.max_body_bytes:
+                    body = b'{"detail":"Request body exceeds configured size limit."}'
+                    await send({
+                        "type": "http.response.start",
+                        "status": 413,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode("ascii")),
+                        ],
+                    })
+                    await send({"type": "http.response.body", "body": body})
+                    return
+
+        received_bytes = 0
+        response_started = False
+
+        async def limited_receive():
+            nonlocal received_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                received_bytes += len(message.get("body", b""))
+                if received_bytes > self.max_body_bytes:
+                    raise _RequestBodyTooLarge()
+            return message
+
+        async def tracked_send(message):
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _RequestBodyTooLarge:
+            if response_started:
+                # The request exceeded its limit after a response had begun; do not
+                # attempt to emit a second invalid ASGI response.
+                return
+            body = b'{"detail":"Request body exceeds configured size limit."}'
+            await send({
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+
+
+def _estimated_base64_decoded_size(value: str) -> int:
+    """Estimates decoded size without allocating the decoded evidence buffer."""
+    length = len(value)
+    if length % 4:
+        return (length * 3) // 4 + 3
+    padding = 2 if value.endswith("==") else 1 if value.endswith("=") else 0
+    return max(0, (length // 4) * 3 - padding)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _ZERO_SHA256 = "0" * 64
 
@@ -276,8 +359,15 @@ def _decode_and_extract_evidence_bytes(
     max_payload_bytes: int,
 ) -> tuple[DossierDocument, List[SourceLocator], List[str]]:
     """Decodes base64 evidence bytes safely, verifies SHA-256, and extracts locators."""
+    encoded_content = ev.content_base64 or ""
+    maximum_encoded_chars = 4 * ((max_payload_bytes + 2) // 3)
+    if len(encoded_content) > maximum_encoded_chars:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Evidence '{ev.original_filename}' exceeds maximum payload size ({max_payload_bytes} bytes).",
+        )
     try:
-        raw_bytes = base64.b64decode(ev.content_base64 or "", validate=True)
+        raw_bytes = base64.b64decode(encoded_content, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(
             status_code=422,
@@ -499,17 +589,59 @@ def _decode_and_extract_evidence_bytes(
     )
 
 
+def _validate_request_collection_limits(
+    *,
+    item_count: int,
+    evidence_count: int,
+    config: Settings,
+) -> None:
+    if item_count > config.MAX_ITEMS_PER_REQUEST:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Request contains {item_count} checklist items; maximum is {config.MAX_ITEMS_PER_REQUEST}.",
+        )
+    if evidence_count > config.MAX_EVIDENCES_PER_REQUEST:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Request contains {evidence_count} evidence entries; maximum is {config.MAX_EVIDENCES_PER_REQUEST}.",
+        )
+
+
 def _build_manifest_and_locators(
     session_id: str,
     evidences: List[EvidenceInputPayload],
     max_payload_bytes: int = _MAX_EVIDENCE_PAYLOAD_BYTES,
+    max_cumulative_bytes: int = _MAX_CUMULATIVE_EVIDENCE_BYTES,
 ) -> tuple[DossierManifest, List[SourceLocator], List[str], List[str]]:
     docs: Dict[str, DossierDocument] = {}
+    total_evidence_bytes = 0
     locators: List[SourceLocator] = []
     evaluated_version_ids: List[str] = []
     extraction_warnings: List[str] = []
 
     for idx, ev in enumerate(evidences, start=1):
+        if ev.content_base64 is not None:
+            estimated_bytes = _estimated_base64_decoded_size(ev.content_base64)
+            if estimated_bytes > max_payload_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Evidence '{ev.original_filename}' exceeds maximum payload size ({max_payload_bytes} bytes).",
+                )
+            if total_evidence_bytes + estimated_bytes > max_cumulative_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Evidence payloads exceed cumulative request limit ({max_cumulative_bytes} bytes).",
+                )
+            total_evidence_bytes += estimated_bytes
+        else:
+            raw_text_bytes = len((ev.text or "").encode("utf-8"))
+            if total_evidence_bytes + raw_text_bytes > max_cumulative_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Evidence payloads exceed cumulative request limit ({max_cumulative_bytes} bytes).",
+                )
+            total_evidence_bytes += raw_text_bytes
+
         if ev.evidence_version_id and ev.evidence_version_id not in evaluated_version_ids:
             evaluated_version_ids.append(ev.evidence_version_id)
 
@@ -799,6 +931,10 @@ def create_app(
         allow_headers=["*"],
         expose_headers=["X-Correlation-ID"],
     )
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        max_body_bytes=active_config.MAX_REQUEST_BODY_BYTES,
+    )
 
     @app.middleware("http")
     async def _correlation_id_middleware(http_request: Request, call_next):
@@ -965,6 +1101,11 @@ def create_app(
             or f"CORR-{uuid.uuid4().hex[:12]}"
         )
         http_request.state.correlation_id = corr_id
+        _validate_request_collection_limits(
+            item_count=1,
+            evidence_count=len(request.evidences),
+            config=active_config,
+        )
 
         with _orchestrator_scope(
             request.model_override,
@@ -973,6 +1114,8 @@ def create_app(
             manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
                 request.session_id,
                 request.evidences,
+                max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
             )
             criterion = _to_criterion(request.criterion)
 
@@ -1039,6 +1182,11 @@ def create_app(
             or f"CORR-{uuid.uuid4().hex[:12]}"
         )
         http_request.state.correlation_id = corr_id
+        _validate_request_collection_limits(
+            item_count=len(request.items),
+            evidence_count=len(request.evidences),
+            config=active_config,
+        )
 
         if not request.items:
             raise HTTPException(status_code=422, detail="At least one checklist item is required.")
@@ -1050,6 +1198,8 @@ def create_app(
             manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
                 request.session_id,
                 request.evidences,
+                max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
             )
             for ev_ver in request.evidence_version_ids:
                 if ev_ver and ev_ver not in evaluated_version_ids:
