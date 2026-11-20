@@ -2005,8 +2005,9 @@ namespace ZU.IsoSystem.Api.Services
             var records = new List<AiAnalysisRunEvidenceVersion>();
             var warnings = new List<string>();
             var seenVersionIds = new HashSet<Guid>();
-            var maxFileBytes = Math.Clamp(_aiSettings.MaxEvidencePayloadBytes, 65536, 50 * 1024 * 1024);
             var maxCumulativeBytes = Math.Clamp(_aiSettings.MaxCumulativeEvidenceBytes, 65536, 100 * 1024 * 1024);
+            var configuredMaxFileBytes = Math.Clamp(_aiSettings.MaxEvidencePayloadBytes, 65536, 50 * 1024 * 1024);
+            var maxFileBytes = Math.Min(configuredMaxFileBytes, maxCumulativeBytes);
             long remainingBudgetBytes = maxCumulativeBytes;
 
             foreach (var map in mappings)
