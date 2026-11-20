@@ -40,61 +40,72 @@ def parse_docx_file(
     file_hash = compute_file_sha256(p)
     doc_id = document_id or f"DOC-{file_hash[:12]}"
 
+    doc = None
     try:
-        doc = docx.Document(str(p))
-    except Exception as e:
-        raise IngestionError(f"فشل في فتح ملف الوورد '{p.name}': {e}") from e
+        with open(p, "rb") as docx_stream:
+            try:
+                doc = docx.Document(docx_stream)
+            except Exception as e:
+                raise IngestionError(f"فشل في فتح ملف الوورد '{p.name}': {e}") from e
 
-    locators: List[SourceLocator] = []
+            locators: List[SourceLocator] = []
 
-    # 1. Extract regular paragraphs
-    paragraph_count = len(doc.paragraphs)
-    for p_idx, para in enumerate(doc.paragraphs):
-        if cancellation is not None:
-            cancellation.raise_if_cancelled()
-        raw_text = para.text.strip()
-        if not raw_text:
-            continue
-        norm_text = normalize_arabic_for_search(raw_text)
-        locators.append(
-            SourceLocator(
-                document_id=doc_id,
-                original_filename=p.name,
-                file_hash_sha256=file_hash,
-                page_number=1,
-                table_index=None,
-                row_index=None,
-                cell_index=None,
-                paragraph_index=p_idx,
-                verbatim_text=raw_text,
-                normalized_text=norm_text,
-            )
-        )
-
-    # 2. Extract tables, rows, and cells
-    table_count = len(doc.tables)
-    for t_idx, tbl in enumerate(doc.tables):
-        if cancellation is not None:
-            cancellation.raise_if_cancelled()
-        for r_idx, row in enumerate(tbl.rows):
-            for c_idx, cell in enumerate(row.cells):
-                raw_cell_text = cell.text.strip()
-                if not raw_cell_text:
+            # 1. Extract regular paragraphs
+            paragraph_count = len(doc.paragraphs)
+            for p_idx, para in enumerate(doc.paragraphs):
+                if cancellation is not None:
+                    cancellation.raise_if_cancelled()
+                raw_text = para.text.strip()
+                if not raw_text:
                     continue
-                norm_cell_text = normalize_arabic_for_search(raw_cell_text)
+                norm_text = normalize_arabic_for_search(raw_text)
                 locators.append(
                     SourceLocator(
                         document_id=doc_id,
                         original_filename=p.name,
                         file_hash_sha256=file_hash,
                         page_number=1,
-                        table_index=t_idx,
-                        row_index=r_idx,
-                        cell_index=c_idx,
-                        paragraph_index=None,
-                        verbatim_text=raw_cell_text,
-                        normalized_text=norm_cell_text,
+                        table_index=None,
+                        row_index=None,
+                        cell_index=None,
+                        paragraph_index=p_idx,
+                        verbatim_text=raw_text,
+                        normalized_text=norm_text,
                     )
                 )
 
-    return locators, table_count, paragraph_count, file_hash
+            # 2. Extract tables, rows, and cells
+            table_count = len(doc.tables)
+            for t_idx, tbl in enumerate(doc.tables):
+                if cancellation is not None:
+                    cancellation.raise_if_cancelled()
+                for r_idx, row in enumerate(tbl.rows):
+                    if cancellation is not None:
+                        cancellation.raise_if_cancelled()
+                    for c_idx, cell in enumerate(row.cells):
+                        raw_cell_text = cell.text.strip()
+                        if not raw_cell_text:
+                            continue
+                        norm_cell_text = normalize_arabic_for_search(raw_cell_text)
+                        locators.append(
+                            SourceLocator(
+                                document_id=doc_id,
+                                original_filename=p.name,
+                                file_hash_sha256=file_hash,
+                                page_number=1,
+                                table_index=t_idx,
+                                row_index=r_idx,
+                                cell_index=c_idx,
+                                paragraph_index=None,
+                                verbatim_text=raw_cell_text,
+                                normalized_text=norm_cell_text,
+                            )
+                        )
+
+            return locators, table_count, paragraph_count, file_hash
+    finally:
+        if doc is not None:
+            close_fn = getattr(doc, "close", None)
+            if callable(close_fn):
+                close_fn()
+            doc = None

@@ -447,7 +447,6 @@ def test_atomic_bundle_rollback_including_absence_and_evidence_links(tmp_path, m
     with closing(sqlite3.connect(str(cp_path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0] == 0
 
-
 def test_shutdown_signals_active_contexts_and_submit_failure_deregisters_context(tmp_path):
     async def _run():
         app, _, _, _ = _build_app(tmp_path, max_concurrent=1)
@@ -497,7 +496,7 @@ def test_shutdown_signals_active_contexts_and_submit_failure_deregisters_context
     asyncio.run(_run())
 
 
-def test_cleanup_failure_preserves_cancelled_state_and_closes_checkpointer(tmp_path):
+def test_cleanup_failure_preserves_cancelled_state_on_independent_threads(tmp_path):
     from src.api.server import _cleanup_cancelled_or_failed_checkpoints
 
     ctx = CancellationContext(correlation_id="C-CLN", session_id="S-CLN")
@@ -505,7 +504,6 @@ def test_cleanup_failure_preserves_cancelled_state_and_closes_checkpointer(tmp_p
 
     class _BadCheckpointer:
         def __init__(self):
-            self.closed = False
             self.calls = []
 
         def delete_thread(self, tid: str) -> None:
@@ -520,4 +518,509 @@ def test_cleanup_failure_preserves_cancelled_state_and_closes_checkpointer(tmp_p
     assert ctx.state == "CANCELLED"
     assert ctx.cleanup_succeeded is False
     assert len(ctx.cleanup_errors) == 1
+
+
+def test_verification_critic_receives_cancellation_and_propagates_without_agent_error():
+    from src.agents.audit_graph import AuditGraphBuilder
+    from src.agents.critic_agent import VerificationCriticAgent
+    from src.agents.protocols import ComplianceProposal
+
+    ctx = CancellationContext(correlation_id="C-CRIT", session_id="S-CRIT")
+    builder = AuditGraphBuilder(cancellation=ctx)
+    assert builder.critic_agent.cancellation is ctx
+
+    crit = _make_criterion()
+    cit = VerbatimCitation(
+        document_id="DOC-1",
+        original_filename="plan.txt",
+        file_hash_sha256="a" * 64,
+        page_number=1,
+        verbatim_quote="خطة التثقيف الصحي المعتمدة لعام 2026.",
+        exact_match_verified=True,
+    )
+    proposal = ComplianceProposal(
+        criterion_id=crit.criterion_id,
+        conclusion_category=AuditConclusionCategory.CONFORMING,
+        adequacy_status=EvidenceAdequacyStatus.SUFFICIENT,
+        summary_ar="ملخص",
+        detailed_rationale_ar="مبرر",
+        citations=[cit],
+    )
+    loc = SourceLocator(
+        document_id="DOC-1",
+        original_filename="plan.txt",
+        file_hash_sha256="a" * 64,
+        page_number=1,
+        verbatim_text="خطة التثقيف الصحي المعتمدة لعام 2026.",
+        normalized_text="خطه التثقيف الصحي المعتمده لعام 2026",
+    )
+
+    # Cancel mid-citation loop
+    critic = VerificationCriticAgent(cancellation=ctx)
+    calls = {"n": 0}
+    orig_check = ctx.raise_if_cancelled
+
+    def _cancel_on_citation_loop():
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            ctx.cancel("explicit_cancel")
+        orig_check()
+
+    ctx.raise_if_cancelled = _cancel_on_citation_loop
+    with pytest.raises(AnalysisCancelledError):
+        critic.evaluate_proposal("S-CRIT", crit, proposal, [loc])
+
+
+def test_real_asgi_http_disconnect_signals_context_and_retains_permit_until_worker_exits(tmp_path, monkeypatch):
+    import json
+
+    db_path = tmp_path / "asgi_repo.db"
+    cp_path = tmp_path / "asgi_cp.db"
+    repo = AuditRepository(manager=DatabaseManager(db_path=str(db_path)))
+    cfg = Settings(
+        OLLAMA_HOST="http://127.0.0.1:19999",
+        MAX_CONCURRENT_ANALYSES=1,
+        MAX_WAITING_ANALYSES=2,
+        ADMISSION_WAIT_TIMEOUT_SECONDS=2.0,
+        DISCONNECT_POLL_INTERVAL_SECONDS=0.05,
+        SHUTDOWN_DRAIN_TIMEOUT_SECONDS=2.0,
+        INTERNAL_SERVICE_TOKEN=TEST_TOKEN,
+    )
+    app = create_app(
+        repository=repo,
+        checkpoint_db_path=str(cp_path),
+        config=cfg,
+        service_token=TEST_TOKEN,
+    )
+
+    worker_started = threading.Event()
+    worker_release = threading.Event()
+    captured_ctx = {}
+
+    def _blocking_orchestrate_item(self, *args, **kwargs):
+        captured_ctx["ctx"] = self.cancellation
+        worker_started.set()
+        worker_release.wait(timeout=5.0)
+        self.cancellation.raise_if_cancelled()
+        raise AssertionError("Worker should have observed AnalysisCancelledError")
+
+    monkeypatch.setattr(LeadOrchestratorAgent, "orchestrate_item", _blocking_orchestrate_item)
+
+    async def _run():
+        body = json.dumps(_sample_audit_payload("SESS-ASGI-DISC", items_count=1, persist=True)).encode("utf-8")
+        send_disconnect = asyncio.Event()
+        recv_stage = {"n": 0}
+        sent_messages = []
+
+        async def receive():
+            if recv_stage["n"] == 0:
+                recv_stage["n"] = 1
+                return {"type": "http.request", "body": body, "more_body": False}
+            if send_disconnect.is_set():
+                return {"type": "http.disconnect"}
+            await send_disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent_messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/v1/analyze-audit",
+            "raw_path": b"/api/v1/analyze-audit",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"127.0.0.1:8001"),
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (SERVICE_TOKEN_HEADER.lower().encode("latin-1"), TEST_TOKEN.encode("latin-1")),
+            ],
+            "client": ("127.0.0.1", 51234),
+            "server": ("127.0.0.1", 8001),
+        }
+
+        # Run lifespan + ASGI request
+        async with app.router.lifespan_context(app):
+            admission = app.state.admission_controller
+            req_task = asyncio.create_task(app(scope, receive, send))
+            started_ok = await asyncio.to_thread(worker_started.wait, 5.0)
+            assert started_ok, f"Worker did not start; sent_messages={sent_messages}"
+            assert admission.active_count == 1
+            assert len(admission._active_contexts) == 1
+
+            # Deliver real http.disconnect via ASGI receive channel
+            send_disconnect.set()
+            ctx = captured_ctx["ctx"]
+            for _ in range(40):
+                if ctx.is_cancelled():
+                    break
+                await asyncio.sleep(0.025)
+
+            assert ctx.state == "CANCELLED"
+            assert ctx.reason == "client_disconnected"
+            # Permit MUST still be occupied while worker has not yet exited
+            assert admission.active_count == 1
+
+            # Release worker so it hits cancellation checkpoint and returns
+            worker_release.set()
+            await req_task
+
+            for _ in range(40):
+                if admission.active_count == 0 and len(admission._active_contexts) == 0:
+                    break
+                await asyncio.sleep(0.025)
+            assert admission.active_count == 0
+            assert len(admission._active_contexts) == 0
+            start_msg = next(m for m in sent_messages if m["type"] == "http.response.start")
+            assert start_msg["status"] == 503
+
+    asyncio.run(_run())
+
+
+def test_real_sqlite_checkpointer_cleanup_failure_preserves_cancelled_state_and_closes_connection(tmp_path, monkeypatch):
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    app, repo, db_path, cp_path = _build_app(tmp_path, max_concurrent=1)
+
+    captured = {"conn": None, "calls": [], "ctx": None}
+    orig_delete = SqliteSaver.delete_thread
+
+    def _failing_first_delete(self, tid: str) -> None:
+        captured["conn"] = self.conn
+        captured["calls"].append(tid)
+        if len(captured["calls"]) == 1:
+            raise sqlite3.OperationalError("simulated lock on first thread")
+        return orig_delete(self, tid)
+
+    monkeypatch.setattr(SqliteSaver, "delete_thread", _failing_first_delete)
+
+    orig_orchestrate = LeadOrchestratorAgent.orchestrate_item
+
+    def _cancel_after_first_item(self, *args, **kwargs):
+        captured["ctx"] = self.cancellation
+        res = orig_orchestrate(self, *args, **kwargs)
+        # Cancel after item 1 completes (its checkpoint is written); item 2 will observe cancellation
+        self.cancellation.cancel("client_disconnected")
+        return res
+
+    monkeypatch.setattr(LeadOrchestratorAgent, "orchestrate_item", _cancel_after_first_item)
+
+    async def _run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://127.0.0.1:8001",
+            ) as client:
+                resp = await client.post(
+                    "/api/v1/analyze-audit",
+                    json=_sample_audit_payload("SESS-REAL-CP-FAIL", items_count=2, persist=True),
+                    headers=AUTH_HEADERS,
+                )
+                assert resp.status_code == 503
+
+    asyncio.run(_run())
+
+    ctx = captured["ctx"]
+    assert ctx is not None
+    assert ctx.state == "CANCELLED"
+    assert ctx.cleanup_succeeded is False
+    assert len(ctx.cleanup_errors) == 1
+    assert len(captured["calls"]) >= 1
+
+    # Real SqliteSaver connection MUST be closed after _orchestrator_scope exits
+    with pytest.raises(sqlite3.ProgrammingError):
+        captured["conn"].execute("SELECT 1")
+
+
+def test_mid_processing_pdf_and_docx_cancellation_and_tempdir_cleanup(tmp_path, monkeypatch):
+    import base64
+    from pathlib import Path
+    import tempfile
+
+    # 2-page PDF
+    pdf_path = tmp_path / "mid_sample.pdf"
+    pdf_doc = pymupdf.open()
+    p1 = pdf_doc.new_page()
+    p1.insert_text((72, 72), "Page one text")
+    p2 = pdf_doc.new_page()
+    p2.insert_text((72, 72), "Page two text")
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+    pdf_path.write_bytes(pdf_bytes)
+
+    # 2-paragraph + 1-table DOCX
+    docx_path = tmp_path / "mid_sample.docx"
+    wdoc = docx.Document()
+    wdoc.add_paragraph("Paragraph one text")
+    wdoc.add_paragraph("Paragraph two text")
+    tbl = wdoc.add_table(rows=1, cols=1)
+    tbl.cell(0, 0).text = "Cell text"
+    wdoc.save(str(docx_path))
+    docx_bytes = docx_path.read_bytes()
+
+    # 1. Mid-PDF cancellation after page 1
+    ctx_pdf = CancellationContext(correlation_id="C-MID-PDF", session_id="S-MID-PDF")
+    pdf_checks = {"n": 0}
+    orig_pdf_check = ctx_pdf.raise_if_cancelled
+
+    def _pdf_cancel_on_page2():
+        pdf_checks["n"] += 1
+        # call 1: entry before open; call 2: page 1; call 3: page 2
+        if pdf_checks["n"] >= 3:
+            ctx_pdf.cancel("explicit_cancel")
+        orig_pdf_check()
+
+    ctx_pdf.raise_if_cancelled = _pdf_cancel_on_page2
+    with pytest.raises(AnalysisCancelledError):
+        parse_pdf_file(pdf_path, document_id="D-MID-PDF", cancellation=ctx_pdf)
+    assert pdf_checks["n"] == 3
+    pdf_path.unlink()  # proves PyMuPDF handle was closed
+
+    # 2. Mid-DOCX cancellation after paragraph 1
+    ctx_docx = CancellationContext(correlation_id="C-MID-DOCX", session_id="S-MID-DOCX")
+    docx_checks = {"n": 0}
+    orig_docx_check = ctx_docx.raise_if_cancelled
+
+    def _docx_cancel_on_para2():
+        docx_checks["n"] += 1
+        # call 1: entry before open; call 2: para 1; call 3: para 2
+        if docx_checks["n"] >= 3:
+            ctx_docx.cancel("explicit_cancel")
+        orig_docx_check()
+
+    ctx_docx.raise_if_cancelled = _docx_cancel_on_para2
+    with pytest.raises(AnalysisCancelledError):
+        parse_docx_file(docx_path, document_id="D-MID-DOCX", cancellation=ctx_docx)
+    assert docx_checks["n"] == 3
+    docx_path.unlink()  # proves DOCX stream/file handle was released
+
+    # 3. TemporaryDirectory cleanup in _build_manifest_and_locators on mid-extraction cancellation
+    created_dirs = []
+    orig_tempdir = tempfile.TemporaryDirectory
+
+    class _TrackedTempDir(orig_tempdir):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created_dirs.append(Path(self.name))
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", _TrackedTempDir)
+
+    ctx_manifest = CancellationContext(correlation_id="C-TMP", session_id="S-TMP")
+    manifest_checks = {"n": 0}
+    orig_manifest_check = ctx_manifest.raise_if_cancelled
+
+    def _cancel_after_pdf_page1():
+        manifest_checks["n"] += 1
+        if manifest_checks["n"] >= 4:
+            ctx_manifest.cancel("explicit_cancel")
+        orig_manifest_check()
+
+    ctx_manifest.raise_if_cancelled = _cancel_after_pdf_page1
+    ev_pdf = EvidenceInputPayload(
+        document_id="EV-MID-PDF",
+        original_filename="mid_sample.pdf",
+        sha256_hash=hashlib.sha256(pdf_bytes).hexdigest(),
+        content_base64=base64.b64encode(pdf_bytes).decode("ascii"),
+    )
+    ev_docx = EvidenceInputPayload(
+        document_id="EV-MID-DOCX",
+        original_filename="mid_sample.docx",
+        sha256_hash=hashlib.sha256(docx_bytes).hexdigest(),
+        content_base64=base64.b64encode(docx_bytes).decode("ascii"),
+    )
+    with pytest.raises(AnalysisCancelledError):
+        _build_manifest_and_locators("S-TMP", [ev_pdf, ev_docx], cancellation=ctx_manifest)
+    assert len(created_dirs) == 1
+    assert not created_dirs[0].exists()
+
+
+def test_independent_concurrent_cancellation_contexts():
+    ctx_a = CancellationContext(correlation_id="C-A", session_id="S-A")
+    ctx_b = CancellationContext(correlation_id="C-B", session_id="S-B")
+
+    assert ctx_a.cancel("client_disconnected") is True
+    assert ctx_a.is_cancelled() is True
+    assert ctx_a.state == "CANCELLED"
+
+    assert ctx_b.is_cancelled() is False
+    assert ctx_b.state == "ACTIVE"
+    assert ctx_b.persistence_outcome == "NOT_ATTEMPTED"
+    ctx_b.raise_if_cancelled()
+    assert ctx_b.try_begin_commit() is True
+    ctx_b.mark_committed(persisted=True)
+    assert ctx_b.state == "COMPLETED"
+    assert ctx_b.persistence_outcome == "COMMITTED"
+
+
+def test_persist_session_false_http_returns_200_without_db_or_checkpoint_writes(tmp_path):
+    app, repo, db_path, cp_path = _build_app(tmp_path, max_concurrent=1)
+
+    async def _run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8001") as client:
+                resp = await client.post(
+                    "/api/v1/analyze-audit",
+                    json=_sample_audit_payload("SESS-NONPERSIST", items_count=1, persist=False),
+                    headers=AUTH_HEADERS,
+                )
+                assert resp.status_code == 200
+                data = resp.json()
+                assert data["session_id"] == "SESS-NONPERSIST"
+                assert len(data["findings"]) == 1
+
+    asyncio.run(_run())
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        for tbl in ("audit_sessions", "audit_findings", "agent_execution_traces"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0] == 0
+    if cp_path.exists():
+        with closing(sqlite3.connect(str(cp_path))) as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "checkpoints" in tables:
+                assert conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("failing_hook", ["_insert_session", "_insert_manifest", "_insert_finding", "_insert_traces"])
+def test_atomic_bundle_rollback_at_multiple_insertion_boundaries(tmp_path, monkeypatch, failing_hook):
+    db_path = tmp_path / f"rollback_{failing_hook}.db"
+    repo = AuditRepository(manager=DatabaseManager(db_path=str(db_path)))
+
+    doc = DossierDocument(
+        document_id="DOC-RB",
+        session_id="SESS-RB",
+        file_path="api-evidence/a.txt",
+        relative_path="a.txt",
+        original_filename="a.txt",
+        file_type="TXT",
+        file_size_bytes=10,
+        file_hash_sha256="a" * 64,
+    )
+    manifest = DossierManifest(
+        manifest_id="MAN-RB",
+        session_id="SESS-RB",
+        total_documents=1,
+        manifest_hash_sha256="b" * 64,
+        documents=[doc],
+    )
+    loc = SourceLocator(
+        document_id="DOC-RB",
+        original_filename="a.txt",
+        file_hash_sha256="a" * 64,
+        page_number=1,
+        verbatim_text="نص الدليل",
+        normalized_text="نص الدليل",
+    )
+    finding = AuditFinding(
+        finding_id="FND-RB-1",
+        session_id="SESS-RB",
+        criterion_id="C1",
+        item_code="8.5.1-01",
+        criteria_text="نص المعيار",
+        clause_reference="8.5.1",
+        conclusion_category=AuditConclusionCategory.EVIDENCE_NOT_PROVIDED,
+        summary_ar="ملخص",
+        review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
+        advisory_only=True,
+        verification_details=EvidenceVerification(
+            verification_id="VER-RB-1",
+            criterion_id="C1",
+            adequacy_status=EvidenceAdequacyStatus.INSUFFICIENT,
+            candidate_similarity_score=0.0,
+            verification_notes="اختبار التراجع",
+            matched_locators=[loc],
+        ),
+        absence_provenance=AbsenceProvenanceRecord(
+            absence_record_id="ABS-RB-1",
+            finding_id="FND-RB-1",
+            session_id="SESS-RB",
+            criterion_id="C1",
+            dossier_manifest_hash="b" * 64,
+        ),
+    )
+    session = AuditSession(
+        session_id="SESS-RB",
+        entity_id="HEALTH_CENTER",
+        checklist_id="ZU-CHK-ADMIN-2026",
+        checklist_version="1.0",
+        standard_id="ISO21001",
+        standard_edition="2025",
+        dossier_manifest_id="MAN-RB",
+        status="IN_REVIEW",
+    )
+
+    monkeypatch.setattr(repo, failing_hook, lambda *a, **kw: (_ for _ in ()).throw(sqlite3.OperationalError(f"boom {failing_hook}")))
+    with pytest.raises(sqlite3.OperationalError):
+        repo.save_completed_session_bundle(session, manifest, [loc], [finding], [{"trace_id": "T1"}])
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        for tbl in (
+            "audit_sessions",
+            "dossier_manifests",
+            "dossier_documents",
+            "extracted_locators",
+            "audit_findings",
+            "absence_provenance_records",
+            "finding_evidence_links",
+            "agent_execution_traces",
+        ):
+            assert conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0] == 0
+
+
+def test_cancellation_racing_with_try_begin_commit_through_http_worker(tmp_path, monkeypatch):
+    app, repo, db_path, cp_path = _build_app(tmp_path, max_concurrent=1)
+
+    orig_try_begin_commit = CancellationContext.try_begin_commit
+    commit_barrier_reached = threading.Event()
+    commit_barrier_release = threading.Event()
+    race_result = {}
+
+    def _raced_try_begin_commit(self):
+        commit_barrier_reached.set()
+        commit_barrier_release.wait(timeout=5.0)
+        res = orig_try_begin_commit(self)
+        race_result["try_begin_commit"] = res
+        return res
+
+    monkeypatch.setattr(CancellationContext, "try_begin_commit", _raced_try_begin_commit)
+
+    bundle_called = {"called": False}
+    orig_save = repo.save_completed_session_bundle
+
+    def _spy_save(*args, **kwargs):
+        bundle_called["called"] = True
+        return orig_save(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "save_completed_session_bundle", _spy_save)
+
+    async def _run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://127.0.0.1:8001") as client:
+                req_task = asyncio.create_task(
+                    client.post(
+                        "/api/v1/analyze-audit",
+                        json=_sample_audit_payload("SESS-COMMIT-RACE", items_count=1, persist=True),
+                        headers=AUTH_HEADERS,
+                    )
+                )
+                await asyncio.to_thread(commit_barrier_reached.wait, 5.0)
+                admission = app.state.admission_controller
+                ctx = next(iter(admission._active_contexts.values()))
+                assert ctx.cancel("client_disconnected") is True
+                commit_barrier_release.set()
+
+                resp = await req_task
+                assert resp.status_code == 503
+                assert race_result["try_begin_commit"] is False
+                assert bundle_called["called"] is False
+                assert ctx.state == "CANCELLED"
+                assert ctx.persistence_outcome == "ABORTED_BY_CANCELLATION"
+
+    asyncio.run(_run())
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM audit_sessions").fetchone()[0] == 0
+    with closing(sqlite3.connect(str(cp_path))) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0] == 0
 

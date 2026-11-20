@@ -1274,15 +1274,40 @@ def create_app(
         max_body_bytes=active_config.MAX_REQUEST_BODY_BYTES,
     )
 
-    @app.middleware("http")
-    async def _correlation_id_middleware(http_request: Request, call_next):
-        incoming = (http_request.headers.get("X-Correlation-ID") or "").strip()[:128]
-        corr_id = incoming or f"CORR-{uuid.uuid4().hex[:12]}"
-        http_request.state.correlation_id = corr_id
-        response = await call_next(http_request)
-        effective_corr = getattr(http_request.state, "correlation_id", corr_id)
-        response.headers["X-Correlation-ID"] = effective_corr
-        return response
+    class _CorrelationIdMiddleware:
+        """Pure ASGI correlation-ID middleware preserving raw receive() for disconnect polling."""
+
+        def __init__(self, asgi_app):
+            self.asgi_app = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") != "http":
+                await self.asgi_app(scope, receive, send)
+                return
+
+            incoming = ""
+            for name, value in scope.get("headers", []):
+                if name.lower() == b"x-correlation-id":
+                    incoming = value.decode("latin-1", errors="ignore").strip()[:128]
+                    break
+            corr_id = incoming or f"CORR-{uuid.uuid4().hex[:12]}"
+            scope.setdefault("state", {})["correlation_id"] = corr_id
+
+            async def _send_with_corr(message):
+                if message.get("type") == "http.response.start":
+                    effective_corr = str(scope.get("state", {}).get("correlation_id", corr_id))
+                    headers = [
+                        (k, v)
+                        for (k, v) in message.get("headers", [])
+                        if k.lower() != b"x-correlation-id"
+                    ]
+                    headers.append((b"x-correlation-id", effective_corr.encode("latin-1")))
+                    message = {**message, "headers": headers}
+                await send(message)
+
+            await self.asgi_app(scope, receive, _send_with_corr)
+
+    app.add_middleware(_CorrelationIdMiddleware)
 
     def _get_repository() -> AuditRepository:
         if repository is not None:

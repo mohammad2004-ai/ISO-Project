@@ -83,7 +83,10 @@ class AuditGraphBuilder:
         )
         self.evidence_agent = EvidenceAnalysisCitationAgent(inference_engine=self.engine)
         self.compliance_agent = ComplianceGapAnalysisAgent(inference_engine=self.engine)
-        self.critic_agent = VerificationCriticAgent(inference_engine=self.engine)
+        self.critic_agent = VerificationCriticAgent(
+            inference_engine=self.engine,
+            cancellation=cancellation,
+        )
 
         self._compiled_graph = None
 
