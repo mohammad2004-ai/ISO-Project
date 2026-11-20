@@ -7,6 +7,7 @@ subject to Quality Manager / Auditor review.
 import argparse
 import base64
 import binascii
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -18,6 +19,7 @@ import uuid
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field, field_validator
 import uvicorn
 
@@ -29,7 +31,7 @@ from config.settings import (
     settings,
     validate_startup_configuration,
 )
-from src.agents.audit_graph import create_sqlite_checkpointer
+from src.agents.audit_graph import close_checkpointer, create_sqlite_checkpointer
 from src.agents.inference.local_engine import LocalInferenceEngine
 from src.agents.orchestrator import LeadOrchestratorAgent
 from src.agents.protocols import AgentRole, AgentStatus, AgentTraceEntry, CriticVerdict
@@ -794,7 +796,11 @@ def create_app(
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
         engine = LocalInferenceEngine(model_name=active_model.strip(), host=ollama_host)
         repo = _get_repository() if persist_session else None
-        checkpointer = create_sqlite_checkpointer(db_path=checkpoint_db_path)
+        checkpointer = (
+            create_sqlite_checkpointer(db_path=checkpoint_db_path)
+            if persist_session
+            else MemorySaver()
+        )
         return LeadOrchestratorAgent(
             repository=repo,
             inference_engine=engine,
@@ -802,6 +808,21 @@ def create_app(
             max_retries=active_config.MAX_CRITIC_RETRIES,
             persist_traces=persist_session,
         )
+
+    @contextmanager
+    def _orchestrator_scope(
+        model_override: Optional[str] = None,
+        *,
+        persist_session: bool = True,
+    ):
+        orchestrator = _build_orchestrator(
+            model_override,
+            persist_session=persist_session,
+        )
+        try:
+            yield orchestrator
+        finally:
+            orchestrator.close()
 
     @app.get("/health", response_model=HealthResponse)
     def health_check(
@@ -893,36 +914,36 @@ def create_app(
         )
         http_request.state.correlation_id = corr_id
 
-        orchestrator = _build_orchestrator(
+        with _orchestrator_scope(
             request.model_override,
             persist_session=request.persist_session,
-        )
-        manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
-            request.session_id,
-            request.evidences,
-        )
-        criterion = _to_criterion(request.criterion)
-
-        if request.persist_session:
-            _ensure_session_persisted(
-                orchestrator.repository,
+        ) as orchestrator:
+            manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
                 request.session_id,
-                "HEALTH_CENTER",
-                manifest,
-                locators,
+                request.evidences,
+            )
+            criterion = _to_criterion(request.criterion)
+
+            if request.persist_session:
+                _ensure_session_persisted(
+                    orchestrator.repository,
+                    request.session_id,
+                    "HEALTH_CENTER",
+                    manifest,
+                    locators,
+                )
+
+            finding, traces = orchestrator.orchestrate_item(
+                session_id=request.session_id,
+                criterion=criterion,
+                dossier_manifest=manifest,
+                all_locators=locators,
+                thread_id=f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}",
             )
 
-        finding, traces = orchestrator.orchestrate_item(
-            session_id=request.session_id,
-            criterion=criterion,
-            dossier_manifest=manifest,
-            all_locators=locators,
-            thread_id=f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}",
-        )
-
-        if request.persist_session:
-            orchestrator.repository.save_audit_findings([finding])
-            orchestrator.repository.save_agent_traces(traces)
+            if request.persist_session:
+                orchestrator.repository.save_audit_findings([finding])
+                orchestrator.repository.save_agent_traces(traces)
 
         epistemic_summary = _aggregate_epistemic([finding])
         trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
@@ -966,79 +987,79 @@ def create_app(
         if not request.items:
             raise HTTPException(status_code=422, detail="At least one checklist item is required.")
 
-        orchestrator = _build_orchestrator(
+        with _orchestrator_scope(
             request.model_override,
             persist_session=request.persist_session,
-        )
-        manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
-            request.session_id,
-            request.evidences,
-        )
-        for ev_ver in request.evidence_version_ids:
-            if ev_ver and ev_ver not in evaluated_version_ids:
-                evaluated_version_ids.append(ev_ver)
-
-        if request.persist_session:
-            _ensure_session_persisted(
-                orchestrator.repository,
+        ) as orchestrator:
+            manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
                 request.session_id,
-                request.entity_code,
-                manifest,
-                locators,
+                request.evidences,
             )
+            for ev_ver in request.evidence_version_ids:
+                if ev_ver and ev_ver not in evaluated_version_ids:
+                    evaluated_version_ids.append(ev_ver)
 
-        findings: List[AuditFinding] = []
-        all_traces: List[AgentTraceEntry] = []
-        batch_run_id = uuid.uuid4().hex[:6]
-
-        for item in request.items:
-            criterion = _to_criterion(item)
-            try:
-                finding, item_traces = orchestrator.orchestrate_item(
-                    session_id=request.session_id,
-                    criterion=criterion,
-                    dossier_manifest=manifest,
-                    all_locators=locators,
-                    thread_id=f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}",
+            if request.persist_session:
+                _ensure_session_persisted(
+                    orchestrator.repository,
+                    request.session_id,
+                    request.entity_code,
+                    manifest,
+                    locators,
                 )
-                findings.append(finding)
-                all_traces.extend(item_traces)
-            except Exception as exc:
-                err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
-                logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
-                all_traces.append(
-                    AgentTraceEntry(
+
+            findings: List[AuditFinding] = []
+            all_traces: List[AgentTraceEntry] = []
+            batch_run_id = uuid.uuid4().hex[:6]
+
+            for item in request.items:
+                criterion = _to_criterion(item)
+                try:
+                    finding, item_traces = orchestrator.orchestrate_item(
                         session_id=request.session_id,
-                        criterion_id=criterion.criterion_id,
-                        agent_role=AgentRole.LEAD_ORCHESTRATOR,
-                        status=AgentStatus.ERROR,
-                        model_name="AGENT_ERROR_GUARD",
-                        execution_time_ms=0.0,
-                        input_summary=f"Criterion: {criterion.item_code}",
-                        output_summary=err_msg[:300],
-                        critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
-                        critic_notes=err_msg,
+                        criterion=criterion,
+                        dossier_manifest=manifest,
+                        all_locators=locators,
+                        thread_id=f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}",
                     )
-                )
-                findings.append(
-                    AuditFinding(
-                        finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
-                        session_id=request.session_id,
-                        criterion_id=criterion.criterion_id,
-                        item_code=criterion.item_code,
-                        criteria_text=criterion.criteria_text_verbatim,
-                        clause_reference=criterion.clause_reference,
-                        conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
-                        summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
-                        review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
-                        advisory_only=True,
-                        epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                    findings.append(finding)
+                    all_traces.extend(item_traces)
+                except Exception as exc:
+                    err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
+                    logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
+                    all_traces.append(
+                        AgentTraceEntry(
+                            session_id=request.session_id,
+                            criterion_id=criterion.criterion_id,
+                            agent_role=AgentRole.LEAD_ORCHESTRATOR,
+                            status=AgentStatus.ERROR,
+                            model_name="AGENT_ERROR_GUARD",
+                            execution_time_ms=0.0,
+                            input_summary=f"Criterion: {criterion.item_code}",
+                            output_summary=err_msg[:300],
+                            critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
+                            critic_notes=err_msg,
+                        )
                     )
-                )
+                    findings.append(
+                        AuditFinding(
+                            finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
+                            session_id=request.session_id,
+                            criterion_id=criterion.criterion_id,
+                            item_code=criterion.item_code,
+                            criteria_text=criterion.criteria_text_verbatim,
+                            clause_reference=criterion.clause_reference,
+                            conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
+                            summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
+                            review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
+                            advisory_only=True,
+                            epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                        )
+                    )
 
-        if request.persist_session:
-            orchestrator.repository.save_audit_findings(findings)
-            orchestrator.repository.save_agent_traces(all_traces)
+            if request.persist_session:
+                orchestrator.repository.save_audit_findings(findings)
+                orchestrator.repository.save_agent_traces(all_traces)
 
         summary_counts: Dict[str, int] = {}
         for f in findings:

@@ -14,7 +14,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from config.logging_config import logger
 from config.settings import settings
 from src.agents.applicability_agent import ApplicabilityGovernanceAgent
-from src.agents.audit_graph import AuditGraphBuilder, create_sqlite_checkpointer
+from src.agents.audit_graph import AuditGraphBuilder, close_checkpointer, create_sqlite_checkpointer
 from src.agents.base_agent import BaseAgent
 from src.agents.compliance_agent import ComplianceGapAnalysisAgent
 from src.agents.critic_agent import VerificationCriticAgent
@@ -105,6 +105,10 @@ class LeadOrchestratorAgent(BaseAgent):
         self.evidence_agent = self.graph_builder.evidence_agent
         self.compliance_agent = self.graph_builder.compliance_agent
         self.critic_agent = self.graph_builder.critic_agent
+
+    def close(self) -> None:
+        """Release any durable checkpointer connection owned by this orchestrator."""
+        close_checkpointer(self.checkpointer)
 
     def orchestrate_item(
         self,

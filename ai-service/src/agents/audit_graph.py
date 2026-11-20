@@ -702,3 +702,15 @@ def create_sqlite_checkpointer(db_path: Optional[str] = None) -> SqliteSaver:
     saver = SqliteSaver(conn)
     saver.setup()
     return saver
+
+
+def close_checkpointer(checkpointer: Any) -> None:
+    """Safely close any SQLite connection owned by a LangGraph checkpointer."""
+    if checkpointer is None:
+        return
+    conn = getattr(checkpointer, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
