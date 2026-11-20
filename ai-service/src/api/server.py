@@ -143,6 +143,8 @@ def _estimated_base64_decoded_size(value: str) -> int:
         return (length * 3) // 4 + 3
     padding = 2 if value.endswith("==") else 1 if value.endswith("=") else 0
     return max(0, (length // 4) * 3 - padding)
+
+
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _ZERO_SHA256 = "0" * 64
 
