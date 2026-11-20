@@ -5,7 +5,7 @@ import hashlib
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from config.settings import settings
+from config.settings import ConfigurationError, settings, validate_startup_configuration
 from src.api.server import (
     EvidenceInputPayload,
     RequestBodyLimitMiddleware,
@@ -36,6 +36,25 @@ def _invoke_asgi(app, *, headers, chunks):
         send,
     ))
     return sent
+
+
+def test_resource_governance_configuration_rejects_inconsistent_or_unsafe_limits():
+    invalid_updates = [
+        {"MAX_EVIDENCE_PAYLOAD_BYTES": 65535},
+        {"MAX_CUMULATIVE_EVIDENCE_BYTES": 65535},
+        {"MAX_REQUEST_BODY_BYTES": 39 * 1024 * 1024},
+        {"MAX_ITEMS_PER_REQUEST": 0},
+        {"MAX_EVIDENCES_PER_REQUEST": 501},
+        {"MAX_EVIDENCE_PAYLOAD_BYTES": 31 * 1024 * 1024},
+    ]
+
+    for updates in invalid_updates:
+        config = settings.model_copy(update=updates)
+        try:
+            validate_startup_configuration(config)
+            assert False, f"Expected invalid resource settings to be rejected: {updates}"
+        except ConfigurationError:
+            pass
 
 
 def test_request_body_limit_rejects_declared_content_length_before_app_runs():
