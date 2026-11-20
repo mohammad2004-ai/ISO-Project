@@ -808,6 +808,106 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal("23503", Assert.Throws<JsonStorageConstraintException>(() => validator.ValidateCommit(null, badDecFinding)).SqlState);
         }
 
+        [Theory]
+        [InlineData("RunEvidence.RunId")]
+        [InlineData("Draft.RunId")]
+        [InlineData("Draft.AuditId")]
+        [InlineData("Trace.RunId")]
+        [InlineData("Decision.DraftId")]
+        [InlineData("Decision.RunId")]
+        [InlineData("Decision.AuditId")]
+        public void AiCollections_EnforceRemainingNonNullableForeignKeys_Independently(string targetCase)
+        {
+            var validator = new JsonIntegrityValidator();
+            var proposed = CreateValidBaseSnapshot(out _);
+            var missingId = Guid.NewGuid();
+
+            switch (targetCase)
+            {
+                case "RunEvidence.RunId":
+                    proposed.AiAnalysisRunEvidenceVersions[0].RunId = missingId;
+                    break;
+                case "Draft.RunId":
+                    proposed.AiFindingDrafts[0].RunId = missingId;
+                    break;
+                case "Draft.AuditId":
+                    proposed.AiFindingDrafts[0].AuditId = missingId;
+                    break;
+                case "Trace.RunId":
+                    proposed.AiAgentTraces[0].RunId = missingId;
+                    break;
+                case "Decision.DraftId":
+                    proposed.AiDraftReviewDecisions[0].DraftId = missingId;
+                    break;
+                case "Decision.RunId":
+                    proposed.AiDraftReviewDecisions[0].RunId = missingId;
+                    break;
+                case "Decision.AuditId":
+                    proposed.AiDraftReviewDecisions[0].AuditId = missingId;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(targetCase));
+            }
+
+            var ex = Assert.Throws<JsonStorageConstraintException>(() => validator.ValidateCommit(null, proposed));
+            Assert.Equal("23503", ex.SqlState);
+        }
+
+        [Fact]
+        public void AiRunsAndDrafts_EnforceNotNullAndUniqueWithoutExtraNonEmptyCheck()
+        {
+            var validator = new JsonIntegrityValidator();
+            var prev = CreateValidBaseSnapshot(out var ids);
+
+            // 1. Single empty (non-null) SessionId is allowed by DEV06 SQL contract
+            var oneEmptySession = CloneSnapshot(prev);
+            oneEmptySession.AiAnalysisRuns[0].SessionId = string.Empty;
+            validator.ValidateCommit(null, oneEmptySession);
+
+            // 2. Duplicate empty SessionId is rejected by UNIQUE (23505)
+            var dupEmptySession = CloneSnapshot(oneEmptySession);
+            dupEmptySession.AiAnalysisRuns.Add(new AiAnalysisRun
+            {
+                Id = Guid.NewGuid(),
+                AuditId = ids.AuditId,
+                RunNumber = 2,
+                SessionId = string.Empty,
+                CorrelationId = "CORR-EMPTY-2",
+                RequestedByUserId = ids.UserId,
+                ExecutionStatus = "DEGRADED_NO_LLM",
+                AdvisoryOnly = true
+            });
+            Assert.Equal("23505", Assert.Throws<JsonStorageConstraintException>(() => validator.ValidateCommit(null, dupEmptySession)).SqlState);
+
+            // 3. Null SessionId is rejected by NOT NULL (23502)
+            var nullSession = CloneSnapshot(prev);
+            nullSession.AiAnalysisRuns[0].SessionId = null!;
+            Assert.Equal("23502", Assert.Throws<JsonStorageConstraintException>(() => validator.ValidateCommit(null, nullSession)).SqlState);
+
+            // 4. Single empty (non-null) CriterionCode is allowed by DEV06 SQL contract
+            var oneEmptyCriterion = CloneSnapshot(prev);
+            oneEmptyCriterion.AiFindingDrafts[0].CriterionCode = string.Empty;
+            validator.ValidateCommit(null, oneEmptyCriterion);
+
+            // 5. Duplicate (RunId, empty CriterionCode) is rejected by UNIQUE (23505)
+            var dupEmptyCriterion = CloneSnapshot(oneEmptyCriterion);
+            dupEmptyCriterion.AiFindingDrafts.Add(new AiFindingDraft
+            {
+                Id = Guid.NewGuid(),
+                RunId = ids.RunId,
+                AuditId = ids.AuditId,
+                CriterionCode = string.Empty,
+                AdvisoryOnly = true,
+                ReviewState = "ProposedByAi"
+            });
+            Assert.Equal("23505", Assert.Throws<JsonStorageConstraintException>(() => validator.ValidateCommit(null, dupEmptyCriterion)).SqlState);
+
+            // 6. Null CriterionCode is rejected by NOT NULL (23502)
+            var nullCriterion = CloneSnapshot(prev);
+            nullCriterion.AiFindingDrafts[0].CriterionCode = null!;
+            Assert.Equal("23502", Assert.Throws<JsonStorageConstraintException>(() => validator.ValidateCommit(null, nullCriterion)).SqlState);
+        }
+
         // =====================================================================
         // G. Real JSON Transaction & SaveChangesAsync Integration + Rollback
         // =====================================================================

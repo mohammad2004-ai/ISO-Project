@@ -991,10 +991,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         $"AiAnalysisRun '{run.Id}' references nonexistent Audit '{run.AuditId}' or User '{run.RequestedByUserId}'.", null);
                 }
 
-                if (string.IsNullOrWhiteSpace(run.SessionId) || !runSessions.Add(run.SessionId))
+                if (run.SessionId is null)
+                {
+                    reportOrThrow("23502", "AI_RUN_SESSION_ID_NULL",
+                        $"AiAnalysisRun '{run.Id}' cannot have null SessionId.", "nn_ai_analysis_runs_session_id");
+                }
+                else if (!runSessions.Add(run.SessionId))
                 {
                     reportOrThrow("23505", "AI_RUN_DUPLICATE_SESSION_ID",
-                        $"Duplicate or empty AiAnalysisRun.SessionId '{run.SessionId}'.", "uq_ai_analysis_runs_session_id");
+                        $"Duplicate AiAnalysisRun.SessionId '{run.SessionId}'.", "uq_ai_analysis_runs_session_id");
                 }
 
                 if (!runAuditNumbers.Add((run.AuditId, run.RunNumber)))
@@ -1093,10 +1098,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         $"AiFindingDraft '{d.Id}' has invalid foreign key reference.", null);
                 }
 
-                if (string.IsNullOrWhiteSpace(d.CriterionCode) || !draftRunCriteria.Add((d.RunId, d.CriterionCode)))
+                if (d.CriterionCode is null)
+                {
+                    reportOrThrow("23502", "AI_DRAFT_CRITERION_CODE_NULL",
+                        $"AiFindingDraft '{d.Id}' cannot have null CriterionCode.", "nn_ai_finding_draft_criterion_code");
+                }
+                else if (!draftRunCriteria.Add((d.RunId, d.CriterionCode)))
                 {
                     reportOrThrow("23505", "AI_DRAFT_DUPLICATE_RUN_CRITERION",
-                        $"Duplicate or empty AiFindingDraft (RunId='{d.RunId}', CriterionCode='{d.CriterionCode}').",
+                        $"Duplicate AiFindingDraft (RunId='{d.RunId}', CriterionCode='{d.CriterionCode}').",
                         "uq_ai_finding_draft_run_criterion");
                 }
 
