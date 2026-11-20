@@ -10,6 +10,7 @@ import binascii
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import os
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ import tempfile
 from typing import Any, Dict, List, Optional
 import uuid
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field, field_validator
@@ -240,14 +241,14 @@ class HealthResponse(BaseModel):
     correlation_id: Optional[str] = None
     process_healthy: bool = True
     service_ready: bool = True
-    inference_ready: bool = False
+    inference_ready: Optional[bool] = None
     advisory_only: bool = True
     air_gapped: bool = True
-    multi_agent_enabled: bool
-    configured_model: str
-    ollama_host: str
-    ollama_connected: bool
-    ollama_model_ready: bool
+    multi_agent_enabled: Optional[bool] = None
+    configured_model: Optional[str] = None
+    ollama_host: Optional[str] = None
+    ollama_connected: Optional[bool] = None
+    ollama_model_ready: Optional[bool] = None
     available_models: List[str] = Field(default_factory=list)
     configuration_warnings: List[str] = Field(default_factory=list)
     error_message: Optional[str] = None
@@ -745,16 +746,46 @@ def _ensure_session_persisted(
     repository.save_dossier_manifest(manifest, locators)
 
 
+SERVICE_TOKEN_HEADER = "X-ZU-AI-Service-Token"
+
+
 def create_app(
     repository: Optional[AuditRepository] = None,
     checkpoint_db_path: Optional[str] = None,
     config: Optional[Settings] = None,
+    service_token: Optional[str] = None,
 ) -> FastAPI:
     """Creates a configured FastAPI application instance after validating startup invariants."""
     active_config = config or settings
     config_warnings = validate_startup_configuration(active_config, check_definitions_dir=True)
     for warn in config_warnings:
         logger.warning(f"[FastAPI:Startup] {warn}")
+
+    expected_service_token = (
+        service_token if service_token is not None else active_config.INTERNAL_SERVICE_TOKEN
+    ).strip()
+
+    def _is_valid_service_token(provided: Optional[str]) -> bool:
+        if not expected_service_token or not provided:
+            return False
+        candidate = provided.strip()
+        if not candidate:
+            return False
+        return hmac.compare_digest(candidate.encode("utf-8"), expected_service_token.encode("utf-8"))
+
+    def _require_internal_service_auth(
+        x_zu_ai_service_token: Optional[str] = Header(default=None, alias=SERVICE_TOKEN_HEADER),
+    ) -> None:
+        if not expected_service_token:
+            raise HTTPException(
+                status_code=503,
+                detail="Internal AI service authentication is not configured (ZU_AI_SERVICE_TOKEN missing).",
+            )
+        if not _is_valid_service_token(x_zu_ai_service_token):
+            raise HTTPException(
+                status_code=401,
+                detail="Unauthorized: missing or invalid internal AI service credential.",
+            )
 
     app = FastAPI(
         title="ZU-AuditIntel Multi-Agent API",
@@ -828,8 +859,21 @@ def create_app(
     def health_check(
         http_request: Request,
         model_override: Optional[str] = None,
+        x_zu_ai_service_token: Optional[str] = Header(default=None, alias=SERVICE_TOKEN_HEADER),
     ) -> HealthResponse:
         corr_id = getattr(http_request.state, "correlation_id", None)
+        if not _is_valid_service_token(x_zu_ai_service_token):
+            # Minimal liveness probe for unauthenticated loopback callers;
+            # never disclose model tags, Ollama host, warnings, or internal error details.
+            return HealthResponse(
+                status="healthy",
+                correlation_id=corr_id,
+                process_healthy=True,
+                service_ready=True,
+                advisory_only=True,
+                air_gapped=(active_config.ENABLE_CLOUD_API is False),
+            )
+
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         # Also honor monkeypatched settings.OLLAMA_HOST in tests or active_config override
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
@@ -854,7 +898,11 @@ def create_app(
             error_message=health.error_message,
         )
 
-    @app.get("/ready", response_model=ReadinessResponse)
+    @app.get(
+        "/ready",
+        response_model=ReadinessResponse,
+        dependencies=[Depends(_require_internal_service_auth)],
+    )
     def readiness_check(
         http_request: Request,
         require_inference: bool = False,
@@ -900,7 +948,11 @@ def create_app(
             error_message=health.error_message,
         )
 
-    @app.post("/api/v1/analyze-item", response_model=AnalyzeItemResponse)
+    @app.post(
+        "/api/v1/analyze-item",
+        response_model=AnalyzeItemResponse,
+        dependencies=[Depends(_require_internal_service_auth)],
+    )
     def analyze_item(
         request: AnalyzeItemRequest,
         http_request: Request,
@@ -970,7 +1022,11 @@ def create_app(
             traces=trace_dtos,
         )
 
-    @app.post("/api/v1/analyze-audit", response_model=AnalyzeAuditResponse)
+    @app.post(
+        "/api/v1/analyze-audit",
+        response_model=AnalyzeAuditResponse,
+        dependencies=[Depends(_require_internal_service_auth)],
+    )
     def analyze_audit(
         request: AnalyzeAuditRequest,
         http_request: Request,
@@ -1120,7 +1176,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         cfg = cfg.model_copy(update={"API_PORT": args.port})
 
     try:
-        warnings = validate_startup_configuration(cfg, check_definitions_dir=True)
+        warnings = validate_startup_configuration(
+            cfg,
+            check_definitions_dir=True,
+            require_service_token=True,
+        )
     except ConfigurationError as exc:
         logger.error(f"[Startup] Configuration validation failed: {exc}")
         return 2
@@ -1145,4 +1205,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     return 0
 
 
-app = create_app()
+# Note: Module-level `app = create_app()` is intentionally NOT exported so an external
+# ASGI launcher (e.g. `uvicorn src.api.server:app --host 0.0.0.0`) cannot bypass
+# `main()`'s loopback host-binding and service-token validation. Launch via `python -m src.api`.

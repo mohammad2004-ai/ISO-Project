@@ -120,6 +120,9 @@ class Settings(BaseModel):
     API_PORT: int = Field(
         default_factory=lambda: _parse_int_env("ZU_API_PORT", 8001)
     )
+    INTERNAL_SERVICE_TOKEN: str = Field(
+        default_factory=lambda: os.environ.get("ZU_AI_SERVICE_TOKEN", "").strip()
+    )
     LOG_LEVEL: str = Field(
         default_factory=lambda: os.environ.get("ZU_LOG_LEVEL", "INFO").strip().upper()
     )
@@ -154,6 +157,7 @@ def validate_startup_configuration(
     cfg: Optional[Settings] = None,
     *,
     check_definitions_dir: bool = True,
+    require_service_token: bool = False,
 ) -> List[str]:
     """Validates startup settings fail-closed against air-gap and service invariants.
 
@@ -180,6 +184,11 @@ def validate_startup_configuration(
     if not (1 <= int(target.API_PORT) <= 65535):
         raise ConfigurationError(
             f"Invalid API_PORT={target.API_PORT!r}: must be an integer between 1 and 65535."
+        )
+
+    if require_service_token and not (target.INTERNAL_SERVICE_TOKEN or "").strip():
+        raise ConfigurationError(
+            "Missing ZU_AI_SERVICE_TOKEN: internal service-to-service authentication token must be configured."
         )
 
     parsed_ollama = urlparse(target.OLLAMA_HOST)

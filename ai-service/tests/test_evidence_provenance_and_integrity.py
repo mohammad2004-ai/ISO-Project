@@ -25,8 +25,9 @@ def _build_client(tmp_path):
     app = create_app(
         repository=repo,
         checkpoint_db_path=str(tmp_path / "prov_cp.db"),
+        service_token="test-zu-ai-service-token",
     )
-    return TestClient(app), repo
+    return TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"}), repo
 
 
 def _make_blank_scanned_pdf(tmp_path, name: str = "scanned.pdf") -> bytes:

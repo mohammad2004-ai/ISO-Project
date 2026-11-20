@@ -695,6 +695,7 @@ namespace ZU.IsoSystem.Api.Tests
             psi.Environment["ZU_OLLAMA_HOST"] = "http://127.0.0.1:19999";
             psi.Environment["ZU_OLLAMA_MODEL"] = "qwen2.5:3b";
             psi.Environment["ZU_DB_PATH"] = tempSqlitePath;
+            psi.Environment["ZU_AI_SERVICE_TOKEN"] = "test-zu-ai-service-token";
 
             using var proc = new Process { StartInfo = psi };
             proc.OutputDataReceived += (_, e) => { if (e.Data != null) lock (stdout) stdout.AppendLine(e.Data); };
@@ -759,6 +760,7 @@ namespace ZU.IsoSystem.Api.Tests
                 var settings = new AiServiceSettings
                 {
                     BaseUrl = baseUrl,
+                    ServiceToken = "test-zu-ai-service-token",
                     Enabled = true,
                     ConnectTimeoutSeconds = 5,
                     HealthTimeoutSeconds = 5,
@@ -934,7 +936,7 @@ namespace ZU.IsoSystem.Api.Tests
                 await LoopbackTestServer.WriteJsonAsync(ctx, 404, "{\"detail\":\"not found\"}", corr);
             });
 
-            var settings = new AiServiceSettings { BaseUrl = server.BaseUrl, Enabled = true, TimeoutSeconds = 10 };
+            var settings = new AiServiceSettings { BaseUrl = server.BaseUrl, ServiceToken = "test-zu-ai-service-token", Enabled = true, TimeoutSeconds = 10 };
             var aiClient = CreateRealHttpAiClient(settings);
             var aiSvc = CreateAiAdvisoryService(db, aiClient, storage, policySvc, settings);
 
@@ -1043,6 +1045,7 @@ namespace ZU.IsoSystem.Api.Tests
             var settings = new AiServiceSettings
             {
                 BaseUrl = server.BaseUrl,
+                ServiceToken = "test-zu-ai-service-token",
                 Enabled = true,
                 ConnectTimeoutSeconds = 2,
                 HealthTimeoutSeconds = 2,
@@ -1087,6 +1090,7 @@ namespace ZU.IsoSystem.Api.Tests
             var offlineSettings = new AiServiceSettings
             {
                 BaseUrl = $"http://127.0.0.1:{deadPort}",
+                ServiceToken = "test-zu-ai-service-token",
                 Enabled = true,
                 ConnectTimeoutSeconds = 5,
                 HealthTimeoutSeconds = 5,
@@ -1167,6 +1171,7 @@ namespace ZU.IsoSystem.Api.Tests
             var settings = new AiServiceSettings
             {
                 BaseUrl = server.BaseUrl,
+                ServiceToken = "test-zu-ai-service-token",
                 Enabled = true,
                 MaxRetries = 0,
                 CircuitBreakerFailureThreshold = 2,
@@ -1271,7 +1276,7 @@ namespace ZU.IsoSystem.Api.Tests
                 await LoopbackTestServer.WriteJsonAsync(ctx, 200, json, corr);
             });
 
-            var settings = new AiServiceSettings { BaseUrl = server.BaseUrl, Enabled = true, TimeoutSeconds = 10 };
+            var settings = new AiServiceSettings { BaseUrl = server.BaseUrl, ServiceToken = "test-zu-ai-service-token", Enabled = true, TimeoutSeconds = 10 };
             var aiSvc = CreateAiAdvisoryService(db, CreateRealHttpAiClient(settings), storage, policySvc, settings);
 
             // Authorization & scope guards
@@ -1465,6 +1470,7 @@ namespace ZU.IsoSystem.Api.Tests
             using var factory = baseFactory.WithWebHostBuilder(b =>
             {
                 b.UseSetting("AiServiceSettings:BaseUrl", pythonMock.BaseUrl);
+                b.UseSetting("AiServiceSettings:ServiceToken", "test-zu-ai-service-token");
                 b.UseSetting("AiServiceSettings:Enabled", "true");
                 b.UseSetting("AiServiceSettings:MaxRetries", "0");
                 b.UseSetting("AiServiceSettings:CircuitBreakerFailureThreshold", "5");
@@ -1681,6 +1687,7 @@ namespace ZU.IsoSystem.Api.Tests
             {
                 Enabled = true,
                 BaseUrl = server.BaseUrl,
+                ServiceToken = "test-zu-ai-service-token",
                 ConnectTimeoutSeconds = 5,
                 HealthTimeoutSeconds = 5,
                 TimeoutSeconds = 30
@@ -1751,6 +1758,7 @@ namespace ZU.IsoSystem.Api.Tests
             psi.Environment["ZU_API_PORT"] = port.ToString();
             psi.Environment["ZU_OLLAMA_HOST"] = "http://127.0.0.1:19999";
             psi.Environment["ZU_DB_PATH"] = tempSqlitePath;
+            psi.Environment["ZU_AI_SERVICE_TOKEN"] = "test-zu-ai-service-token";
 
             using var proc = new Process { StartInfo = psi };
             Assert.True(proc.Start(), "Failed to start ai-service FastAPI subprocess.");
@@ -1811,6 +1819,7 @@ namespace ZU.IsoSystem.Api.Tests
                 {
                     Enabled = true,
                     BaseUrl = baseUrl,
+                    ServiceToken = "test-zu-ai-service-token",
                     ConnectTimeoutSeconds = 5,
                     HealthTimeoutSeconds = 5,
                     TimeoutSeconds = 60

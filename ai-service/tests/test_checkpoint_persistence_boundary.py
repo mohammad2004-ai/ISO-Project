@@ -19,8 +19,9 @@ def _build_isolated_client(tmp_path):
     app = create_app(
         repository=repo,
         checkpoint_db_path=str(cp_path),
+        service_token="test-zu-ai-service-token",
     )
-    return TestClient(app), repo, db_path, cp_path
+    return TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"}), repo, db_path, cp_path
 
 
 def _sample_evidence(text: str, doc_id: str = "DOC-REM04-1"):

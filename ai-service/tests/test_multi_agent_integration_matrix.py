@@ -312,8 +312,12 @@ def test_level2_fastapi_distinguishes_agent_error_from_domain_finding(tmp_path, 
     monkeypatch.setattr(settings, "OLLAMA_HOST", "http://127.0.0.1:19991")
 
     repo = AuditRepository(manager=DatabaseManager(db_path=str(tmp_path / "l2_api_err.db")))
-    app = create_app(repository=repo, checkpoint_db_path=str(tmp_path / "l2_cp.db"))
-    client = TestClient(app)
+    app = create_app(
+        repository=repo,
+        checkpoint_db_path=str(tmp_path / "l2_cp.db"),
+        service_token="test-zu-ai-service-token",
+    )
+    client = TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"})
 
     # Normal degraded execution returns DEGRADED_NO_LLM (0 agent_errors)
     ok_text = "بروتوكول مكافحة العدوى المعتمد والموقع لعام 2026"
@@ -375,8 +379,12 @@ def test_level3_qwen3_4b_live_synthetic_health_center_multi_agent_e2e(tmp_path, 
     engine = _live_qwen3_engine_or_skip()
 
     repo = AuditRepository(manager=DatabaseManager(db_path=str(tmp_path / "l3_live.db")))
-    app = create_app(repository=repo, checkpoint_db_path=str(tmp_path / "l3_cp.db"))
-    client = TestClient(app)
+    app = create_app(
+        repository=repo,
+        checkpoint_db_path=str(tmp_path / "l3_cp.db"),
+        service_token="test-zu-ai-service-token",
+    )
+    client = TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"})
 
     payload = {
         "session_id": "SESS-L3-QWEN3-HC",

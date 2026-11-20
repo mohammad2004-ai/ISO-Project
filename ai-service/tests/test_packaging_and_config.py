@@ -114,8 +114,9 @@ def test_health_and_ready_separate_process_vs_inference_readiness(tmp_path, monk
     app = create_app(
         repository=repo,
         checkpoint_db_path=str(tmp_path / "ckpt.db"),
+        service_token="test-zu-ai-service-token",
     )
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"})
 
     health_resp = client.get("/health")
     assert health_resp.status_code == 200

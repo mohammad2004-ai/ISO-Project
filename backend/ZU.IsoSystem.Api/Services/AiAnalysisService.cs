@@ -518,6 +518,8 @@ namespace ZU.IsoSystem.Api.Services
 
     public class AiAnalysisClient : IAiAnalysisClient
     {
+        public const string ServiceTokenHeaderName = "X-ZU-AI-Service-Token";
+
         private static readonly JsonSerializerOptions WireJsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
@@ -563,6 +565,18 @@ namespace ZU.IsoSystem.Api.Services
             }
 
             baseUri = parsed;
+            errorMessage = null;
+            return true;
+        }
+
+        public static bool TryValidateServiceToken(string? rawToken, out string? errorMessage)
+        {
+            if (string.IsNullOrWhiteSpace(rawToken))
+            {
+                errorMessage = "رمز المصادقة الداخلي لخدمة الذكاء الاصطناعي (AiServiceSettings:ServiceToken) غير مهيأ؛ يجب ضبطه عبر متغيرات البيئة أو مخزن الأسرار المعتمد.";
+                return false;
+            }
+
             errorMessage = null;
             return true;
         }
@@ -630,6 +644,14 @@ namespace ZU.IsoSystem.Api.Services
                 return status;
             }
 
+            if (!TryValidateServiceToken(_settings.ServiceToken, out var tokenError))
+            {
+                status.OperationalState = "CONFIGURATION_ERROR";
+                status.ConfigurationWarnings.Add(tokenError!);
+                status.ErrorMessage = tokenError;
+                return status;
+            }
+
             try
             {
                 var healthTimeout = TimeSpan.FromSeconds(Math.Clamp(_settings.HealthTimeoutSeconds, 1, 30));
@@ -638,6 +660,7 @@ namespace ZU.IsoSystem.Api.Services
                     {
                         var req = new HttpRequestMessage(HttpMethod.Get, ResolveEndpointUri(validBaseUri, "/health"));
                         req.Headers.TryAddWithoutValidation("X-Correlation-ID", corrId);
+                        req.Headers.TryAddWithoutValidation(ServiceTokenHeaderName, _settings.ServiceToken.Trim());
                         return req;
                     },
                     healthTimeout,
@@ -723,6 +746,7 @@ namespace ZU.IsoSystem.Api.Services
                 {
                     var req = new HttpRequestMessage(HttpMethod.Get, ResolveEndpointUri(baseUri, "/ready"));
                     req.Headers.TryAddWithoutValidation("X-Correlation-ID", corrId);
+                    req.Headers.TryAddWithoutValidation(ServiceTokenHeaderName, _settings.ServiceToken.Trim());
                     return req;
                 },
                 timeout,
@@ -800,6 +824,15 @@ namespace ZU.IsoSystem.Api.Services
                     corrId);
             }
 
+            if (!TryValidateServiceToken(_settings.ServiceToken, out var tokenError))
+            {
+                throw new AiServiceUnavailableException(
+                    "AI_CONFIGURATION_INVALID",
+                    "SERVICE_UNAVAILABLE",
+                    tokenError ?? "رمز المصادقة الداخلي لخدمة الذكاء الاصطناعي غير مهيأ.",
+                    corrId);
+            }
+
             if (!_circuitBreaker.TryBeginRequest(out var snap))
             {
                 var openUntil = snap.OpenedUntilUtc?.ToString("O") ?? "soon";
@@ -830,6 +863,7 @@ namespace ZU.IsoSystem.Api.Services
                             Content = JsonContent.Create(request, options: WireJsonOptions)
                         };
                         msg.Headers.TryAddWithoutValidation("X-Correlation-ID", corrId);
+                        msg.Headers.TryAddWithoutValidation(ServiceTokenHeaderName, _settings.ServiceToken.Trim());
                         return msg;
                     },
                     requestTimeout,

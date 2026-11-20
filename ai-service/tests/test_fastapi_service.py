@@ -17,8 +17,9 @@ def _build_test_client(tmp_path):
     app = create_app(
         repository=repo,
         checkpoint_db_path=str(tmp_path / "cp_test.db"),
+        service_token="test-zu-ai-service-token",
     )
-    return TestClient(app), repo
+    return TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"}), repo
 
 
 def test_health_reports_configured_default_when_ollama_unreachable(tmp_path, monkeypatch):

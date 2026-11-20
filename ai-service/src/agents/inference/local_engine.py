@@ -7,7 +7,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from config.logging_config import logger
-from config.settings import settings
+from config.settings import is_loopback_host, settings
 
 
 class AirGapViolationError(Exception):
@@ -67,12 +67,11 @@ class LocalInferenceEngine:
     def _enforce_airgap(self) -> None:
         """Ensures the endpoint is strictly local loopback."""
         parsed = urlparse(self.host)
-        hostname = (parsed.hostname or "").lower()
-        allowed_loopbacks = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
-        if parsed.scheme not in ("http", "https") or hostname not in allowed_loopbacks:
+        hostname = (parsed.hostname or "").strip()
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or not is_loopback_host(hostname):
             err = (
-                f"Air-gap violation: Attempted to configure external LLM host '{self.host}'. "
-                "Only local loopback hosts (localhost, 127.0.0.1) are permitted to safeguard Zarqa University data."
+                f"Air-gap violation: Attempted to configure external or non-loopback LLM host '{self.host}'. "
+                "Only local loopback hosts (127.0.0.1, localhost, ::1) are permitted to safeguard Zarqa University data."
             )
             logger.critical(err)
             raise AirGapViolationError(err)

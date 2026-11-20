@@ -3,6 +3,7 @@ namespace ZU.IsoSystem.Api.Common
     public class AiServiceSettings
     {
         public string BaseUrl { get; set; } = string.Empty;
+        public string ServiceToken { get; set; } = string.Empty;
         public int ConnectTimeoutSeconds { get; set; } = 5;
         public int HealthTimeoutSeconds { get; set; } = 5;
         public int TimeoutSeconds { get; set; } = 90;
