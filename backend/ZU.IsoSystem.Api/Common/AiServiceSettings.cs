@@ -12,6 +12,7 @@ namespace ZU.IsoSystem.Api.Common
         public int CircuitBreakerFailureThreshold { get; set; } = 3;
         public int CircuitBreakerOpenSeconds { get; set; } = 30;
         public int MaxEvidencePayloadBytes { get; set; } = 15728640;
+        public int MaxCumulativeEvidenceBytes { get; set; } = 31457280;
         public bool Enabled { get; set; } = false;
     }
 
