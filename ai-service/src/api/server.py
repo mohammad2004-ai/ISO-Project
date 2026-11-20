@@ -5,17 +5,21 @@ without direct subprocess/script hacks. All AI outputs remain advisory drafts
 subject to Quality Manager / Auditor review.
 """
 import argparse
+import asyncio
 import base64
 import binascii
-from contextlib import contextmanager
+from collections import deque
+import concurrent.futures
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import hmac
+import math
 import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional, TypeVar
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -882,6 +886,227 @@ def _ensure_session_persisted(
 
 SERVICE_TOKEN_HEADER = "X-ZU-AI-Service-Token"
 
+_T = TypeVar("_T")
+
+
+class _AnalysisPermit:
+    """Single-use active analysis permit owned by an executor submission."""
+
+    def __init__(self, controller: "_AnalysisAdmissionController"):
+        self._controller = controller
+        self._released = False
+
+    @property
+    def released(self) -> bool:
+        return self._released
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._controller._release_slot()
+
+
+class _WaitTicket:
+    """Bounded queue entry for a caller awaiting an active analysis slot."""
+
+    def __init__(self, future: "asyncio.Future[_AnalysisPermit]"):
+        self.future = future
+        self.state = "QUEUED"  # QUEUED | GRANTED | CANCELLED
+        self.permit: Optional[_AnalysisPermit] = None
+
+
+class _AnalysisAdmissionController:
+    """Bounded concurrency gate, wait queue, and executor lifecycle manager.
+
+    Permit release is bound strictly to `concurrent.futures.Future` completion
+    via `add_done_callback` -> `loop.call_soon_threadsafe(permit.release)`,
+    so HTTP route or asyncio-task cancellation never frees capacity while
+    the underlying synchronous callable is still running.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_concurrent: int,
+        max_waiting: int,
+        wait_timeout_seconds: float,
+        retry_after_seconds: int,
+        shutdown_drain_timeout_seconds: float,
+    ):
+        self._max_concurrent = max(1, int(max_concurrent))
+        self._max_waiting = max(0, int(max_waiting))
+        self._wait_timeout_seconds = max(0.0, float(wait_timeout_seconds))
+        self._retry_after_seconds = max(1, int(retry_after_seconds))
+        self._shutdown_drain_timeout_seconds = max(1.0, float(shutdown_drain_timeout_seconds))
+
+        self._active = 0
+        self._shutting_down = False
+        self._waiters: Deque[_WaitTicket] = deque()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._drained_event: Optional[asyncio.Event] = None
+        self._executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=self._max_concurrent,
+            thread_name_prefix="zu-ai-analysis",
+        )
+
+    @property
+    def active_count(self) -> int:
+        return self._active
+
+    @property
+    def waiting_count(self) -> int:
+        return len(self._waiters)
+
+    @property
+    def is_shutting_down(self) -> bool:
+        return self._shutting_down
+
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        running = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = running
+            self._drained_event = asyncio.Event()
+        elif self._loop is not running:
+            # Test harnesses using multiple sequential loops on the same app instance
+            self._loop = running
+            self._drained_event = asyncio.Event()
+        return running
+
+    def _capacity_503(self, detail: str = "AI analysis service is at capacity; please retry shortly.") -> HTTPException:
+        return HTTPException(
+            status_code=503,
+            detail=detail,
+            headers={"Retry-After": str(self._retry_after_seconds)},
+        )
+
+    async def acquire(self) -> _AnalysisPermit:
+        loop = self._ensure_loop()
+        if self._shutting_down:
+            raise self._capacity_503("AI analysis service is shutting down.")
+
+        if self._active < self._max_concurrent:
+            self._active += 1
+            return _AnalysisPermit(self)
+
+        # Explicit zero-capacity check: never create an unbounded queue when max_waiting == 0
+        if self._max_waiting == 0 or len(self._waiters) >= self._max_waiting:
+            raise self._capacity_503()
+
+        ticket = _WaitTicket(loop.create_future())
+        self._waiters.append(ticket)
+
+        try:
+            permit = await asyncio.wait_for(ticket.future, timeout=self._wait_timeout_seconds)
+            return permit
+        except asyncio.TimeoutError as exc:
+            if ticket.state == "QUEUED":
+                ticket.state = "CANCELLED"
+                try:
+                    self._waiters.remove(ticket)
+                except ValueError:
+                    pass
+                raise self._capacity_503() from exc
+            if ticket.state == "GRANTED" and ticket.permit is not None:
+                ticket.permit.release()
+            raise self._capacity_503() from exc
+        except asyncio.CancelledError:
+            if ticket.state == "QUEUED":
+                ticket.state = "CANCELLED"
+                try:
+                    self._waiters.remove(ticket)
+                except ValueError:
+                    pass
+            elif ticket.state == "GRANTED" and ticket.permit is not None:
+                ticket.permit.release()
+            raise
+
+    async def run_admitted(
+        self,
+        permit: _AnalysisPermit,
+        sync_fn: Callable[[], _T],
+        *,
+        corr_id: str = "",
+    ) -> _T:
+        loop = self._ensure_loop()
+        try:
+            cf_future = self._executor.submit(sync_fn)
+        except Exception:
+            permit.release()
+            raise
+
+        def _on_executor_done(_done: concurrent.futures.Future) -> None:
+            try:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(permit.release)
+            except RuntimeError:
+                # Owning event loop closed during final process teardown; no new work can be admitted.
+                pass
+
+        cf_future.add_done_callback(_on_executor_done)
+        async_fut = asyncio.wrap_future(cf_future, loop=loop)
+
+        try:
+            return await asyncio.shield(async_fut)
+        except asyncio.CancelledError:
+            # Client disconnected or HTTP route task was cancelled; the underlying executor
+            # thread retains the permit until cf_future actually finishes.
+            logger.info(
+                f"[FastAPI corr={corr_id}] HTTP caller cancelled/disconnected while executor "
+                "analysis remains active; permit retained until worker completion."
+            )
+            async_fut.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
+            raise
+
+    def _release_slot(self) -> None:
+        while self._waiters:
+            ticket = self._waiters.popleft()
+            if ticket.state != "QUEUED" or ticket.future.done():
+                continue
+            new_permit = _AnalysisPermit(self)
+            ticket.state = "GRANTED"
+            ticket.permit = new_permit
+            ticket.future.set_result(new_permit)
+            return
+
+        if self._active > 0:
+            self._active -= 1
+        if self._shutting_down and self._active == 0 and self._drained_event is not None:
+            self._drained_event.set()
+
+    async def shutdown(self) -> None:
+        loop = self._ensure_loop()
+        self._shutting_down = True
+
+        while self._waiters:
+            ticket = self._waiters.popleft()
+            if ticket.state == "QUEUED":
+                ticket.state = "CANCELLED"
+                if not ticket.future.done():
+                    ticket.future.set_exception(
+                        self._capacity_503("AI analysis service is shutting down.")
+                    )
+
+        if self._active > 0:
+            if self._drained_event is None:
+                self._drained_event = asyncio.Event()
+            try:
+                await asyncio.wait_for(
+                    self._drained_event.wait(),
+                    timeout=self._shutdown_drain_timeout_seconds,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    f"[FastAPI:Shutdown] Drain timeout ({self._shutdown_drain_timeout_seconds}s) "
+                    f"expired with {self._active} active executor analysis still running; "
+                    "not releasing active permits prematurely."
+                )
+
+        # Note: shutdown(wait=False) stops accepting new futures without blocking the ASGI
+        # event loop; Python cannot forcibly terminate an already-running OS worker thread.
+        # Uvicorn's timeout_graceful_shutdown bounds process exit before OS reclamation.
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
 
 def create_app(
     repository: Optional[AuditRepository] = None,
@@ -921,11 +1146,28 @@ def create_app(
                 detail="Unauthorized: missing or invalid internal AI service credential.",
             )
 
+    admission = _AnalysisAdmissionController(
+        max_concurrent=active_config.MAX_CONCURRENT_ANALYSES,
+        max_waiting=active_config.MAX_WAITING_ANALYSES,
+        wait_timeout_seconds=active_config.ADMISSION_WAIT_TIMEOUT_SECONDS,
+        retry_after_seconds=active_config.RETRY_AFTER_SECONDS,
+        shutdown_drain_timeout_seconds=active_config.SHUTDOWN_DRAIN_TIMEOUT_SECONDS,
+    )
+
+    @asynccontextmanager
+    async def _lifespan(_fastapi_app: FastAPI):
+        try:
+            yield
+        finally:
+            await admission.shutdown()
+
     app = FastAPI(
         title="ZU-AuditIntel Multi-Agent API",
         version="1.0.0",
         description="Local air-gapped LangGraph multi-agent compliance analysis service for ZU-ISO-System.",
+        lifespan=_lifespan,
     )
+    app.state.admission_controller = admission
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5000", "http://127.0.0.1:5000"],
@@ -1091,7 +1333,7 @@ def create_app(
         response_model=AnalyzeItemResponse,
         dependencies=[Depends(_require_internal_service_auth)],
     )
-    def analyze_item(
+    async def analyze_item(
         request: AnalyzeItemRequest,
         http_request: Request,
         x_correlation_id: Optional[str] = Header(default=None, alias="X-Correlation-ID"),
@@ -1109,70 +1351,74 @@ def create_app(
             config=active_config,
         )
 
-        with _orchestrator_scope(
-            request.model_override,
-            persist_session=request.persist_session,
-        ) as orchestrator:
-            manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
-                request.session_id,
-                request.evidences,
-                max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
-                max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
-            )
-            criterion = _to_criterion(request.criterion)
-
-            if request.persist_session:
-                _ensure_session_persisted(
-                    orchestrator.repository,
+        def _execute_item() -> AnalyzeItemResponse:
+            with _orchestrator_scope(
+                request.model_override,
+                persist_session=request.persist_session,
+            ) as orchestrator:
+                manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
                     request.session_id,
-                    "HEALTH_CENTER",
-                    manifest,
-                    locators,
+                    request.evidences,
+                    max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                    max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                )
+                criterion = _to_criterion(request.criterion)
+
+                if request.persist_session:
+                    _ensure_session_persisted(
+                        orchestrator.repository,
+                        request.session_id,
+                        "HEALTH_CENTER",
+                        manifest,
+                        locators,
+                    )
+
+                finding, traces = orchestrator.orchestrate_item(
+                    session_id=request.session_id,
+                    criterion=criterion,
+                    dossier_manifest=manifest,
+                    all_locators=locators,
+                    thread_id=f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}",
                 )
 
-            finding, traces = orchestrator.orchestrate_item(
+                if request.persist_session:
+                    orchestrator.repository.save_audit_findings([finding])
+                    orchestrator.repository.save_agent_traces(traces)
+
+            epistemic_summary = _aggregate_epistemic([finding])
+            trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+                traces,
+                epistemic_summary.agent_errors,
+            )
+            logger.info(
+                f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
+                f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
+            )
+            return AnalyzeItemResponse(
                 session_id=request.session_id,
-                criterion=criterion,
-                dossier_manifest=manifest,
-                all_locators=locators,
-                thread_id=f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}",
+                correlation_id=corr_id,
+                advisory_only=True,
+                degraded_mode=degraded,
+                used_llm_inference=used_llm,
+                execution_status=exec_status,
+                used_model_names=used_models,
+                finding=finding,
+                epistemic_summary=epistemic_summary,
+                agent_errors_count=len(epistemic_summary.agent_errors),
+                agent_errors=epistemic_summary.agent_errors,
+                extraction_warnings=extraction_warnings,
+                traces=trace_dtos,
             )
 
-            if request.persist_session:
-                orchestrator.repository.save_audit_findings([finding])
-                orchestrator.repository.save_agent_traces(traces)
-
-        epistemic_summary = _aggregate_epistemic([finding])
-        trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
-            traces,
-            epistemic_summary.agent_errors,
-        )
-        logger.info(
-            f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
-            f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
-        )
-        return AnalyzeItemResponse(
-            session_id=request.session_id,
-            correlation_id=corr_id,
-            advisory_only=True,
-            degraded_mode=degraded,
-            used_llm_inference=used_llm,
-            execution_status=exec_status,
-            used_model_names=used_models,
-            finding=finding,
-            epistemic_summary=epistemic_summary,
-            agent_errors_count=len(epistemic_summary.agent_errors),
-            agent_errors=epistemic_summary.agent_errors,
-            extraction_warnings=extraction_warnings,
-            traces=trace_dtos,
-        )
+        permit = await admission.acquire()
+        return await admission.run_admitted(permit, _execute_item, corr_id=corr_id)
 
     @app.post(
         "/api/v1/analyze-audit",
         response_model=AnalyzeAuditResponse,
         dependencies=[Depends(_require_internal_service_auth)],
     )
-    def analyze_audit(
+    async def analyze_audit(
         request: AnalyzeAuditRequest,
         http_request: Request,
         x_correlation_id: Optional[str] = Header(default=None, alias="X-Correlation-ID"),
@@ -1193,122 +1439,126 @@ def create_app(
         if not request.items:
             raise HTTPException(status_code=422, detail="At least one checklist item is required.")
 
-        with _orchestrator_scope(
-            request.model_override,
-            persist_session=request.persist_session,
-        ) as orchestrator:
-            manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
-                request.session_id,
-                request.evidences,
-                max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
-                max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
-            )
-            for ev_ver in request.evidence_version_ids:
-                if ev_ver and ev_ver not in evaluated_version_ids:
-                    evaluated_version_ids.append(ev_ver)
-
-            if request.persist_session:
-                _ensure_session_persisted(
-                    orchestrator.repository,
+        def _execute_audit() -> AnalyzeAuditResponse:
+            with _orchestrator_scope(
+                request.model_override,
+                persist_session=request.persist_session,
+            ) as orchestrator:
+                manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
                     request.session_id,
-                    request.entity_code,
-                    manifest,
-                    locators,
+                    request.evidences,
+                    max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                    max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
                 )
+                for ev_ver in request.evidence_version_ids:
+                    if ev_ver and ev_ver not in evaluated_version_ids:
+                        evaluated_version_ids.append(ev_ver)
 
-            findings: List[AuditFinding] = []
-            all_traces: List[AgentTraceEntry] = []
-            batch_run_id = uuid.uuid4().hex[:6]
-
-            for item in request.items:
-                criterion = _to_criterion(item)
-                try:
-                    finding, item_traces = orchestrator.orchestrate_item(
-                        session_id=request.session_id,
-                        criterion=criterion,
-                        dossier_manifest=manifest,
-                        all_locators=locators,
-                        thread_id=f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}",
+                if request.persist_session:
+                    _ensure_session_persisted(
+                        orchestrator.repository,
+                        request.session_id,
+                        request.entity_code,
+                        manifest,
+                        locators,
                     )
-                    findings.append(finding)
-                    all_traces.extend(item_traces)
-                except Exception as exc:
-                    err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
-                    logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
-                    all_traces.append(
-                        AgentTraceEntry(
+
+                findings: List[AuditFinding] = []
+                all_traces: List[AgentTraceEntry] = []
+                batch_run_id = uuid.uuid4().hex[:6]
+
+                for item in request.items:
+                    criterion = _to_criterion(item)
+                    try:
+                        finding, item_traces = orchestrator.orchestrate_item(
                             session_id=request.session_id,
-                            criterion_id=criterion.criterion_id,
-                            agent_role=AgentRole.LEAD_ORCHESTRATOR,
-                            status=AgentStatus.ERROR,
-                            model_name="AGENT_ERROR_GUARD",
-                            execution_time_ms=0.0,
-                            input_summary=f"Criterion: {criterion.item_code}",
-                            output_summary=err_msg[:300],
-                            critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
-                            critic_notes=err_msg,
+                            criterion=criterion,
+                            dossier_manifest=manifest,
+                            all_locators=locators,
+                            thread_id=f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}",
                         )
-                    )
-                    findings.append(
-                        AuditFinding(
-                            finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
-                            session_id=request.session_id,
-                            criterion_id=criterion.criterion_id,
-                            item_code=criterion.item_code,
-                            criteria_text=criterion.criteria_text_verbatim,
-                            clause_reference=criterion.clause_reference,
-                            conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
-                            summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
-                            review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
-                            advisory_only=True,
-                            epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                        findings.append(finding)
+                        all_traces.extend(item_traces)
+                    except Exception as exc:
+                        err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
+                        logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
+                        all_traces.append(
+                            AgentTraceEntry(
+                                session_id=request.session_id,
+                                criterion_id=criterion.criterion_id,
+                                agent_role=AgentRole.LEAD_ORCHESTRATOR,
+                                status=AgentStatus.ERROR,
+                                model_name="AGENT_ERROR_GUARD",
+                                execution_time_ms=0.0,
+                                input_summary=f"Criterion: {criterion.item_code}",
+                                output_summary=err_msg[:300],
+                                critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
+                                critic_notes=err_msg,
+                            )
                         )
-                    )
+                        findings.append(
+                            AuditFinding(
+                                finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
+                                session_id=request.session_id,
+                                criterion_id=criterion.criterion_id,
+                                item_code=criterion.item_code,
+                                criteria_text=criterion.criteria_text_verbatim,
+                                clause_reference=criterion.clause_reference,
+                                conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
+                                summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
+                                review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
+                                advisory_only=True,
+                                epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                            )
+                        )
 
-            if request.persist_session:
-                orchestrator.repository.save_audit_findings(findings)
-                orchestrator.repository.save_agent_traces(all_traces)
+                if request.persist_session:
+                    orchestrator.repository.save_audit_findings(findings)
+                    orchestrator.repository.save_agent_traces(all_traces)
 
-        summary_counts: Dict[str, int] = {}
-        for f in findings:
-            key = f.conclusion_category.value
-            summary_counts[key] = summary_counts.get(key, 0) + 1
+            summary_counts: Dict[str, int] = {}
+            for f in findings:
+                key = f.conclusion_category.value
+                summary_counts[key] = summary_counts.get(key, 0) + 1
 
-        epistemic_summary = _aggregate_epistemic(findings)
-        trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
-            all_traces,
-            epistemic_summary.agent_errors,
-        )
-        logger.info(
-            f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
-            f"entity={request.entity_code} items={len(findings)} status={exec_status} "
-            f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
-            f"warnings={len(extraction_warnings)}"
-        )
+            epistemic_summary = _aggregate_epistemic(findings)
+            trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+                all_traces,
+                epistemic_summary.agent_errors,
+            )
+            logger.info(
+                f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
+                f"entity={request.entity_code} items={len(findings)} status={exec_status} "
+                f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
+                f"warnings={len(extraction_warnings)}"
+            )
 
-        return AnalyzeAuditResponse(
-            session_id=request.session_id,
-            audit_id=request.audit_id,
-            correlation_id=corr_id,
-            entity_code=request.entity_code,
-            standard_code=request.standard_code,
-            scope_snapshot_sha256=request.scope_snapshot_sha256,
-            advisory_only=True,
-            degraded_mode=degraded,
-            used_llm_inference=used_llm,
-            execution_status=exec_status,
-            used_model_names=used_models,
-            findings_count=len(findings),
-            summary_by_category=summary_counts,
-            findings=findings,
-            epistemic_summary=epistemic_summary,
-            agent_errors_count=len(epistemic_summary.agent_errors),
-            agent_errors=epistemic_summary.agent_errors,
-            evaluated_evidence_version_ids=evaluated_version_ids,
-            extraction_warnings=extraction_warnings,
-            traces_count=len(trace_dtos),
-            traces=trace_dtos,
-        )
+            return AnalyzeAuditResponse(
+                session_id=request.session_id,
+                audit_id=request.audit_id,
+                correlation_id=corr_id,
+                entity_code=request.entity_code,
+                standard_code=request.standard_code,
+                scope_snapshot_sha256=request.scope_snapshot_sha256,
+                advisory_only=True,
+                degraded_mode=degraded,
+                used_llm_inference=used_llm,
+                execution_status=exec_status,
+                used_model_names=used_models,
+                findings_count=len(findings),
+                summary_by_category=summary_counts,
+                findings=findings,
+                epistemic_summary=epistemic_summary,
+                agent_errors_count=len(epistemic_summary.agent_errors),
+                agent_errors=epistemic_summary.agent_errors,
+                evaluated_evidence_version_ids=evaluated_version_ids,
+                extraction_warnings=extraction_warnings,
+                traces_count=len(trace_dtos),
+                traces=trace_dtos,
+            )
+
+        permit = await admission.acquire()
+        return await admission.run_admitted(permit, _execute_audit, corr_id=corr_id)
 
     return app
 
@@ -1353,6 +1603,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         host=cfg.API_HOST,
         port=cfg.API_PORT,
         log_level=cfg.LOG_LEVEL.lower(),
+        timeout_graceful_shutdown=int(math.ceil(cfg.SHUTDOWN_DRAIN_TIMEOUT_SECONDS)),
     )
     return 0
 

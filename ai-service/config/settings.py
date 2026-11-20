@@ -143,6 +143,21 @@ class Settings(BaseModel):
     MAX_EVIDENCES_PER_REQUEST: int = Field(
         default_factory=lambda: _parse_int_env("ZU_MAX_EVIDENCES_PER_REQUEST", 100)
     )
+    MAX_CONCURRENT_ANALYSES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_CONCURRENT_ANALYSES", 1)
+    )
+    MAX_WAITING_ANALYSES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_WAITING_ANALYSES", 4)
+    )
+    ADMISSION_WAIT_TIMEOUT_SECONDS: float = Field(
+        default_factory=lambda: _parse_float_env("ZU_ADMISSION_WAIT_SECONDS", 2.0)
+    )
+    RETRY_AFTER_SECONDS: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_RETRY_AFTER_SECONDS", 5)
+    )
+    SHUTDOWN_DRAIN_TIMEOUT_SECONDS: float = Field(
+        default_factory=lambda: _parse_float_env("ZU_SHUTDOWN_DRAIN_SECONDS", 15.0)
+    )
 
     # Local LLM / Multi-Agent Configurations
     OLLAMA_HOST: str = Field(
@@ -221,12 +236,27 @@ def validate_startup_configuration(
         ("MAX_REQUEST_BODY_BYTES", target.MAX_REQUEST_BODY_BYTES, 65536, 150 * 1024 * 1024),
         ("MAX_ITEMS_PER_REQUEST", target.MAX_ITEMS_PER_REQUEST, 1, 1000),
         ("MAX_EVIDENCES_PER_REQUEST", target.MAX_EVIDENCES_PER_REQUEST, 1, 500),
+        ("MAX_CONCURRENT_ANALYSES", target.MAX_CONCURRENT_ANALYSES, 1, 16),
+        ("MAX_WAITING_ANALYSES", target.MAX_WAITING_ANALYSES, 0, 64),
+        ("RETRY_AFTER_SECONDS", target.RETRY_AFTER_SECONDS, 1, 120),
     )
     for name, value, minimum, maximum in resource_limits:
         if not (minimum <= int(value) <= maximum):
             raise ConfigurationError(
                 f"Invalid {name}={value!r}: must be between {minimum} and {maximum}."
             )
+
+    if not (0.0 <= float(target.ADMISSION_WAIT_TIMEOUT_SECONDS) <= 60.0):
+        raise ConfigurationError(
+            f"Invalid ADMISSION_WAIT_TIMEOUT_SECONDS={target.ADMISSION_WAIT_TIMEOUT_SECONDS!r}: "
+            "must be between 0.0 and 60.0 seconds."
+        )
+
+    if not (1.0 <= float(target.SHUTDOWN_DRAIN_TIMEOUT_SECONDS) <= 120.0):
+        raise ConfigurationError(
+            f"Invalid SHUTDOWN_DRAIN_TIMEOUT_SECONDS={target.SHUTDOWN_DRAIN_TIMEOUT_SECONDS!r}: "
+            "must be between 1.0 and 120.0 seconds."
+        )
 
     if target.MAX_EVIDENCE_PAYLOAD_BYTES > target.MAX_CUMULATIVE_EVIDENCE_BYTES:
         raise ConfigurationError(
