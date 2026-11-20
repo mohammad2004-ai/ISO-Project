@@ -61,11 +61,13 @@ class AuditGraphBuilder:
         checkpointer: Optional[BaseCheckpointSaver] = None,
         max_retries: int = 2,
         applicability_rules: Optional[List[Dict[str, Any]]] = None,
+        cancellation: Optional[Any] = None,
     ):
-        self.engine = inference_engine or LocalInferenceEngine()
+        self.engine = inference_engine or LocalInferenceEngine(cancellation=cancellation)
         self.repo = repository
         self.checkpointer = checkpointer or MemorySaver()
         self.max_retries = max_retries
+        self.cancellation = cancellation
 
         if applicability_rules is None:
             try:
@@ -85,11 +87,16 @@ class AuditGraphBuilder:
 
         self._compiled_graph = None
 
+    def _check_cancelled(self) -> None:
+        if self.cancellation is not None:
+            self.cancellation.raise_if_cancelled()
+
     # -------------------------------------------------------------------------
     # NODE 1: Applicability & Governance
     # -------------------------------------------------------------------------
     def applicability_governance_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 1: Evaluates organizational applicability, exemptions, and conditional (**) markers."""
+        self._check_cancelled()
         criterion: ApplicableCriterion = state["criterion"]
         session_id: str = state["session_id"]
 
@@ -149,6 +156,7 @@ class AuditGraphBuilder:
 
     def evidence_retrieval_citation_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 2: Discovers verbatim candidates, validates exact matches, and checks OCR status."""
+        self._check_cancelled()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
         dossier_manifest: DossierManifest = state["dossier_manifest"]
@@ -186,6 +194,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def compliance_analysis_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 3: Formulates a compliance finding proposal with local LLM or rule guard."""
+        self._check_cancelled()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
         citations: List[VerbatimCitation] = state.get("retrieved_citations", [])
@@ -222,6 +231,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def critic_verification_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 4: Adversarially evaluates proposal for verbatim grounding, similarity decoupling, and conditional markers."""
+        self._check_cancelled()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
         proposal: Optional[ComplianceProposal] = state.get("proposal")
@@ -351,6 +361,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def human_review_gate_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 5: Explicit governance checkpoint. Freezes finding to REQUIRES_HUMAN_REVIEW."""
+        self._check_cancelled()
         start_time = time.perf_counter()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
@@ -493,6 +504,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def finalization_persistence_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 6: Synthesizes final formal AuditFinding and persists execution traces."""
+        self._check_cancelled()
         start_time = time.perf_counter()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]

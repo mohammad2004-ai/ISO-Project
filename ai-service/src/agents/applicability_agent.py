@@ -2,6 +2,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from config.logging_config import logger
+from src.core.cancellation import AnalysisCancelledError
 from src.agents.base_agent import BaseAgent
 from src.agents.inference.local_engine import EngineUnavailableError, LocalInferenceEngine
 from src.agents.protocols import AgentRole, AgentStatus, AgentTraceEntry
@@ -128,6 +129,8 @@ class ApplicabilityGovernanceAgent(BaseAgent):
                 used_llm=False,
             )
             return assessment, [trace]
+        except AnalysisCancelledError:
+            raise
         except Exception as exc:
             duration = (time.perf_counter() - start_time) * 1000.0
             err_msg = f"Applicability evaluation failed for {getattr(criterion, 'criterion_id', 'UNKNOWN')}: {exc}"

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from config.logging_config import logger
 from config.settings import is_loopback_host, settings
+from src.core.cancellation import AnalysisCancelledError
 
 
 class AirGapViolationError(Exception):
@@ -55,10 +56,12 @@ class LocalInferenceEngine:
         host: Optional[str] = None,
         model_name: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
+        cancellation: Optional[Any] = None,
     ):
         self.host = (host or settings.OLLAMA_HOST).rstrip("/")
         self.model_name = model_name or settings.LOCAL_MODEL_NAME
         self.timeout = timeout_seconds or settings.LOCAL_LLM_TIMEOUT
+        self.cancellation = cancellation
         self._last_health_check_time: float = 0.0
         self._cached_health: Optional[EngineHealth] = None
         self._cache_ttl_seconds: float = 10.0
@@ -196,13 +199,21 @@ class LocalInferenceEngine:
         format_json: bool = False,
         temperature: float = 0.1,
         num_predict: int = 512,
+        cancellation: Optional[Any] = None,
     ) -> EngineResponse:
         """Executes inference on the local model."""
+        active_cancel = cancellation if cancellation is not None else self.cancellation
+        if active_cancel is not None:
+            active_cancel.raise_if_cancelled()
+
         health = self.check_health()
         if not health.is_connected or not health.is_model_ready:
             raise EngineUnavailableError(
                 f"Local LLM is unavailable: {health.error_message or 'Daemon not reachable'}"
             )
+
+        if active_cancel is not None:
+            active_cancel.raise_if_cancelled()
 
         payload: Dict[str, Any] = {
             "model": self.model_name,
@@ -224,6 +235,8 @@ class LocalInferenceEngine:
         try:
             with httpx.Client(timeout=float(self.timeout)) as client:
                 resp = client.post(f"{self.host}/api/generate", json=payload)
+                if active_cancel is not None:
+                    active_cancel.raise_if_cancelled()
                 duration_ms = (time.perf_counter() - start_time) * 1000.0
 
                 if resp.status_code != 200:
@@ -248,6 +261,8 @@ class LocalInferenceEngine:
                     completion_tokens=result_data.get("eval_count"),
                     duration_ms=round(duration_ms, 2),
                 )
+        except AnalysisCancelledError:
+            raise
         except httpx.TimeoutException:
             raise EngineUnavailableError(f"Inference timed out after {self.timeout}s.")
         except Exception as ex:

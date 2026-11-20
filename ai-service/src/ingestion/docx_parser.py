@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import List, Optional, Tuple, Union
+from typing import Any, List, Optional, Tuple, Union
 import docx
 
 from src.core.exceptions import OfficeLockFileIgnoredError, IngestionError
@@ -10,7 +10,8 @@ from src.ingestion.hasher import compute_file_sha256
 
 def parse_docx_file(
     file_path: Union[str, Path],
-    document_id: Optional[str] = None
+    document_id: Optional[str] = None,
+    cancellation: Optional[Any] = None,
 ) -> Tuple[List[SourceLocator], int, int, str]:
     """Parses a Word (.docx) document, extracting paragraphs and table cells into SourceLocators.
 
@@ -33,6 +34,9 @@ def parse_docx_file(
             f"الملف '{p.name}' هو ملف قفل مؤقت (lock file) من مايكروسوفت وورد ويتم تجاهله تلقائياً"
         )
 
+    if cancellation is not None:
+        cancellation.raise_if_cancelled()
+
     file_hash = compute_file_sha256(p)
     doc_id = document_id or f"DOC-{file_hash[:12]}"
 
@@ -46,6 +50,8 @@ def parse_docx_file(
     # 1. Extract regular paragraphs
     paragraph_count = len(doc.paragraphs)
     for p_idx, para in enumerate(doc.paragraphs):
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         raw_text = para.text.strip()
         if not raw_text:
             continue
@@ -68,6 +74,8 @@ def parse_docx_file(
     # 2. Extract tables, rows, and cells
     table_count = len(doc.tables)
     for t_idx, tbl in enumerate(doc.tables):
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         for r_idx, row in enumerate(tbl.rows):
             for c_idx, cell in enumerate(row.cells):
                 raw_cell_text = cell.text.strip()

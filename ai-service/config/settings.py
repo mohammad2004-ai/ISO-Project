@@ -158,6 +158,12 @@ class Settings(BaseModel):
     SHUTDOWN_DRAIN_TIMEOUT_SECONDS: float = Field(
         default_factory=lambda: _parse_float_env("ZU_SHUTDOWN_DRAIN_SECONDS", 15.0)
     )
+    DISCONNECT_POLL_INTERVAL_SECONDS: float = Field(
+        default_factory=lambda: _parse_float_env("ZU_DISCONNECT_POLL_INTERVAL_SECONDS", 0.25)
+    )
+    ANALYSIS_REQUEST_TIMEOUT_SECONDS: float = Field(
+        default_factory=lambda: _parse_float_env("ZU_ANALYSIS_TIMEOUT_SECONDS", 90.0)
+    )
 
     # Local LLM / Multi-Agent Configurations
     OLLAMA_HOST: str = Field(
@@ -256,6 +262,18 @@ def validate_startup_configuration(
         raise ConfigurationError(
             f"Invalid SHUTDOWN_DRAIN_TIMEOUT_SECONDS={target.SHUTDOWN_DRAIN_TIMEOUT_SECONDS!r}: "
             "must be between 1.0 and 120.0 seconds."
+        )
+
+    if not (0.05 <= float(target.DISCONNECT_POLL_INTERVAL_SECONDS) <= 5.0):
+        raise ConfigurationError(
+            f"Invalid DISCONNECT_POLL_INTERVAL_SECONDS={target.DISCONNECT_POLL_INTERVAL_SECONDS!r}: "
+            "must be between 0.05 and 5.0 seconds."
+        )
+
+    if not (5.0 <= float(target.ANALYSIS_REQUEST_TIMEOUT_SECONDS) <= 600.0):
+        raise ConfigurationError(
+            f"Invalid ANALYSIS_REQUEST_TIMEOUT_SECONDS={target.ANALYSIS_REQUEST_TIMEOUT_SECONDS!r}: "
+            "must be between 5.0 and 600.0 seconds."
         )
 
     if target.MAX_EVIDENCE_PAYLOAD_BYTES > target.MAX_CUMULATIVE_EVIDENCE_BYTES:
