@@ -447,6 +447,7 @@ def test_atomic_bundle_rollback_including_absence_and_evidence_links(tmp_path, m
     with closing(sqlite3.connect(str(cp_path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0] == 0
 
+
 def test_shutdown_signals_active_contexts_and_submit_failure_deregisters_context(tmp_path):
     async def _run():
         app, _, _, _ = _build_app(tmp_path, max_concurrent=1)
@@ -1023,4 +1024,136 @@ def test_cancellation_racing_with_try_begin_commit_through_http_worker(tmp_path,
         assert conn.execute("SELECT COUNT(*) FROM audit_sessions").fetchone()[0] == 0
     with closing(sqlite3.connect(str(cp_path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0] == 0
+
+
+def test_concurrent_threads_cancellation_context_isolation():
+    ctx_a = CancellationContext(correlation_id="C-CONC-A", session_id="S-CONC-A")
+    ctx_b = CancellationContext(correlation_id="C-CONC-B", session_id="S-CONC-B")
+
+    entered_barrier = threading.Barrier(2, timeout=5.0)
+    a_cancelled_event = threading.Event()
+    errors = []
+
+    def _worker_a():
+        try:
+            entered_barrier.wait()
+            assert ctx_a.cancel("client_disconnected") is True
+            a_cancelled_event.set()
+            with pytest.raises(AnalysisCancelledError):
+                ctx_a.raise_if_cancelled()
+            assert ctx_a.try_begin_commit() is False
+        except BaseException as exc:
+            errors.append(("A", exc))
+
+    def _worker_b():
+        try:
+            entered_barrier.wait()
+            assert a_cancelled_event.wait(timeout=5.0)
+            for _ in range(50):
+                assert ctx_b.is_cancelled() is False
+                assert ctx_b.state == "ACTIVE"
+                assert ctx_b.persistence_outcome == "NOT_ATTEMPTED"
+                ctx_b.raise_if_cancelled()
+            assert ctx_b.try_begin_commit() is True
+            ctx_b.mark_committed(persisted=True)
+        except BaseException as exc:
+            errors.append(("B", exc))
+
+    t_a = threading.Thread(target=_worker_a)
+    t_b = threading.Thread(target=_worker_b)
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=5.0)
+    t_b.join(timeout=5.0)
+
+    assert not t_a.is_alive() and not t_b.is_alive()
+    assert errors == []
+    assert ctx_a.state == "CANCELLED"
+    assert ctx_a.persistence_outcome == "ABORTED_BY_CANCELLATION"
+    assert ctx_b.state == "COMPLETED"
+    assert ctx_b.persistence_outcome == "COMMITTED"
+
+
+def test_docx_stream_and_zip_resources_released_on_success_cancellation_and_exception(tmp_path, monkeypatch):
+    import builtins
+    from docx.opc import phys_pkg
+    from src.core.exceptions import IngestionError
+    import src.ingestion.docx_parser as docx_parser_mod
+
+    docx_path = tmp_path / "lifecycle.docx"
+    wdoc = docx.Document()
+    wdoc.add_paragraph("Paragraph 1")
+    wdoc.add_paragraph("Paragraph 2")
+    wdoc.save(str(docx_path))
+
+    opened_streams = []
+    orig_open = builtins.open
+
+    def _spy_open(file, mode="r", *args, **kwargs):
+        f = orig_open(file, mode, *args, **kwargs)
+        if str(file) == str(docx_path) and "b" in mode:
+            opened_streams.append(f)
+        return f
+
+    zip_closes = {"count": 0}
+    orig_zip_close = phys_pkg._ZipPkgReader.close
+
+    def _spy_zip_close(self):
+        zip_closes["count"] += 1
+        return orig_zip_close(self)
+
+    monkeypatch.setattr(builtins, "open", _spy_open)
+    monkeypatch.setattr(phys_pkg._ZipPkgReader, "close", _spy_zip_close)
+
+    # 1. Normal completion
+    locs, _, p_count, _ = parse_docx_file(docx_path, document_id="D-OK")
+    assert p_count == 2 and len(locs) == 2
+    assert len(opened_streams) >= 1 and all(s.closed for s in opened_streams)
+    assert zip_closes["count"] == 1
+
+    # 2. Mid-processing cancellation
+    ctx = CancellationContext(correlation_id="C-DOCX-LIFE", session_id="S-DOCX-LIFE")
+    checks = {"n": 0}
+    orig_check = ctx.raise_if_cancelled
+
+    def _cancel_on_p2():
+        checks["n"] += 1
+        if checks["n"] >= 3:
+            ctx.cancel("explicit_cancel")
+        orig_check()
+
+    ctx.raise_if_cancelled = _cancel_on_p2
+    prev_streams = len(opened_streams)
+    with pytest.raises(AnalysisCancelledError):
+        parse_docx_file(docx_path, document_id="D-CAN", cancellation=ctx)
+    assert len(opened_streams) > prev_streams and all(s.closed for s in opened_streams)
+    assert zip_closes["count"] == 2
+
+    # 3. Unexpected exception during extraction
+    monkeypatch.setattr(
+        docx_parser_mod,
+        "normalize_arabic_for_search",
+        lambda _t: (_ for _ in ()).throw(RuntimeError("unexpected norm error")),
+    )
+    prev_streams = len(opened_streams)
+    with pytest.raises(RuntimeError, match="unexpected norm error"):
+        parse_docx_file(docx_path, document_id="D-ERR")
+    assert len(opened_streams) > prev_streams and all(s.closed for s in opened_streams)
+    assert zip_closes["count"] == 3
+
+    # 4. Corrupt DOCX file raises IngestionError and still closes stream
+    bad_path = tmp_path / "corrupt.docx"
+    bad_path.write_bytes(b"not-a-zip-docx")
+
+    def _spy_open_bad(file, mode="r", *args, **kwargs):
+        f = orig_open(file, mode, *args, **kwargs)
+        if str(file) == str(bad_path) and "b" in mode:
+            opened_streams.append(f)
+        return f
+
+    monkeypatch.setattr(builtins, "open", _spy_open_bad)
+    prev_streams = len(opened_streams)
+    with pytest.raises(IngestionError):
+        parse_docx_file(bad_path, document_id="D-BAD")
+    assert len(opened_streams) > prev_streams and all(s.closed for s in opened_streams)
 

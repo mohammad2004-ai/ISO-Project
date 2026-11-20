@@ -104,8 +104,6 @@ def parse_docx_file(
 
             return locators, table_count, paragraph_count, file_hash
     finally:
-        if doc is not None:
-            close_fn = getattr(doc, "close", None)
-            if callable(close_fn):
-                close_fn()
-            doc = None
+        # python-docx Document has no .close(); the `with open(...)` block above
+        # guarantees the underlying OS file stream is closed on all exit paths.
+        doc = None
