@@ -24,6 +24,43 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             "Active", "Superseded", "Revoked"
         };
 
+        private static readonly HashSet<string> ValidAiExecutionStatuses = new(StringComparer.Ordinal)
+        {
+            "RUNNING",
+            "COMPLETED_WITH_LLM",
+            "DEGRADED_NO_LLM",
+            "AGENT_ERROR",
+            "SERVICE_UNAVAILABLE",
+            "INFERENCE_UNAVAILABLE",
+            "TIMEOUT",
+            "MALFORMED_RESPONSE",
+            "CIRCUIT_OPEN",
+            "CANCELLED"
+        };
+
+        private static readonly HashSet<string> ValidAiTransmissionModes = new(StringComparer.Ordinal)
+        {
+            "Base64File", "Utf8Text", "MetadataOnly", "Skipped"
+        };
+
+        private static readonly HashSet<string> ValidAiReviewStates = new(StringComparer.Ordinal)
+        {
+            "ProposedByAi",
+            "AcceptedByQualityManager",
+            "EditedAndAcceptedByQualityManager",
+            "OverriddenByQualityManager",
+            "RejectedByQualityManager"
+        };
+
+        private static readonly HashSet<string> ValidAiDecisionActions = new(StringComparer.Ordinal)
+        {
+            "Accept",
+            "EditAndAccept",
+            "Override",
+            "Reject",
+            "PromoteToFormalFinding"
+        };
+
         private static readonly HashSet<string> ValidSubmissionRequestStatuses = new(StringComparer.Ordinal)
         {
             SubmissionRequestStatuses.Requested,
@@ -918,35 +955,253 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 if (!auditsById.ContainsKey(rec.AuditId) || !usersById.ContainsKey(rec.CreatedByUserId))
                     ReportOrThrow("23503", "FK_VIOLATION", $"OfficialAuditReportRecommendation '{rec.Id}' has invalid FK.");
             }
+            ValidateAiAdvisoryStructure(
+                state,
+                auditsById,
+                usersById,
+                reqsById,
+                versById,
+                docsById,
+                findingsById,
+                aiRunsById,
+                aiDraftsById,
+                ReportOrThrow);
+        }
+
+        private static void ValidateAiAdvisoryStructure(
+            JsonIsoStateSnapshot state,
+            Dictionary<Guid, Audit> auditsById,
+            Dictionary<Guid, User> usersById,
+            Dictionary<Guid, IsoRequirement> reqsById,
+            Dictionary<Guid, EvidenceVersion> versById,
+            Dictionary<Guid, EvidenceDocument> docsById,
+            Dictionary<Guid, AuditFinding> findingsById,
+            Dictionary<Guid, AiAnalysisRun> aiRunsById,
+            Dictionary<Guid, AiFindingDraft> aiDraftsById,
+            Action<string, string, string, string?> reportOrThrow)
+        {
+            // A. ai_analysis_runs
+            var runSessions = new HashSet<string>(StringComparer.Ordinal);
+            var runAuditNumbers = new HashSet<(Guid AuditId, int RunNumber)>();
             foreach (var run in state.AiAnalysisRuns)
             {
                 if (!auditsById.ContainsKey(run.AuditId) || !usersById.ContainsKey(run.RequestedByUserId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AiAnalysisRun '{run.Id}' has invalid FK.");
+                {
+                    reportOrThrow("23503", "AI_RUN_FK_VIOLATION",
+                        $"AiAnalysisRun '{run.Id}' references nonexistent Audit '{run.AuditId}' or User '{run.RequestedByUserId}'.", null);
+                }
+
+                if (string.IsNullOrWhiteSpace(run.SessionId) || !runSessions.Add(run.SessionId))
+                {
+                    reportOrThrow("23505", "AI_RUN_DUPLICATE_SESSION_ID",
+                        $"Duplicate or empty AiAnalysisRun.SessionId '{run.SessionId}'.", "uq_ai_analysis_runs_session_id");
+                }
+
+                if (!runAuditNumbers.Add((run.AuditId, run.RunNumber)))
+                {
+                    reportOrThrow("23505", "AI_RUN_DUPLICATE_AUDIT_RUN_NUMBER",
+                        $"Duplicate AiAnalysisRun (AuditId='{run.AuditId}', RunNumber={run.RunNumber}).", "uq_ai_analysis_runs_audit_run_num");
+                }
+
+                if (run.RunNumber < 1)
+                {
+                    reportOrThrow("23514", "AI_RUN_INVALID_RUN_NUMBER",
+                        $"AiAnalysisRun '{run.Id}' must have RunNumber >= 1 (actual: {run.RunNumber}).", "chk_ai_analysis_runs_run_number");
+                }
+
+                if (!run.AdvisoryOnly)
+                {
+                    reportOrThrow("23514", "AI_RUN_ADVISORY_ONLY_REQUIRED",
+                        $"AiAnalysisRun '{run.Id}' must have AdvisoryOnly = true.", "chk_ai_analysis_runs_advisory_only");
+                }
+
+                if (string.IsNullOrEmpty(run.ExecutionStatus) || !ValidAiExecutionStatuses.Contains(run.ExecutionStatus))
+                {
+                    reportOrThrow("23514", "AI_RUN_INVALID_STATUS",
+                        $"AiAnalysisRun '{run.Id}' has invalid ExecutionStatus '{run.ExecutionStatus}'.", "chk_ai_analysis_runs_status");
+                }
+
+                if (run.AgentErrorsCount < 0 || run.FindingsCount < 0 || run.TracesCount < 0)
+                {
+                    reportOrThrow("23514", "AI_RUN_NEGATIVE_COUNT",
+                        $"AiAnalysisRun '{run.Id}' cannot have negative counts (errors={run.AgentErrorsCount}, findings={run.FindingsCount}, traces={run.TracesCount}).",
+                        "chk_ai_analysis_runs_counts");
+                }
+
+                if (run.DurationMs.HasValue && (double.IsNaN(run.DurationMs.Value) || run.DurationMs.Value < 0))
+                {
+                    reportOrThrow("23514", "AI_RUN_INVALID_DURATION",
+                        $"AiAnalysisRun '{run.Id}' has invalid DurationMs '{run.DurationMs}'.", "chk_ai_analysis_runs_duration");
+                }
+
+                if (run.ScopeSnapshotSha256 != null && !Sha256Regex.IsMatch(run.ScopeSnapshotSha256))
+                {
+                    reportOrThrow("23514", "AI_RUN_INVALID_SCOPE_SHA256",
+                        $"AiAnalysisRun '{run.Id}' has malformed ScopeSnapshotSha256 '{run.ScopeSnapshotSha256}'.", "chk_ai_analysis_runs_scope_sha256");
+                }
             }
+
+            // B. ai_analysis_run_evidence_versions
+            var runEvPairs = new HashSet<(Guid RunId, Guid EvidenceVersionId)>();
             foreach (var revEv in state.AiAnalysisRunEvidenceVersions)
             {
-                if (!aiRunsById.ContainsKey(revEv.RunId) || !versById.ContainsKey(revEv.EvidenceVersionId) || !docsById.ContainsKey(revEv.EvidenceDocumentId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AiAnalysisRunEvidenceVersion '{revEv.Id}' has invalid FK.");
+                if (!aiRunsById.ContainsKey(revEv.RunId) ||
+                    !versById.ContainsKey(revEv.EvidenceVersionId) ||
+                    !docsById.ContainsKey(revEv.EvidenceDocumentId))
+                {
+                    reportOrThrow("23503", "AI_RUN_EVIDENCE_FK_VIOLATION",
+                        $"AiAnalysisRunEvidenceVersion '{revEv.Id}' has invalid RunId, EvidenceVersionId, or EvidenceDocumentId FK.", null);
+                }
+
+                if (!runEvPairs.Add((revEv.RunId, revEv.EvidenceVersionId)))
+                {
+                    reportOrThrow("23505", "AI_RUN_EVIDENCE_DUPLICATE",
+                        $"Duplicate AiAnalysisRunEvidenceVersion (RunId='{revEv.RunId}', EvidenceVersionId='{revEv.EvidenceVersionId}').",
+                        "uq_ai_run_evidence_version");
+                }
+
+                if (revEv.VersionNumber < 1)
+                {
+                    reportOrThrow("23514", "AI_RUN_EVIDENCE_INVALID_VERSION",
+                        $"AiAnalysisRunEvidenceVersion '{revEv.Id}' must have VersionNumber >= 1.", "chk_ai_run_ev_version_number");
+                }
+
+                if (string.IsNullOrEmpty(revEv.Sha256Hash) || !Sha256Regex.IsMatch(revEv.Sha256Hash))
+                {
+                    reportOrThrow("23514", "AI_RUN_EVIDENCE_INVALID_SHA256",
+                        $"AiAnalysisRunEvidenceVersion '{revEv.Id}' has invalid Sha256Hash '{revEv.Sha256Hash}'.", "chk_ai_run_ev_sha256");
+                }
+
+                if (string.IsNullOrEmpty(revEv.TransmissionMode) || !ValidAiTransmissionModes.Contains(revEv.TransmissionMode))
+                {
+                    reportOrThrow("23514", "AI_RUN_EVIDENCE_INVALID_MODE",
+                        $"AiAnalysisRunEvidenceVersion '{revEv.Id}' has invalid TransmissionMode '{revEv.TransmissionMode}'.", "chk_ai_run_ev_mode");
+                }
             }
+
+            // C. ai_finding_drafts
+            var draftRunCriteria = new HashSet<(Guid RunId, string CriterionCode)>();
             foreach (var d in state.AiFindingDrafts)
             {
-                if (!aiRunsById.ContainsKey(d.RunId) || !auditsById.ContainsKey(d.AuditId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AiFindingDraft '{d.Id}' has invalid FK.");
+                if (!aiRunsById.ContainsKey(d.RunId) ||
+                    !auditsById.ContainsKey(d.AuditId) ||
+                    (d.IsoRequirementId.HasValue && !reqsById.ContainsKey(d.IsoRequirementId.Value)) ||
+                    (d.QmDecidedByUserId.HasValue && !usersById.ContainsKey(d.QmDecidedByUserId.Value)) ||
+                    (d.PromotedFindingId.HasValue && !findingsById.ContainsKey(d.PromotedFindingId.Value)))
+                {
+                    reportOrThrow("23503", "AI_DRAFT_FK_VIOLATION",
+                        $"AiFindingDraft '{d.Id}' has invalid foreign key reference.", null);
+                }
+
+                if (string.IsNullOrWhiteSpace(d.CriterionCode) || !draftRunCriteria.Add((d.RunId, d.CriterionCode)))
+                {
+                    reportOrThrow("23505", "AI_DRAFT_DUPLICATE_RUN_CRITERION",
+                        $"Duplicate or empty AiFindingDraft (RunId='{d.RunId}', CriterionCode='{d.CriterionCode}').",
+                        "uq_ai_finding_draft_run_criterion");
+                }
+
+                if (!d.AdvisoryOnly)
+                {
+                    reportOrThrow("23514", "AI_DRAFT_ADVISORY_ONLY_REQUIRED",
+                        $"AiFindingDraft '{d.Id}' must have AdvisoryOnly = true.", "chk_ai_finding_draft_advisory_only");
+                }
+
+                if (string.IsNullOrEmpty(d.ReviewState) || !ValidAiReviewStates.Contains(d.ReviewState))
+                {
+                    reportOrThrow("23514", "AI_DRAFT_INVALID_REVIEW_STATE",
+                        $"AiFindingDraft '{d.Id}' has invalid ReviewState '{d.ReviewState}'.", "chk_ai_finding_draft_review_state");
+                }
             }
+
+            // D. ai_agent_traces
+            var traceRunSeqs = new HashSet<(Guid RunId, int SequenceNumber)>();
             foreach (var tr in state.AiAgentTraces)
             {
                 if (!aiRunsById.ContainsKey(tr.RunId) || !auditsById.ContainsKey(tr.AuditId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AiAgentTrace '{tr.Id}' has invalid FK.");
+                {
+                    reportOrThrow("23503", "AI_TRACE_FK_VIOLATION",
+                        $"AiAgentTrace '{tr.Id}' references nonexistent Run '{tr.RunId}' or Audit '{tr.AuditId}'.", null);
+                }
+
+                if (!traceRunSeqs.Add((tr.RunId, tr.SequenceNumber)))
+                {
+                    reportOrThrow("23505", "AI_TRACE_DUPLICATE_RUN_SEQ",
+                        $"Duplicate AiAgentTrace (RunId='{tr.RunId}', SequenceNumber={tr.SequenceNumber}).", "uq_ai_agent_trace_run_seq");
+                }
+
+                if (tr.SequenceNumber < 1)
+                {
+                    reportOrThrow("23514", "AI_TRACE_INVALID_SEQUENCE",
+                        $"AiAgentTrace '{tr.Id}' must have SequenceNumber >= 1.", "chk_ai_agent_trace_seq");
+                }
+
+                if (double.IsNaN(tr.ExecutionTimeMs) || tr.ExecutionTimeMs < 0)
+                {
+                    reportOrThrow("23514", "AI_TRACE_NEGATIVE_EXECUTION_TIME",
+                        $"AiAgentTrace '{tr.Id}' cannot have negative ExecutionTimeMs '{tr.ExecutionTimeMs}'.", "chk_ai_agent_trace_exec_time");
+                }
             }
+
+            // E. ai_draft_review_decisions
+            var decisionDraftSeqs = new HashSet<(Guid DraftId, int SequenceNumber)>();
             foreach (var rd in state.AiDraftReviewDecisions)
             {
-                if (!aiDraftsById.ContainsKey(rd.DraftId) || !aiRunsById.ContainsKey(rd.RunId) || !auditsById.ContainsKey(rd.AuditId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AiDraftReviewDecision '{rd.Id}' has invalid FK.");
+                if (!aiDraftsById.ContainsKey(rd.DraftId) ||
+                    !aiRunsById.ContainsKey(rd.RunId) ||
+                    !auditsById.ContainsKey(rd.AuditId) ||
+                    (rd.PromotedFindingId.HasValue && !findingsById.ContainsKey(rd.PromotedFindingId.Value)) ||
+                    !usersById.ContainsKey(rd.DecidedByUserId))
+                {
+                    reportOrThrow("23503", "AI_DECISION_FK_VIOLATION",
+                        $"AiDraftReviewDecision '{rd.Id}' has invalid foreign key reference.", null);
+                }
+
+                if (!decisionDraftSeqs.Add((rd.DraftId, rd.SequenceNumber)))
+                {
+                    reportOrThrow("23505", "AI_DECISION_DUPLICATE_DRAFT_SEQ",
+                        $"Duplicate AiDraftReviewDecision (DraftId='{rd.DraftId}', SequenceNumber={rd.SequenceNumber}).",
+                        "uq_ai_draft_decision_seq");
+                }
+
+                if (rd.SequenceNumber < 1)
+                {
+                    reportOrThrow("23514", "AI_DECISION_INVALID_SEQUENCE",
+                        $"AiDraftReviewDecision '{rd.Id}' must have SequenceNumber >= 1.", "chk_ai_decision_seq");
+                }
+
+                if (string.IsNullOrEmpty(rd.DecisionAction) || !ValidAiDecisionActions.Contains(rd.DecisionAction))
+                {
+                    reportOrThrow("23514", "AI_DECISION_INVALID_ACTION",
+                        $"AiDraftReviewDecision '{rd.Id}' has invalid DecisionAction '{rd.DecisionAction}'.", "chk_ai_decision_action");
+                }
+
+                if (rd.DecisionAction is not ("Accept" or "PromoteToFormalFinding") &&
+                    string.IsNullOrWhiteSpace(rd.DecisionReason))
+                {
+                    reportOrThrow("23514", "AI_DECISION_REASON_REQUIRED",
+                        $"AiDraftReviewDecision '{rd.Id}' action '{rd.DecisionAction}' requires a non-empty DecisionReason.",
+                        "chk_ai_decision_reason_required");
+                }
+
+                if (rd.DecisionAction == "Override" && string.IsNullOrWhiteSpace(rd.QmSelectedCategory))
+                {
+                    reportOrThrow("23514", "AI_DECISION_OVERRIDE_CATEGORY_REQUIRED",
+                        $"AiDraftReviewDecision '{rd.Id}' action 'Override' requires a non-empty QmSelectedCategory.",
+                        "chk_ai_decision_override_category");
+                }
+
+                if (rd.DecisionAction == "EditAndAccept" && string.IsNullOrWhiteSpace(rd.EditedSummaryAr))
+                {
+                    reportOrThrow("23514", "AI_DECISION_EDIT_SUMMARY_REQUIRED",
+                        $"AiDraftReviewDecision '{rd.Id}' action 'EditAndAccept' requires a non-empty EditedSummaryAr.",
+                        "chk_ai_decision_edit_summary");
+                }
             }
         }
 
         private static void ValidateStateTransitionsAndImmutability(JsonIsoStateSnapshot prev, JsonIsoStateSnapshot next)
         {
+            ValidateAiHistoryTransitionsAndImmutability(prev, next);
             // 1. Append-only ledger tables: NO UPDATE or DELETE of existing rows
             AssertAppendOnly(prev.AuditAuthorizationGateEvents, next.AuditAuthorizationGateEvents, x => x.Id,
                 "audit_authorization_gate_events", "DEV09_APPEND_ONLY_IMMUTABLE",
@@ -1307,6 +1562,111 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         $"Append-only collection '{collectionName}' forbids modifying record '{id}'.");
                 }
             }
+        }
+
+        private static void ValidateAiHistoryTransitionsAndImmutability(JsonIsoStateSnapshot prev, JsonIsoStateSnapshot next)
+        {
+            // A. ai_analysis_runs: deletion forbidden; legitimate workflow updates allowed
+            var nextRunIds = new HashSet<Guid>(next.AiAnalysisRuns.Select(r => r.Id));
+            foreach (var oldRun in prev.AiAnalysisRuns)
+            {
+                if (!nextRunIds.Contains(oldRun.Id))
+                {
+                    throw new JsonStorageConstraintException("23514", "AI_RUN_DELETE_FORBIDDEN",
+                        $"AiAnalysisRun '{oldRun.Id}' cannot be deleted (DEV06 non-destructive history policy).");
+                }
+            }
+
+            // B. ai_analysis_run_evidence_versions: strictly append-only
+            AssertAppendOnly(prev.AiAnalysisRunEvidenceVersions, next.AiAnalysisRunEvidenceVersions, x => x.Id,
+                JsonCollectionNames.AiAnalysisRunEvidenceVersions, "AI_RUN_EVIDENCE_APPEND_ONLY_IMMUTABLE",
+                (a, b) => a.RunId == b.RunId
+                          && a.EvidenceVersionId == b.EvidenceVersionId
+                          && a.EvidenceDocumentId == b.EvidenceDocumentId
+                          && a.VersionNumber == b.VersionNumber
+                          && a.DocumentCode == b.DocumentCode
+                          && a.OriginalFileName == b.OriginalFileName
+                          && a.Sha256Hash == b.Sha256Hash
+                          && a.TransmissionMode == b.TransmissionMode
+                          && a.ExtractionNote == b.ExtractionNote
+                          && a.CreatedAtUtc == b.CreatedAtUtc);
+
+            // C. ai_finding_drafts: deletion forbidden; original AI-generated fields immutable; QM review fields mutable
+            var nextDraftMap = next.AiFindingDrafts.ToDictionary(d => d.Id);
+            foreach (var oldDraft in prev.AiFindingDrafts)
+            {
+                if (!nextDraftMap.TryGetValue(oldDraft.Id, out var curDraft))
+                {
+                    throw new JsonStorageConstraintException("23514", "AI_DRAFT_DELETE_FORBIDDEN",
+                        $"AiFindingDraft '{oldDraft.Id}' cannot be deleted (DEV06 non-destructive history policy).");
+                }
+
+                bool aiOriginPreserved =
+                    oldDraft.Id == curDraft.Id
+                    && oldDraft.RunId == curDraft.RunId
+                    && oldDraft.AuditId == curDraft.AuditId
+                    && oldDraft.IsoRequirementId == curDraft.IsoRequirementId
+                    && oldDraft.CriterionCode == curDraft.CriterionCode
+                    && oldDraft.ItemCode == curDraft.ItemCode
+                    && oldDraft.ClauseNumber == curDraft.ClauseNumber
+                    && oldDraft.CriteriaText == curDraft.CriteriaText
+                    && oldDraft.AdvisoryOnly == curDraft.AdvisoryOnly
+                    && oldDraft.AiConclusionCategory == curDraft.AiConclusionCategory
+                    && oldDraft.AiSummaryAr == curDraft.AiSummaryAr
+                    && oldDraft.AiRationaleAr == curDraft.AiRationaleAr
+                    && oldDraft.AdequacyStatus == curDraft.AdequacyStatus
+                    && BitConverter.DoubleToInt64Bits(oldDraft.CandidateSimilarityScore) == BitConverter.DoubleToInt64Bits(curDraft.CandidateSimilarityScore)
+                    && oldDraft.CriticVerdict == curDraft.CriticVerdict
+                    && oldDraft.CriticNotes == curDraft.CriticNotes
+                    && oldDraft.CitedLocatorsJson == curDraft.CitedLocatorsJson
+                    && oldDraft.AbsenceProvenanceJson == curDraft.AbsenceProvenanceJson
+                    && oldDraft.EpistemicBreakdownJson == curDraft.EpistemicBreakdownJson
+                    && oldDraft.UsedModelNamesJson == curDraft.UsedModelNamesJson
+                    && oldDraft.CreatedAtUtc == curDraft.CreatedAtUtc;
+
+                if (!aiOriginPreserved)
+                {
+                    throw new JsonStorageConstraintException("23514", "AI_DRAFT_ORIGIN_IMMUTABLE",
+                        $"AiFindingDraft '{oldDraft.Id}' original AI-generated fields are immutable (fn_ai_finding_draft_preserve_ai_origin).");
+                }
+            }
+
+            // D. ai_agent_traces: strictly append-only
+            AssertAppendOnly(prev.AiAgentTraces, next.AiAgentTraces, x => x.Id,
+                JsonCollectionNames.AiAgentTraces, "AI_TRACE_APPEND_ONLY_IMMUTABLE",
+                (a, b) => a.RunId == b.RunId
+                          && a.AuditId == b.AuditId
+                          && a.SequenceNumber == b.SequenceNumber
+                          && a.TraceId == b.TraceId
+                          && a.CriterionId == b.CriterionId
+                          && a.AgentRole == b.AgentRole
+                          && a.AgentStatus == b.AgentStatus
+                          && a.ModelName == b.ModelName
+                          && BitConverter.DoubleToInt64Bits(a.ExecutionTimeMs) == BitConverter.DoubleToInt64Bits(b.ExecutionTimeMs)
+                          && a.InputSummary == b.InputSummary
+                          && a.OutputSummary == b.OutputSummary
+                          && a.CriticVerdict == b.CriticVerdict
+                          && a.CriticNotes == b.CriticNotes
+                          && a.CreatedAtUtc == b.CreatedAtUtc);
+
+            // E. ai_draft_review_decisions: strictly append-only
+            AssertAppendOnly(prev.AiDraftReviewDecisions, next.AiDraftReviewDecisions, x => x.Id,
+                JsonCollectionNames.AiDraftReviewDecisions, "AI_DECISION_APPEND_ONLY_IMMUTABLE",
+                (a, b) => a.DraftId == b.DraftId
+                          && a.RunId == b.RunId
+                          && a.AuditId == b.AuditId
+                          && a.SequenceNumber == b.SequenceNumber
+                          && a.DecisionAction == b.DecisionAction
+                          && a.PreviousReviewState == b.PreviousReviewState
+                          && a.NewReviewState == b.NewReviewState
+                          && a.AiOriginalCategory == b.AiOriginalCategory
+                          && a.QmSelectedCategory == b.QmSelectedCategory
+                          && a.EditedSummaryAr == b.EditedSummaryAr
+                          && a.DecisionReason == b.DecisionReason
+                          && a.PromotedFindingId == b.PromotedFindingId
+                          && a.CorrelationId == b.CorrelationId
+                          && a.DecidedByUserId == b.DecidedByUserId
+                          && a.DecidedAtUtc == b.DecidedAtUtc);
         }
     }
 }
