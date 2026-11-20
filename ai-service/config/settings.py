@@ -127,6 +127,23 @@ class Settings(BaseModel):
         default_factory=lambda: os.environ.get("ZU_LOG_LEVEL", "INFO").strip().upper()
     )
 
+    # AI request resource governance (Remediation 06 — Phase 3)
+    MAX_EVIDENCE_PAYLOAD_BYTES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_EVIDENCE_BYTES", 15 * 1024 * 1024)
+    )
+    MAX_CUMULATIVE_EVIDENCE_BYTES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_CUMULATIVE_EVIDENCE_BYTES", 30 * 1024 * 1024)
+    )
+    MAX_REQUEST_BODY_BYTES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_REQUEST_BODY_BYTES", 50 * 1024 * 1024)
+    )
+    MAX_ITEMS_PER_REQUEST: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_ITEMS_PER_REQUEST", 200)
+    )
+    MAX_EVIDENCES_PER_REQUEST: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_EVIDENCES_PER_REQUEST", 100)
+    )
+
     # Local LLM / Multi-Agent Configurations
     OLLAMA_HOST: str = Field(
         default_factory=lambda: os.environ.get("ZU_OLLAMA_HOST", "http://localhost:11434").strip()
@@ -196,6 +213,31 @@ def validate_startup_configuration(
         raise ConfigurationError(
             f"Air-gap violation for OLLAMA_HOST={target.OLLAMA_HOST!r}: "
             "must be a valid http(s) URL targeting a local loopback host."
+        )
+
+    resource_limits = (
+        ("MAX_EVIDENCE_PAYLOAD_BYTES", target.MAX_EVIDENCE_PAYLOAD_BYTES, 65536, 50 * 1024 * 1024),
+        ("MAX_CUMULATIVE_EVIDENCE_BYTES", target.MAX_CUMULATIVE_EVIDENCE_BYTES, 65536, 100 * 1024 * 1024),
+        ("MAX_REQUEST_BODY_BYTES", target.MAX_REQUEST_BODY_BYTES, 65536, 100 * 1024 * 1024),
+        ("MAX_ITEMS_PER_REQUEST", target.MAX_ITEMS_PER_REQUEST, 1, 1000),
+        ("MAX_EVIDENCES_PER_REQUEST", target.MAX_EVIDENCES_PER_REQUEST, 1, 500),
+    )
+    for name, value, minimum, maximum in resource_limits:
+        if not (minimum <= int(value) <= maximum):
+            raise ConfigurationError(
+                f"Invalid {name}={value!r}: must be between {minimum} and {maximum}."
+            )
+
+    if target.MAX_EVIDENCE_PAYLOAD_BYTES > target.MAX_CUMULATIVE_EVIDENCE_BYTES:
+        raise ConfigurationError(
+            "MAX_EVIDENCE_PAYLOAD_BYTES cannot exceed MAX_CUMULATIVE_EVIDENCE_BYTES."
+        )
+
+    minimum_encoded_body = 4 * ((target.MAX_CUMULATIVE_EVIDENCE_BYTES + 2) // 3)
+    if target.MAX_REQUEST_BODY_BYTES < minimum_encoded_body:
+        raise ConfigurationError(
+            "MAX_REQUEST_BODY_BYTES is too small to carry the configured maximum "
+            "cumulative evidence payload after Base64 encoding."
         )
 
     if target.LOCAL_LLM_TIMEOUT <= 0:
