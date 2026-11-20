@@ -2,7 +2,6 @@ import asyncio
 import base64
 import hashlib
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from config.settings import ConfigurationError, settings, validate_startup_configuration
@@ -128,6 +127,30 @@ def test_cumulative_text_evidence_limit_rejects_before_manifest_creation():
             max_cumulative_bytes=5,
         )
         assert False, "Expected the cumulative evidence limit to reject the request."
+    except Exception as exc:
+        assert getattr(exc, "status_code", None) == 413
+
+
+def test_cumulative_base64_evidence_limit_rejects_before_second_decode():
+    raw = b"abc"
+    evidences = [
+        EvidenceInputPayload(
+            document_id=f"DOC-{index}",
+            original_filename=f"evidence-{index}.bin",
+            sha256_hash=hashlib.sha256(raw).hexdigest(),
+            content_base64=base64.b64encode(raw).decode("ascii"),
+        )
+        for index in (1, 2)
+    ]
+
+    try:
+        _build_manifest_and_locators(
+            "SESS-1",
+            evidences,
+            max_payload_bytes=4,
+            max_cumulative_bytes=5,
+        )
+        assert False, "Expected the cumulative Base64 evidence limit to reject the request."
     except Exception as exc:
         assert getattr(exc, "status_code", None) == 413
 
