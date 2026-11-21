@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2026-11-21 Post-Remediation 06 Verification Reconciliation:** This historical report (2026-11-13) predates Remediation 06 and the Native JSON Storage migration. Current `main` baseline reflects: (1) AI service code lives in `ai-service/` (not `C:\Users\moham\Desktop\رر\`), (2) Native JSON Storage replaces PostgreSQL runtime, (3) `CandidateRetriever` defaults to `settings.CANDIDATE_SIMILARITY_THRESHOLD = 0.65` (`0.45` only when explicitly passed in agent matrix tests), (4) Post-R06 runtime verification fixed DOCX table multi-cell coordinate collisions (`critic_agent.py`, `candidate_retriever.py`), Arabic `normalized_text` persistence (`audit_graph.py`), and `/ready` SQLite `closing()` (`server.py`), and (5) Quality Manager AI UI (`AiReviewPanelModal.tsx`) is now implemented and live-verified. Authoritative current report: [`00_EXECUTIVE_SUMMARY_AND_VERDICT.md`](../multi-agent-runtime-verification/00_EXECUTIVE_SUMMARY_AND_VERDICT.md).
+
 # AGENT IMPLEMENTATION AUDIT — ZU-ISO-System Multi-Agent System
 
 **Date:** 2026-11-13  

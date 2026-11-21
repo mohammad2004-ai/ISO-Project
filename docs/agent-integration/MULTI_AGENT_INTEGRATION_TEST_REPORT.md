@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2026-11-21 Post-Remediation 06 Verification Reconciliation:** This historical report (2026-11-13) predates R06 and the Native JSON Storage migration. On current `main`: (1) the Python suite stands at `204 passed` offline + `2 passed` live Ollama, (2) `.NET` full suite passes `610 / 610` against Native JSON + in-memory test harnesses (PostgreSQL runtime retired), (3) live real Health Center DOCX table testing caught and fixed a `VerificationCriticAgent` / `CandidateRetriever` multi-cell coordinate collision bug, and (4) full 4-tier React -> .NET -> FastAPI -> Ollama E2E (`09-ai-multi-agent-e2e.spec.ts`) is now implemented and passing. Authoritative current reports: [`01_AGENT_AND_LANGGRAPH_RUNTIME_VERIFICATION.md`](../multi-agent-runtime-verification/01_AGENT_AND_LANGGRAPH_RUNTIME_VERIFICATION.md) & [`04_FULL_STACK_INTEGRATION_AND_E2E_REPORT.md`](../multi-agent-runtime-verification/04_FULL_STACK_INTEGRATION_AND_E2E_REPORT.md).
+
 # MULTI-AGENT INTEGRATION TEST REPORT (LEVEL 2 & .NET BOUNDARY)
 
 **Date:** 2026-11-13  

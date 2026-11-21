@@ -104,7 +104,14 @@ class CandidateRetriever:
         top_locators: List[SourceLocator] = []
         for score, loc in scored_candidates:
             # Deduplicate by document + location coordinates
-            key = (loc.document_id, loc.page_number, loc.table_index, loc.row_index, loc.paragraph_index)
+            key = (
+                loc.document_id,
+                loc.page_number,
+                loc.table_index,
+                loc.row_index,
+                getattr(loc, "cell_index", None),
+                loc.paragraph_index,
+            )
             if key not in seen_keys:
                 seen_keys.add(key)
                 top_locators.append(loc)

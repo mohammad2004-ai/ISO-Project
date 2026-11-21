@@ -10,7 +10,7 @@ import base64
 import binascii
 from collections import deque
 import concurrent.futures
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -2186,7 +2186,7 @@ def create_app(
         db_ready = False
         try:
             repo = _get_repository()
-            with repo.db.get_connection() as conn:
+            with closing(repo.db.get_connection()) as conn:
                 conn.execute("SELECT 1;").fetchone()
             db_ready = True
         except Exception as exc:

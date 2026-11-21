@@ -150,7 +150,11 @@ const EvidenceWorkspaceModalContent: React.FC<
       ]);
 
       setSummary(sumData);
-      setDocuments(docsData);
+      setDocuments(prev => {
+        const fetchedIds = new Set(docsData.map(d => d.id));
+        const optimisticOnly = prev.filter(d => !fetchedIds.has(d.id));
+        return [...optimisticOnly, ...docsData];
+      });
       setVersions(versionsData);
       const reqs = catalogData?.clauses.flatMap(c => c.requirements) ?? [];
       setCatalogRequirements(reqs);

@@ -320,7 +320,7 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
         isoRequirementIds: selectedReqIds,
         notes: reqLinkNotes.trim() || undefined
       });
-      setDetailPolicy(updated);
+      setDetailPolicy(prev => (prev && prev.id === updated.id ? updated : null));
       setSelectedReqIds([]);
       setReqLinkNotes('');
       await loadPolicies();
@@ -341,7 +341,7 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
         auditId: selectedAuditForLink,
         notes: auditLinkNotes.trim() || undefined
       });
-      setDetailPolicy(updated);
+      setDetailPolicy(prev => (prev && prev.id === updated.id ? updated : null));
       setAuditLinkNotes('');
       await loadPolicies();
     } catch (err: any) {

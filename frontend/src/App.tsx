@@ -85,6 +85,7 @@ export default function App() {
   const [filterStatus, setFilterStatus] = useState<string>('');
   const [filterStandardId, setFilterStandardId] = useState<string>('');
   const [loadingAudits, setLoadingAudits] = useState<boolean>(false);
+  const auditsEpochRef = useRef<number>(0);
 
   // Audit Scheduling Modal State
   const [schedulingModalOpen, setSchedulingModalOpen] = useState<boolean>(false);
@@ -188,6 +189,7 @@ export default function App() {
     standardId = filterStandardId,
     userOverride: UserProfile | null = currentUser
   ) => {
+    const opEpoch = ++auditsEpochRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -236,12 +238,14 @@ export default function App() {
       const c = fallbackCandidateUnitId
         ? await fetchCandidateUsers(fallbackCandidateUnitId).catch(() => [])
         : [];
-      setMetrics(m);
       setUnits(u);
       setCandidates(c);
       setStandards(s);
-      setAudits(a);
       setAuditCycles(cycles);
+      if (opEpoch === auditsEpochRef.current) {
+        setMetrics(m);
+        setAudits(a);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'فشل الاتصال بالخادم';
       setError(msg);
@@ -263,6 +267,7 @@ export default function App() {
 
   // Filter handlers querying PostgreSQL directly via API
   const applyFilters = async (unitId: string, status: string, standardId: string) => {
+    const opEpoch = ++auditsEpochRef.current;
     setLoadingAudits(true);
     try {
       const filtered = await fetchAudits({
@@ -270,7 +275,9 @@ export default function App() {
         status: status || undefined,
         standardId: standardId || undefined
       });
-      setAudits(filtered);
+      if (opEpoch === auditsEpochRef.current) {
+        setAudits(filtered);
+      }
     } catch (err: unknown) {
       console.error(err);
       alert(isRtl ? 'تعذر استرجاع عمليات التدقيق المصفاة من الخادم' : 'Failed to query filtered audits from server');
@@ -408,6 +415,7 @@ export default function App() {
   const isOperationalV1User = isQualityManager || isPureHealthCenterRep;
 
   const handlePromoteSuccess = async (updatedAudit: AuditDetail) => {
+    const opEpoch = ++auditsEpochRef.current;
     // 1. Authoritative update of matching audit in list state
     setAudits(prev =>
       prev.map(a =>
@@ -446,16 +454,18 @@ export default function App() {
         standardId: filterStandardId || undefined,
         status: filterStatus || undefined,
       });
-      setAudits(refreshedAudits);
-
       const refreshedMetrics = await fetchDashboardMetrics();
-      setMetrics(refreshedMetrics);
+      if (opEpoch === auditsEpochRef.current) {
+        setAudits(refreshedAudits);
+        setMetrics(refreshedMetrics);
+      }
     } catch (err) {
       console.error('Silent refresh failed after promotion:', err);
     }
   };
 
   const handleStartEvidenceCollectionSuccess = async (updatedAudit: AuditDetail) => {
+    const opEpoch = ++auditsEpochRef.current;
     // 1. Authoritative update of matching audit in list state
     setAudits(prev =>
       prev.map(a =>
@@ -494,10 +504,11 @@ export default function App() {
         standardId: filterStandardId || undefined,
         status: filterStatus || undefined,
       });
-      setAudits(refreshedAudits);
-
       const refreshedMetrics = await fetchDashboardMetrics();
-      setMetrics(refreshedMetrics);
+      if (opEpoch === auditsEpochRef.current) {
+        setAudits(refreshedAudits);
+        setMetrics(refreshedMetrics);
+      }
     } catch (err) {
       console.error('Silent refresh failed after starting evidence collection:', err);
     }
