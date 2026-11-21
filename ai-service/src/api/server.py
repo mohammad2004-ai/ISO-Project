@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timezone
 import hashlib
 import hmac
+import io
 import math
 import os
 from pathlib import Path
@@ -42,7 +43,13 @@ from src.agents.inference.local_engine import LocalInferenceEngine
 from src.agents.orchestrator import LeadOrchestratorAgent
 from src.agents.protocols import AgentRole, AgentStatus, AgentTraceEntry, CriticVerdict
 from src.core.cancellation import AnalysisCancelledError, CancellationContext
-from src.core.exceptions import IngestionError, OfficeLockFileIgnoredError
+from src.core.exceptions import (
+    DocumentIdentityConflictError,
+    ExtractionLimitExceededError,
+    IngestionError,
+    OfficeLockFileIgnoredError,
+)
+from src.core.extraction_limits import ExtractionLimits
 from src.core.models import (
     ApplicableCriterion,
     AuditFinding,
@@ -358,7 +365,116 @@ class ReadinessResponse(BaseModel):
     error_message: Optional[str] = None
 
 
-_TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log"}
+_TEXT_EXTENSIONS = {".txt"}
+_DISALLOWED_ARCHIVE_EXTENSIONS = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
+_DISALLOWED_ARCHIVE_MIMES = (
+    "application/zip",
+    "application/x-zip",
+    "application/x-rar",
+    "application/vnd.rar",
+    "application/x-7z",
+    "application/x-tar",
+    "application/gzip",
+    "application/x-gzip",
+    "application/x-bzip2",
+    "application/x-xz",
+)
+
+
+def _detect_disallowed_archive(raw_bytes: bytes, ext: str, mime: str) -> Optional[str]:
+    """Detects standalone archive formats via extension, MIME, or magic signature."""
+    if ext in _DISALLOWED_ARCHIVE_EXTENSIONS or any(tok in mime for tok in _DISALLOWED_ARCHIVE_MIMES):
+        return f"Standalone archive format ({ext or mime or 'archive'}) is not permitted as evidence."
+    if raw_bytes.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")):
+        return "Disguised RAR archive is not permitted as evidence."
+    if raw_bytes.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "Disguised 7Z archive is not permitted as evidence."
+    if raw_bytes.startswith(b"\x1f\x8b"):
+        return "Disguised GZIP archive is not permitted as evidence."
+    if raw_bytes.startswith(b"BZh"):
+        return "Disguised BZIP2 archive is not permitted as evidence."
+    if raw_bytes.startswith(b"\xfd7zXZ\x00"):
+        return "Disguised XZ archive is not permitted as evidence."
+    if len(raw_bytes) > 262 and raw_bytes[257:262] == b"ustar":
+        return "Disguised TAR archive is not permitted as evidence."
+    return None
+
+
+def _extract_text_locators_stream(
+    raw_bytes: bytes,
+    *,
+    document_id: str,
+    safe_name: str,
+    file_hash: str,
+    limits: ExtractionLimits,
+    cancellation: Optional[CancellationContext],
+) -> List[SourceLocator]:
+    """Incrementally extracts SourceLocators from UTF-8 text bytes without unbounded splitlines()."""
+    locators: List[SourceLocator] = []
+    total_chars = 0
+    wrapper = io.TextIOWrapper(io.BytesIO(raw_bytes), encoding="utf-8", errors="replace", newline=None)
+    try:
+        for p_idx, line in enumerate(wrapper, start=1):
+            if cancellation is not None and p_idx % 500 == 1:
+                cancellation.raise_if_cancelled()
+            if p_idx > limits.max_text_lines:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_TEXT_LINES",
+                    f"Text file '{safe_name}' exceeds line limit ({limits.max_text_lines}).",
+                    limit_name="MAX_TEXT_LINES_PER_DOCUMENT",
+                    observed_value=p_idx,
+                    max_allowed=limits.max_text_lines,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if len(stripped) > limits.max_locator_chars:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_LOCATOR_CHARS",
+                    f"Text file '{safe_name}' line length ({len(stripped)} chars) exceeds limit ({limits.max_locator_chars}).",
+                    limit_name="MAX_LOCATOR_CHARS",
+                    observed_value=len(stripped),
+                    max_allowed=limits.max_locator_chars,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            if total_chars + len(stripped) > limits.max_extracted_chars_per_doc:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_DOCUMENT_CHARS",
+                    f"Text file '{safe_name}' extracted characters exceed limit ({limits.max_extracted_chars_per_doc}).",
+                    limit_name="MAX_EXTRACTED_CHARS_PER_DOCUMENT",
+                    observed_value=total_chars + len(stripped),
+                    max_allowed=limits.max_extracted_chars_per_doc,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            if len(locators) + 1 > limits.max_locators_per_doc:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_DOCUMENT_LOCATORS",
+                    f"Text file '{safe_name}' locator count exceeds limit ({limits.max_locators_per_doc}).",
+                    limit_name="MAX_LOCATORS_PER_DOCUMENT",
+                    observed_value=len(locators) + 1,
+                    max_allowed=limits.max_locators_per_doc,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            locators.append(
+                SourceLocator(
+                    document_id=document_id,
+                    original_filename=safe_name,
+                    file_hash_sha256=file_hash,
+                    page_number=1,
+                    paragraph_index=p_idx,
+                    verbatim_text=stripped,
+                    normalized_text=normalize_arabic_for_search(stripped),
+                )
+            )
+            total_chars += len(stripped)
+    finally:
+        wrapper.detach()
+    return locators
 
 
 def _decode_and_extract_evidence_bytes(
@@ -366,10 +482,16 @@ def _decode_and_extract_evidence_bytes(
     ev: EvidenceInputPayload,
     max_payload_bytes: int,
     cancellation: Optional[CancellationContext] = None,
+    limits: Optional[ExtractionLimits] = None,
 ) -> tuple[DossierDocument, List[SourceLocator], List[str]]:
     """Decodes base64 evidence bytes safely, verifies SHA-256, and extracts locators."""
     if cancellation is not None:
         cancellation.raise_if_cancelled()
+    active_limits = limits or ExtractionLimits(max_payload_bytes=max_payload_bytes)
+    if active_limits.max_payload_bytes != max_payload_bytes:
+        active_limits = ExtractionLimits(
+            **{**active_limits.__dict__, "max_payload_bytes": max_payload_bytes}
+        )
     encoded_content = ev.content_base64 or ""
     maximum_encoded_chars = 4 * ((max_payload_bytes + 2) // 3)
     if len(encoded_content) > maximum_encoded_chars:
@@ -417,6 +539,9 @@ def _decode_and_extract_evidence_bytes(
     elif not ext and "wordprocessingml" in mime:
         ext = ".docx"
         safe_name = f"{safe_name}.docx"
+    elif not ext and mime.startswith("text/plain"):
+        ext = ".txt"
+        safe_name = f"{safe_name}.txt"
 
     doc_type = ext.lstrip(".").upper()[:10] if ext else "BIN"
     if not raw_bytes:
@@ -432,7 +557,28 @@ def _decode_and_extract_evidence_bytes(
                 file_size_bytes=0,
                 file_hash_sha256=actual_sha,
                 intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-                ocr_status_message="Empty file payload (0 bytes).",
+                ocr_status_message="[EXTRACTION_EMPTY_FILE] Empty file payload (0 bytes).",
+                document_role=ev.document_role,
+            ),
+            [],
+            warnings,
+        )
+
+    archive_err = _detect_disallowed_archive(raw_bytes, ext, mime)
+    if archive_err is not None:
+        warnings.append(f"تم رفض الأرشيف '{safe_name}': {archive_err}")
+        return (
+            DossierDocument(
+                document_id=ev.document_id,
+                session_id=session_id,
+                file_path=f"api-evidence/{safe_name}",
+                relative_path=safe_name,
+                original_filename=safe_name,
+                file_type=doc_type,
+                file_size_bytes=len(raw_bytes),
+                file_hash_sha256=actual_sha,
+                intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                ocr_status_message=f"[EXTRACTION_UNSUPPORTED_ARCHIVE] {archive_err}",
                 document_role=ev.document_role,
             ),
             [],
@@ -444,13 +590,36 @@ def _decode_and_extract_evidence_bytes(
         tmp_path.write_bytes(raw_bytes)
 
         if ext == ".pdf" or "application/pdf" in mime:
+            if not raw_bytes[:1024].lstrip().startswith(b"%PDF-"):
+                msg = f"File '{safe_name}' does not start with a valid PDF header (%PDF-)."
+                warnings.append(f"تعذر تحليل ملف PDF '{safe_name}': {msg}")
+                return (
+                    DossierDocument(
+                        document_id=ev.document_id,
+                        session_id=session_id,
+                        file_path=f"api-evidence/{safe_name}",
+                        relative_path=safe_name,
+                        original_filename=safe_name,
+                        file_type="PDF",
+                        file_size_bytes=len(raw_bytes),
+                        file_hash_sha256=actual_sha,
+                        intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                        ocr_status_message=f"[EXTRACTION_FORMAT_MISMATCH] {msg}",
+                        document_role=ev.document_role,
+                    ),
+                    [],
+                    warnings,
+                )
             try:
                 locators, page_count, total_blocks, _, intake_status, rationale = parse_pdf_file(
                     tmp_path,
                     document_id=ev.document_id,
                     cancellation=cancellation,
+                    limits=active_limits,
                 )
             except AnalysisCancelledError:
+                raise
+            except ExtractionLimitExceededError:
                 raise
             except (IngestionError, Exception) as exc:
                 warnings.append(f"تعذر تحليل ملف PDF '{safe_name}': {exc}")
@@ -465,7 +634,7 @@ def _decode_and_extract_evidence_bytes(
                         file_size_bytes=len(raw_bytes),
                         file_hash_sha256=actual_sha,
                         intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-                        ocr_status_message=str(exc),
+                        ocr_status_message=f"[EXTRACTION_PARSE_ERROR] {exc}",
                         document_role=ev.document_role,
                     ),
                     [],
@@ -501,8 +670,11 @@ def _decode_and_extract_evidence_bytes(
                     tmp_path,
                     document_id=ev.document_id,
                     cancellation=cancellation,
+                    limits=active_limits,
                 )
             except AnalysisCancelledError:
+                raise
+            except ExtractionLimitExceededError:
                 raise
             except (IngestionError, OfficeLockFileIgnoredError, Exception) as exc:
                 warnings.append(f"تعذر تحليل ملف DOCX '{safe_name}': {exc}")
@@ -517,7 +689,7 @@ def _decode_and_extract_evidence_bytes(
                         file_size_bytes=len(raw_bytes),
                         file_hash_sha256=actual_sha,
                         intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-                        ocr_status_message=str(exc),
+                        ocr_status_message=f"[EXTRACTION_PARSE_ERROR] {exc}",
                         document_role=ev.document_role,
                     ),
                     [],
@@ -544,26 +716,35 @@ def _decode_and_extract_evidence_bytes(
                 warnings,
             )
 
-        if ext in _TEXT_EXTENSIONS or mime.startswith("text/"):
-            decoded_text = raw_bytes.decode("utf-8", errors="replace")
-            locators: List[SourceLocator] = []
-            for p_idx, line in enumerate(decoded_text.splitlines(), start=1):
-                if cancellation is not None and p_idx % 500 == 1:
-                    cancellation.raise_if_cancelled()
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                locators.append(
-                    SourceLocator(
+        if ext in _TEXT_EXTENSIONS or mime.startswith("text/plain"):
+            if raw_bytes.startswith(b"PK\x03\x04") or b"\x00" in raw_bytes:
+                msg = f"Text file '{safe_name}' contains binary or archive payload bytes."
+                warnings.append(f"تعذر تحليل الملف النصي '{safe_name}': {msg}")
+                return (
+                    DossierDocument(
                         document_id=ev.document_id,
+                        session_id=session_id,
+                        file_path=f"api-evidence/{safe_name}",
+                        relative_path=safe_name,
                         original_filename=safe_name,
+                        file_type=doc_type,
+                        file_size_bytes=len(raw_bytes),
                         file_hash_sha256=actual_sha,
-                        page_number=1,
-                        paragraph_index=p_idx,
-                        verbatim_text=stripped,
-                        normalized_text=normalize_arabic_for_search(stripped),
-                    )
+                        intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                        ocr_status_message=f"[EXTRACTION_FORMAT_MISMATCH] {msg}",
+                        document_role=ev.document_role,
+                    ),
+                    [],
+                    warnings,
                 )
+            locators = _extract_text_locators_stream(
+                raw_bytes,
+                document_id=ev.document_id,
+                safe_name=safe_name,
+                file_hash=actual_sha,
+                limits=active_limits,
+                cancellation=cancellation,
+            )
             return (
                 DossierDocument(
                     document_id=ev.document_id,
@@ -581,7 +762,7 @@ def _decode_and_extract_evidence_bytes(
                     ),
                     page_count=1,
                     paragraph_count=len(locators),
-                    ocr_status_message=None if locators else "No readable text lines extracted.",
+                    ocr_status_message=None if locators else "[EXTRACTION_EMPTY_FILE] No readable text lines extracted.",
                     document_role=ev.document_role,
                 ),
                 locators,
@@ -600,7 +781,7 @@ def _decode_and_extract_evidence_bytes(
             file_size_bytes=len(raw_bytes),
             file_hash_sha256=actual_sha,
             intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-            ocr_status_message=f"Unsupported evidence binary format ({ext or mime or 'unknown'}).",
+            ocr_status_message=f"[EXTRACTION_UNSUPPORTED_FORMAT] Unsupported evidence binary format ({ext or mime or 'unknown'}).",
             document_role=ev.document_role,
         ),
         [],
@@ -632,12 +813,79 @@ def _build_manifest_and_locators(
     max_payload_bytes: int = _MAX_EVIDENCE_PAYLOAD_BYTES,
     max_cumulative_bytes: int = _MAX_CUMULATIVE_EVIDENCE_BYTES,
     cancellation: Optional[CancellationContext] = None,
+    limits: Optional[ExtractionLimits] = None,
+    fail_on_extraction_limit: bool = False,
 ) -> tuple[DossierManifest, List[SourceLocator], List[str], List[str]]:
+    active_limits = limits or ExtractionLimits(max_payload_bytes=max_payload_bytes)
+    if active_limits.max_payload_bytes != max_payload_bytes:
+        active_limits = ExtractionLimits(
+            **{**active_limits.__dict__, "max_payload_bytes": max_payload_bytes}
+        )
+
     docs: Dict[str, DossierDocument] = {}
+    doc_identity: Dict[str, tuple[str, str, DocumentRole, str]] = {}
+    failed_doc_ids: set[str] = set()
     total_evidence_bytes = 0
     locators: List[SourceLocator] = []
+    total_request_chars = 0
+    total_request_locators = 0
     evaluated_version_ids: List[str] = []
     extraction_warnings: List[str] = []
+
+    def _purge_doc_locators(target_doc_id: str) -> None:
+        nonlocal locators, total_request_chars, total_request_locators
+        kept: List[SourceLocator] = []
+        removed_chars = 0
+        removed_count = 0
+        for existing_loc in locators:
+            if existing_loc.document_id == target_doc_id:
+                removed_chars += len(existing_loc.verbatim_text)
+                removed_count += 1
+            else:
+                kept.append(existing_loc)
+        locators = kept
+        total_request_chars = max(0, total_request_chars - removed_chars)
+        total_request_locators = max(0, total_request_locators - removed_count)
+
+    def _mark_batch_doc_failed(
+        *,
+        document_id: str,
+        filename: str,
+        file_type: str,
+        file_size_bytes: int,
+        file_hash: str,
+        role: DocumentRole,
+        reason_code: str,
+        message: str,
+    ) -> None:
+        failed_doc_ids.add(document_id)
+        _purge_doc_locators(document_id)
+        formatted = f"[{reason_code}] {message}"
+        if document_id in docs:
+            # Retain the first verified source hash; never substitute a conflicting later hash.
+            docs[document_id] = docs[document_id].model_copy(
+                update={
+                    "intake_status": IntakeExtractionStatus.EXTRACTION_FAILED,
+                    "ocr_status_message": formatted,
+                }
+            )
+        else:
+            docs[document_id] = DossierDocument(
+                document_id=document_id,
+                session_id=session_id,
+                file_path=f"api-evidence/{filename}",
+                relative_path=filename,
+                original_filename=filename,
+                file_type=file_type[:10],
+                file_size_bytes=file_size_bytes,
+                file_hash_sha256=file_hash,
+                intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                ocr_status_message=formatted,
+                document_role=role,
+            )
+        warn_msg = f"{filename}: {formatted}"
+        if warn_msg not in extraction_warnings:
+            extraction_warnings.append(warn_msg)
 
     for idx, ev in enumerate(evidences, start=1):
         if cancellation is not None:
@@ -667,15 +915,127 @@ def _build_manifest_and_locators(
         if ev.evidence_version_id and ev.evidence_version_id not in evaluated_version_ids:
             evaluated_version_ids.append(ev.evidence_version_id)
 
+        if ev.document_id in failed_doc_ids:
+            # Later duplicate entries cannot restore a failed document_id or overwrite its status.
+            continue
+
         if ev.content_base64 is not None:
-            doc, extracted_locs, warnings = _decode_and_extract_evidence_bytes(
-                session_id=session_id,
-                ev=ev,
-                max_payload_bytes=max_payload_bytes,
-                cancellation=cancellation,
+            safe_name = Path(ev.original_filename or "").name or f"{ev.document_id}.bin"
+            ext_str = Path(safe_name).suffix.lstrip(".").upper()[:10] or "BIN"
+            try:
+                doc, extracted_locs, warnings = _decode_and_extract_evidence_bytes(
+                    session_id=session_id,
+                    ev=ev,
+                    max_payload_bytes=max_payload_bytes,
+                    cancellation=cancellation,
+                    limits=active_limits,
+                )
+            except ExtractionLimitExceededError as exc:
+                if fail_on_extraction_limit:
+                    raise
+                verified_sha = (ev.sha256_hash or "").strip().lower()
+                approx_size = _estimated_base64_decoded_size(ev.content_base64)
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=safe_name,
+                    file_type=ext_str,
+                    file_size_bytes=approx_size,
+                    file_hash=verified_sha if _is_valid_sha256(verified_sha) else "UNVERIFIED",
+                    role=ev.document_role,
+                    reason_code=exc.reason_code,
+                    message=str(exc),
+                )
+                continue
+
+            incoming_identity = (
+                doc.file_hash_sha256,
+                doc.original_filename,
+                ev.document_role,
+                "BINARY",
             )
+            if ev.document_id in doc_identity:
+                if incoming_identity == doc_identity[ev.document_id]:
+                    if (
+                        fail_on_extraction_limit
+                        and doc.intake_status == IntakeExtractionStatus.EXTRACTION_FAILED
+                    ):
+                        raise IngestionError(doc.ocr_status_message or "Evidence extraction failed.")
+                    continue
+                conflict_err = DocumentIdentityConflictError(
+                    (
+                        f"Document ID '{ev.document_id}' received conflicting content or metadata "
+                        f"for '{doc.original_filename}'."
+                    ),
+                    document_id=ev.document_id,
+                    filename=doc.original_filename,
+                )
+                if fail_on_extraction_limit:
+                    raise conflict_err
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=docs[ev.document_id].original_filename,
+                    file_type=Path(docs[ev.document_id].original_filename).suffix.lstrip(".").upper()[:10] or "BIN",
+                    file_size_bytes=docs[ev.document_id].file_size_bytes,
+                    file_hash=docs[ev.document_id].file_hash_sha256,
+                    role=ev.document_role,
+                    reason_code=conflict_err.reason_code,
+                    message=str(conflict_err),
+                )
+                continue
+
+            if doc.intake_status == IntakeExtractionStatus.EXTRACTION_FAILED:
+                if fail_on_extraction_limit:
+                    raise IngestionError(
+                        doc.ocr_status_message or f"Failed to extract evidence '{doc.original_filename}'."
+                    )
+                failed_doc_ids.add(ev.document_id)
+                docs[ev.document_id] = doc
+                extraction_warnings.extend(warnings)
+                continue
+
+            doc_chars = sum(len(l.verbatim_text) for l in extracted_locs)
+            doc_locs_count = len(extracted_locs)
+            try:
+                if total_request_chars + doc_chars > active_limits.max_request_extracted_chars:
+                    raise ExtractionLimitExceededError(
+                        "EXTRACTION_LIMIT_REQUEST_CHARS",
+                        f"Request extracted characters exceed aggregate limit ({active_limits.max_request_extracted_chars}).",
+                        limit_name="MAX_REQUEST_EXTRACTED_CHARS",
+                        observed_value=total_request_chars + doc_chars,
+                        max_allowed=active_limits.max_request_extracted_chars,
+                        document_id=ev.document_id,
+                        filename=doc.original_filename,
+                    )
+                if total_request_locators + doc_locs_count > active_limits.max_request_locators:
+                    raise ExtractionLimitExceededError(
+                        "EXTRACTION_LIMIT_REQUEST_LOCATORS",
+                        f"Request locator count exceeds aggregate limit ({active_limits.max_request_locators}).",
+                        limit_name="MAX_REQUEST_LOCATORS",
+                        observed_value=total_request_locators + doc_locs_count,
+                        max_allowed=active_limits.max_request_locators,
+                        document_id=ev.document_id,
+                        filename=doc.original_filename,
+                    )
+            except ExtractionLimitExceededError as exc:
+                if fail_on_extraction_limit:
+                    raise
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=doc.original_filename,
+                    file_type=ext_str,
+                    file_size_bytes=doc.file_size_bytes,
+                    file_hash=doc.file_hash_sha256,
+                    role=ev.document_role,
+                    reason_code=exc.reason_code,
+                    message=str(exc),
+                )
+                continue
+
+            doc_identity[ev.document_id] = incoming_identity
             docs[ev.document_id] = doc
             locators.extend(extracted_locs)
+            total_request_chars += doc_chars
+            total_request_locators += doc_locs_count
             extraction_warnings.extend(warnings)
             if ev.source_extraction_note:
                 note_msg = f"{ev.original_filename}: {ev.source_extraction_note}"
@@ -691,6 +1051,25 @@ def _build_manifest_and_locators(
             if not _is_valid_sha256(provenance_sha):
                 provenance_sha = "UNVERIFIED"
             note_text = ev.source_extraction_note or "Metadata-only provenance record; no extractable evidence content."
+            if ev.document_id in doc_identity:
+                conflict_err = DocumentIdentityConflictError(
+                    f"Document ID '{ev.document_id}' conflicts with previously registered content entry.",
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+                if fail_on_extraction_limit:
+                    raise conflict_err
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=docs[ev.document_id].original_filename,
+                    file_type=Path(docs[ev.document_id].original_filename).suffix.lstrip(".").upper()[:10] or "BIN",
+                    file_size_bytes=docs[ev.document_id].file_size_bytes,
+                    file_hash=docs[ev.document_id].file_hash_sha256,
+                    role=ev.document_role,
+                    reason_code=conflict_err.reason_code,
+                    message=str(conflict_err),
+                )
+                continue
             extraction_warnings.append(f"{ev.original_filename}: {note_text}")
             if ev.document_id not in docs:
                 docs[ev.document_id] = DossierDocument(
@@ -725,21 +1104,120 @@ def _build_manifest_and_locators(
             )
 
         file_hash = expected_sha
-        if ev.document_id not in docs:
-            ext = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "TXT"
-            docs[ev.document_id] = DossierDocument(
+        incoming_identity = (
+            file_hash,
+            ev.original_filename,
+            ev.document_role,
+            "TEXT",
+        )
+        if ev.document_id in doc_identity:
+            if incoming_identity == doc_identity[ev.document_id]:
+                # Idempotent duplicate entry with matching identity and hash.
+                continue
+            conflict_err = DocumentIdentityConflictError(
+                f"Document ID '{ev.document_id}' conflicts with previously registered content or metadata.",
                 document_id=ev.document_id,
-                session_id=session_id,
-                file_path=f"api-evidence/{ev.original_filename}",
-                relative_path=ev.original_filename,
-                original_filename=ev.original_filename,
-                file_type=ext[:10],
-                file_size_bytes=max(1, len(clean_text.encode("utf-8"))),
-                file_hash_sha256=file_hash,
-                intake_status=IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED,
-                document_role=ev.document_role,
+                filename=ev.original_filename,
             )
+            if fail_on_extraction_limit:
+                raise conflict_err
+            _mark_batch_doc_failed(
+                document_id=ev.document_id,
+                filename=docs[ev.document_id].original_filename,
+                file_type=Path(docs[ev.document_id].original_filename).suffix.lstrip(".").upper()[:10] or "TXT",
+                file_size_bytes=docs[ev.document_id].file_size_bytes,
+                file_hash=docs[ev.document_id].file_hash_sha256,
+                role=ev.document_role,
+                reason_code=conflict_err.reason_code,
+                message=str(conflict_err),
+            )
+            continue
 
+        ext_label = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "TXT"
+        byte_len = max(1, len(clean_text.encode("utf-8")))
+        try:
+            line_count = 0
+            for line_count, _line in enumerate(io.StringIO(clean_text, newline=None), start=1):
+                if line_count > active_limits.max_text_lines:
+                    raise ExtractionLimitExceededError(
+                        "EXTRACTION_LIMIT_TEXT_LINES",
+                        f"Text evidence '{ev.original_filename}' exceeds line limit ({active_limits.max_text_lines}).",
+                        limit_name="MAX_TEXT_LINES_PER_DOCUMENT",
+                        observed_value=line_count,
+                        max_allowed=active_limits.max_text_lines,
+                        document_id=ev.document_id,
+                        filename=ev.original_filename,
+                    )
+            if len(clean_text) > active_limits.max_locator_chars:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_LOCATOR_CHARS",
+                    f"Text evidence '{ev.original_filename}' length ({len(clean_text)} chars) exceeds locator limit ({active_limits.max_locator_chars}).",
+                    limit_name="MAX_LOCATOR_CHARS",
+                    observed_value=len(clean_text),
+                    max_allowed=active_limits.max_locator_chars,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+            if len(clean_text) > active_limits.max_extracted_chars_per_doc:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_DOCUMENT_CHARS",
+                    f"Text evidence '{ev.original_filename}' exceeds per-document character limit ({active_limits.max_extracted_chars_per_doc}).",
+                    limit_name="MAX_EXTRACTED_CHARS_PER_DOCUMENT",
+                    observed_value=len(clean_text),
+                    max_allowed=active_limits.max_extracted_chars_per_doc,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+            if total_request_chars + len(clean_text) > active_limits.max_request_extracted_chars:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_REQUEST_CHARS",
+                    f"Request extracted characters exceed aggregate limit ({active_limits.max_request_extracted_chars}).",
+                    limit_name="MAX_REQUEST_EXTRACTED_CHARS",
+                    observed_value=total_request_chars + len(clean_text),
+                    max_allowed=active_limits.max_request_extracted_chars,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+            if total_request_locators + 1 > active_limits.max_request_locators:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_REQUEST_LOCATORS",
+                    f"Request locator count exceeds aggregate limit ({active_limits.max_request_locators}).",
+                    limit_name="MAX_REQUEST_LOCATORS",
+                    observed_value=total_request_locators + 1,
+                    max_allowed=active_limits.max_request_locators,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+        except ExtractionLimitExceededError as exc:
+            if fail_on_extraction_limit:
+                raise
+            _mark_batch_doc_failed(
+                document_id=ev.document_id,
+                filename=ev.original_filename,
+                file_type=ext_label[:10],
+                file_size_bytes=byte_len,
+                file_hash=file_hash,
+                role=ev.document_role,
+                reason_code=exc.reason_code,
+                message=str(exc),
+            )
+            continue
+
+        doc_identity[ev.document_id] = incoming_identity
+        docs[ev.document_id] = DossierDocument(
+            document_id=ev.document_id,
+            session_id=session_id,
+            file_path=f"api-evidence/{ev.original_filename}",
+            relative_path=ev.original_filename,
+            original_filename=ev.original_filename,
+            file_type=ext_label[:10],
+            file_size_bytes=byte_len,
+            file_hash_sha256=file_hash,
+            intake_status=IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED,
+            document_role=ev.document_role,
+        )
+
+        # Preserve single-SourceLocator granularity for direct ev.text entries.
         locators.append(
             SourceLocator(
                 document_id=ev.document_id,
@@ -751,6 +1229,8 @@ def _build_manifest_and_locators(
                 normalized_text=normalize_arabic_for_search(clean_text),
             )
         )
+        total_request_chars += len(clean_text)
+        total_request_locators += 1
 
     doc_list = list(docs.values())
     manifest_seed = "|".join(sorted(f"{d.document_id}:{d.file_hash_sha256}" for d in doc_list))
@@ -1484,8 +1964,56 @@ def create_app(
             deadline_monotonic=time.monotonic() + float(active_config.ANALYSIS_REQUEST_TIMEOUT_SECONDS),
         )
 
+        extraction_limits = ExtractionLimits.from_settings(
+            active_config,
+            max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+        )
+
         def _execute_item() -> AnalyzeItemResponse:
             created_thread_ids: List[str] = []
+            cancel_ctx.raise_if_cancelled()
+            try:
+                manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
+                    request.session_id,
+                    request.evidences,
+                    max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                    max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                    cancellation=cancel_ctx,
+                    limits=extraction_limits,
+                    fail_on_extraction_limit=True,
+                )
+            except ExtractionLimitExceededError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "reason_code": exc.reason_code,
+                        "message": str(exc),
+                        "limit_name": exc.limit_name,
+                        "observed_value": exc.observed_value,
+                        "max_allowed": exc.max_allowed,
+                        "document_id": exc.document_id,
+                        "filename": exc.filename,
+                    },
+                ) from exc
+            except DocumentIdentityConflictError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "reason_code": exc.reason_code,
+                        "message": str(exc),
+                        "document_id": exc.document_id,
+                        "filename": exc.filename,
+                    },
+                ) from exc
+            except IngestionError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "reason_code": "EXTRACTION_FAILED",
+                        "message": str(exc),
+                    },
+                ) from exc
+
             with _orchestrator_scope(
                 request.model_override,
                 persist_session=request.persist_session,
@@ -1493,13 +2021,6 @@ def create_app(
             ) as orchestrator:
                 try:
                     cancel_ctx.raise_if_cancelled()
-                    manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
-                        request.session_id,
-                        request.evidences,
-                        max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
-                        max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
-                        cancellation=cancel_ctx,
-                    )
                     criterion = _to_criterion(request.criterion)
                     tid = f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}"
                     created_thread_ids.append(tid)
@@ -1627,8 +2148,23 @@ def create_app(
             deadline_monotonic=time.monotonic() + float(active_config.ANALYSIS_REQUEST_TIMEOUT_SECONDS),
         )
 
+        extraction_limits = ExtractionLimits.from_settings(
+            active_config,
+            max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+        )
+
         def _execute_audit() -> AnalyzeAuditResponse:
             created_thread_ids: List[str] = []
+            cancel_ctx.raise_if_cancelled()
+            manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
+                request.session_id,
+                request.evidences,
+                max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                cancellation=cancel_ctx,
+                limits=extraction_limits,
+                fail_on_extraction_limit=False,
+            )
             with _orchestrator_scope(
                 request.model_override,
                 persist_session=request.persist_session,
@@ -1636,13 +2172,6 @@ def create_app(
             ) as orchestrator:
                 try:
                     cancel_ctx.raise_if_cancelled()
-                    manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
-                        request.session_id,
-                        request.evidences,
-                        max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
-                        max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
-                        cancellation=cancel_ctx,
-                    )
                     for ev_ver in request.evidence_version_ids:
                         if ev_ver and ev_ver not in evaluated_version_ids:
                             evaluated_version_ids.append(ev_ver)

@@ -1111,21 +1111,20 @@ def test_docx_stream_and_zip_resources_released_on_success_cancellation_and_exce
     assert len(opened_streams) >= 1 and all(s.closed for s in opened_streams)
     assert zip_closes["count"] == 1
 
-    # 2. Mid-processing cancellation
+    # 2. Mid-processing cancellation after paragraph 1
     ctx = CancellationContext(correlation_id="C-DOCX-LIFE", session_id="S-DOCX-LIFE")
-    checks = {"n": 0}
-    orig_check = ctx.raise_if_cancelled
+    orig_norm = docx_parser_mod.normalize_arabic_for_search
 
-    def _cancel_on_p2():
-        checks["n"] += 1
-        if checks["n"] >= 3:
-            ctx.cancel("explicit_cancel")
-        orig_check()
+    def _cancel_after_p1(text: str) -> str:
+        res = orig_norm(text)
+        ctx.cancel("explicit_cancel")
+        return res
 
-    ctx.raise_if_cancelled = _cancel_on_p2
-    prev_streams = len(opened_streams)
-    with pytest.raises(AnalysisCancelledError):
-        parse_docx_file(docx_path, document_id="D-CAN", cancellation=ctx)
+    with monkeypatch.context() as mp:
+        mp.setattr(docx_parser_mod, "normalize_arabic_for_search", _cancel_after_p1)
+        prev_streams = len(opened_streams)
+        with pytest.raises(AnalysisCancelledError):
+            parse_docx_file(docx_path, document_id="D-CAN", cancellation=ctx)
     assert len(opened_streams) > prev_streams and all(s.closed for s in opened_streams)
     assert zip_closes["count"] == 2
 

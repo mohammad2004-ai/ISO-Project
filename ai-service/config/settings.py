@@ -165,6 +165,59 @@ class Settings(BaseModel):
         default_factory=lambda: _parse_float_env("ZU_ANALYSIS_TIMEOUT_SECONDS", 90.0)
     )
 
+    # Bounded document extraction governance (Remediation 06 — R06-04)
+    MAX_PDF_PAGES_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_PDF_PAGES", 150)
+    )
+    MAX_PDF_BLOCKS_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_PDF_BLOCKS", 10000)
+    )
+    MAX_PDF_STREAMS_INSPECTED: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_PDF_STREAMS", 2000)
+    )
+    MAX_PDF_STREAM_DECOMPRESSED_BYTES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_PDF_STREAM_DECOMPRESSED_BYTES", 1048576)
+    )
+    MAX_PDF_TOTAL_DECOMPRESSED_BYTES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_PDF_TOTAL_DECOMPRESSED_BYTES", 10485760)
+    )
+    MAX_DOCX_ZIP_ENTRIES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOCX_ZIP_ENTRIES", 1000)
+    )
+    MAX_DOCX_UNCOMPRESSED_BYTES: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOCX_UNCOMPRESSED_BYTES", 52428800)
+    )
+    MAX_DOCX_PARAGRAPHS_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOCX_PARAGRAPHS", 5000)
+    )
+    MAX_DOCX_TABLES_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOCX_TABLES", 200)
+    )
+    MAX_DOCX_ROWS_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOCX_ROWS", 5000)
+    )
+    MAX_DOCX_UNIQUE_CELLS_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOCX_CELLS", 15000)
+    )
+    MAX_TEXT_LINES_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_TEXT_LINES", 10000)
+    )
+    MAX_EXTRACTED_CHARS_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOC_EXTRACTED_CHARS", 500000)
+    )
+    MAX_LOCATORS_PER_DOCUMENT: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_DOC_LOCATORS", 5000)
+    )
+    MAX_LOCATOR_CHARS: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_LOCATOR_CHARS", 16000)
+    )
+    MAX_REQUEST_EXTRACTED_CHARS: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_REQUEST_EXTRACTED_CHARS", 2000000)
+    )
+    MAX_REQUEST_LOCATORS: int = Field(
+        default_factory=lambda: _parse_int_env("ZU_MAX_REQUEST_LOCATORS", 15000)
+    )
+
     # Local LLM / Multi-Agent Configurations
     OLLAMA_HOST: str = Field(
         default_factory=lambda: os.environ.get("ZU_OLLAMA_HOST", "http://localhost:11434").strip()
@@ -245,12 +298,46 @@ def validate_startup_configuration(
         ("MAX_CONCURRENT_ANALYSES", target.MAX_CONCURRENT_ANALYSES, 1, 16),
         ("MAX_WAITING_ANALYSES", target.MAX_WAITING_ANALYSES, 0, 64),
         ("RETRY_AFTER_SECONDS", target.RETRY_AFTER_SECONDS, 1, 120),
+        ("MAX_PDF_PAGES_PER_DOCUMENT", target.MAX_PDF_PAGES_PER_DOCUMENT, 1, 2000),
+        ("MAX_PDF_BLOCKS_PER_DOCUMENT", target.MAX_PDF_BLOCKS_PER_DOCUMENT, 10, 100000),
+        ("MAX_PDF_STREAMS_INSPECTED", target.MAX_PDF_STREAMS_INSPECTED, 10, 50000),
+        ("MAX_PDF_STREAM_DECOMPRESSED_BYTES", target.MAX_PDF_STREAM_DECOMPRESSED_BYTES, 4096, 16777216),
+        ("MAX_PDF_TOTAL_DECOMPRESSED_BYTES", target.MAX_PDF_TOTAL_DECOMPRESSED_BYTES, 4096, 67108864),
+        ("MAX_DOCX_ZIP_ENTRIES", target.MAX_DOCX_ZIP_ENTRIES, 10, 10000),
+        ("MAX_DOCX_UNCOMPRESSED_BYTES", target.MAX_DOCX_UNCOMPRESSED_BYTES, 65536, 268435456),
+        ("MAX_DOCX_PARAGRAPHS_PER_DOCUMENT", target.MAX_DOCX_PARAGRAPHS_PER_DOCUMENT, 10, 50000),
+        ("MAX_DOCX_TABLES_PER_DOCUMENT", target.MAX_DOCX_TABLES_PER_DOCUMENT, 1, 5000),
+        ("MAX_DOCX_ROWS_PER_DOCUMENT", target.MAX_DOCX_ROWS_PER_DOCUMENT, 10, 100000),
+        ("MAX_DOCX_UNIQUE_CELLS_PER_DOCUMENT", target.MAX_DOCX_UNIQUE_CELLS_PER_DOCUMENT, 10, 200000),
+        ("MAX_TEXT_LINES_PER_DOCUMENT", target.MAX_TEXT_LINES_PER_DOCUMENT, 10, 200000),
+        ("MAX_EXTRACTED_CHARS_PER_DOCUMENT", target.MAX_EXTRACTED_CHARS_PER_DOCUMENT, 1000, 5000000),
+        ("MAX_LOCATORS_PER_DOCUMENT", target.MAX_LOCATORS_PER_DOCUMENT, 10, 50000),
+        ("MAX_LOCATOR_CHARS", target.MAX_LOCATOR_CHARS, 256, 100000),
+        ("MAX_REQUEST_EXTRACTED_CHARS", target.MAX_REQUEST_EXTRACTED_CHARS, 1000, 20000000),
+        ("MAX_REQUEST_LOCATORS", target.MAX_REQUEST_LOCATORS, 10, 100000),
     )
     for name, value, minimum, maximum in resource_limits:
         if not (minimum <= int(value) <= maximum):
             raise ConfigurationError(
                 f"Invalid {name}={value!r}: must be between {minimum} and {maximum}."
             )
+
+    if target.MAX_PDF_STREAM_DECOMPRESSED_BYTES > target.MAX_PDF_TOTAL_DECOMPRESSED_BYTES:
+        raise ConfigurationError(
+            "MAX_PDF_STREAM_DECOMPRESSED_BYTES cannot exceed MAX_PDF_TOTAL_DECOMPRESSED_BYTES."
+        )
+    if target.MAX_LOCATOR_CHARS > target.MAX_EXTRACTED_CHARS_PER_DOCUMENT:
+        raise ConfigurationError(
+            "MAX_LOCATOR_CHARS cannot exceed MAX_EXTRACTED_CHARS_PER_DOCUMENT."
+        )
+    if target.MAX_EXTRACTED_CHARS_PER_DOCUMENT > target.MAX_REQUEST_EXTRACTED_CHARS:
+        raise ConfigurationError(
+            "MAX_EXTRACTED_CHARS_PER_DOCUMENT cannot exceed MAX_REQUEST_EXTRACTED_CHARS."
+        )
+    if target.MAX_LOCATORS_PER_DOCUMENT > target.MAX_REQUEST_LOCATORS:
+        raise ConfigurationError(
+            "MAX_LOCATORS_PER_DOCUMENT cannot exceed MAX_REQUEST_LOCATORS."
+        )
 
     if not (0.0 <= float(target.ADMISSION_WAIT_TIMEOUT_SECONDS) <= 60.0):
         raise ConfigurationError(
