@@ -118,9 +118,18 @@ test.describe('05. Cross-Restart Persistence Verification (After Fresh Backend R
     await expect(polDetailModal.getByText(new RegExp(state.auditId.slice(0, 8))).first()).toBeVisible();
     await polDetailModal.locator('button:has(svg)').first().click();
 
-    // Verify QO appointment management removed from V1 UI; Submission Officer tab persisted
-    await expect(page.getByRole('button', { name: /مسؤولو الجودة|Quality Officers/i })).toHaveCount(0);
+    // Verify restored Quality Officers management tab & preserved appointment history survive backend restart
     await expect(page.getByTestId('nav-submission-officer-tab')).toBeVisible({ timeout: 10000 });
+    await page.getByTestId('nav-quality-officers-tab').click();
+    await expect(page.getByTestId('qo-management-section')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/غير مكلّف|Unassigned/i, { timeout: 10000 });
+    await page.getByTestId('qo-history-btn-HEALTH_CENTER').click();
+    const qoHistoryModal = page.getByTestId('qo-history-modal');
+    await expect(qoHistoryModal).toBeVisible({ timeout: 10000 });
+    await expect(qoHistoryModal.getByTestId('qo-history-item-Terminated').first()).toBeVisible();
+    await expect(qoHistoryModal.getByTestId('qo-history-item-Superceded').first()).toBeVisible();
+    await page.getByTestId('qo-close-history-btn').click();
+    await expect(qoHistoryModal).toBeHidden({ timeout: 10000 });
 
     telemetry.assertClean();
   });

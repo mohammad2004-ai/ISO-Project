@@ -73,6 +73,7 @@ export interface QualityOfficerItem {
   organizationalUnitNameEn: string;
   unitType: string;
   officerUserId: string;
+  officerEmployeeNumber?: string | null;
   officerFullNameAr: string;
   officerFullNameEn: string;
   officerEmail: string;
@@ -91,7 +92,11 @@ export interface TaskHandoverItem {
 export interface AppointmentHistory {
   id: string;
   organizationalUnitId: string;
+  previousOfficerUserId?: string | null;
+  previousOfficerEmployeeNumber?: string | null;
   previousOfficerNameAr?: string | null;
+  newOfficerUserId?: string;
+  newOfficerEmployeeNumber?: string | null;
   newOfficerNameAr: string;
   appointedByNameAr: string;
   appointmentStatus: string;
@@ -110,6 +115,7 @@ export interface RemoveOfficerRequest {
 export interface CandidateUser {
   id: string;
   username: string;
+  employeeNumber?: string | null;
   fullNameAr: string;
   fullNameEn: string;
   email: string;

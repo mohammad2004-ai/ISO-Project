@@ -3,10 +3,12 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from './App';
 import * as api from './services/api';
 import type { 
+  AppointmentHistory,
   HealthCenterRepCandidateDto, 
   HealthCenterRepCurrentDto, 
   HealthCenterRepHistoryItemDto,
-  OrganizationalUnit 
+  OrganizationalUnit,
+  QualityOfficerItem
 } from './types/api';
 
 vi.mock('./services/api', async () => {
@@ -16,6 +18,10 @@ vi.mock('./services/api', async () => {
     fetchHealth: vi.fn(),
     fetchDashboardMetrics: vi.fn(),
     fetchOrganizationalUnits: vi.fn(),
+    fetchQualityOfficers: vi.fn(),
+    fetchAppointmentHistory: vi.fn(),
+    appointQualityOfficer: vi.fn(),
+    removeQualityOfficer: vi.fn(),
     fetchCandidateUsers: vi.fn(),
     fetchStandards: vi.fn(),
     fetchAudits: vi.fn(),
@@ -133,7 +139,35 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
       }
     });
     vi.mocked(api.fetchOrganizationalUnits).mockResolvedValue(mockUnits);
-    vi.mocked(api.fetchCandidateUsers).mockResolvedValue([]);
+    vi.mocked(api.fetchQualityOfficers).mockResolvedValue([
+      {
+        appointmentId: '00000000-0000-0000-0000-000000000000',
+        organizationalUnitId: 'unit-hc',
+        organizationalUnitCode: 'HEALTH_CENTER',
+        organizationalUnitNameAr: 'المركز الصحي الجامعي',
+        organizationalUnitNameEn: 'Health Center',
+        unitType: 'Medical Center',
+        officerUserId: '00000000-0000-0000-0000-000000000000',
+        officerEmployeeNumber: null,
+        officerFullNameAr: 'غير مكلّف حالياً',
+        officerFullNameEn: 'Unassigned',
+        officerEmail: '',
+        effectiveFromUtc: '0001-01-01T00:00:00Z',
+        appointmentStatus: 'Unassigned',
+        reason: ''
+      }
+    ]);
+    vi.mocked(api.fetchAppointmentHistory).mockResolvedValue([]);
+    vi.mocked(api.fetchCandidateUsers).mockResolvedValue([
+      {
+        id: 'cand-samer',
+        username: 'samer.khaled',
+        employeeNumber: '48920',
+        fullNameAr: 'د. سامر خالد',
+        fullNameEn: 'Dr. Samer Khaled',
+        email: 'samer@zu.edu.jo'
+      }
+    ]);
     vi.mocked(api.fetchStandards).mockResolvedValue([]);
     vi.mocked(api.fetchAudits).mockResolvedValue([]);
     vi.mocked(api.fetchAuditCycles).mockResolvedValue([]);
@@ -149,28 +183,119 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
     vi.mocked(api.fetchHealthCenterSubmissions).mockResolvedValue([]);
   });
 
-  it('1. Quality Officer appointment management is completely removed from V1 UI', async () => {
+  it('1. Quality Manager sees separate tabs for HC Submission Officer and Quality Officers Governance and can appoint/replace/remove/view history', async () => {
+    const activeHcItem: QualityOfficerItem = {
+      appointmentId: 'appt-1',
+      organizationalUnitId: 'unit-hc',
+      organizationalUnitCode: 'HEALTH_CENTER',
+      organizationalUnitNameAr: 'المركز الصحي الجامعي',
+      organizationalUnitNameEn: 'Health Center',
+      unitType: 'Medical Center',
+      officerUserId: 'cand-samer',
+      officerEmployeeNumber: '48920',
+      officerFullNameAr: 'د. سامر خالد',
+      officerFullNameEn: 'Dr. Samer Khaled',
+      officerEmail: 'samer@zu.edu.jo',
+      effectiveFromUtc: '2026-11-21T10:00:00Z',
+      appointmentStatus: 'Active',
+      reason: 'تكليف أولي لمتابعة شؤون الجودة'
+    };
+
+    const historyRows: AppointmentHistory[] = [
+      {
+        id: 'appt-2',
+        organizationalUnitId: 'unit-hc',
+        previousOfficerUserId: 'cand-samer',
+        previousOfficerEmployeeNumber: '48920',
+        previousOfficerNameAr: 'د. سامر خالد',
+        newOfficerUserId: 'cand-tariq',
+        newOfficerEmployeeNumber: '42015',
+        newOfficerNameAr: 'د. طارق الحنيطي',
+        appointedByNameAr: 'د. أحمد الزعبي',
+        appointmentStatus: 'Terminated',
+        effectiveFromUtc: '2026-11-21T10:05:00Z',
+        effectiveToUtc: '2026-11-21T10:10:00Z',
+        reason: 'استبدال إداري',
+        terminationReason: 'إنهاء تكليف انتهاء المهمة'
+      },
+      {
+        id: 'appt-1',
+        organizationalUnitId: 'unit-hc',
+        previousOfficerUserId: null,
+        previousOfficerEmployeeNumber: null,
+        previousOfficerNameAr: null,
+        newOfficerUserId: 'cand-samer',
+        newOfficerEmployeeNumber: '48920',
+        newOfficerNameAr: 'د. سامر خالد',
+        appointedByNameAr: 'د. أحمد الزعبي',
+        appointmentStatus: 'Superceded',
+        effectiveFromUtc: '2026-11-21T10:00:00Z',
+        effectiveToUtc: '2026-11-21T10:05:00Z',
+        reason: 'تكليف أولي لمتابعة شؤون الجودة',
+        terminationReason: null
+      }
+    ];
+
+    vi.mocked(api.appointQualityOfficer).mockResolvedValue({
+      id: 'appt-1',
+      organizationalUnitId: 'unit-hc',
+      newOfficerNameAr: 'د. سامر خالد',
+      appointedByNameAr: 'د. أحمد الزعبي',
+      appointmentStatus: 'Active',
+      effectiveFromUtc: '2026-11-21T10:00:00Z',
+      reason: 'تكليف أولي لمتابعة شؤون الجودة'
+    });
+    vi.mocked(api.fetchAppointmentHistory).mockResolvedValue(historyRows);
+
     render(<App />);
 
-    // QM nav tab for submission officer should be present
     await waitFor(() => {
       expect(screen.getByTestId('nav-submission-officer-tab')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-quality-officers-tab')).toBeInTheDocument();
     });
 
-    // Verify QO appointment administration is NOT in the UI
-    expect(screen.queryByText('مسؤولو الجودة والتكليف')).toBeNull();
-    expect(screen.queryByRole('button', { name: /إزالة مسؤول الجودة/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /استبدال وتسليم المهام/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /تكليف مسؤول جودة/ })).toBeNull();
-
-    // Click submission officer tab
+    // HC Submission Officer tab stays separate from Quality Officers tab
     fireEvent.click(screen.getByTestId('nav-submission-officer-tab'));
-
-    // Renders HealthCenterRepSection, NOT Quality Officers Grid
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /المكلّف برفع تقارير المركز الصحي/ })).toBeInTheDocument();
+      expect(screen.getByTestId('hc-rep-section')).toBeInTheDocument();
     });
-    expect(screen.queryByText(/معالج تكليف مسؤول الجودة ونقل المهام/)).toBeNull();
+    expect(screen.queryByTestId('qo-management-section')).toBeNull();
+
+    // Open Quality Officers tab and appoint candidate
+    fireEvent.click(screen.getByTestId('nav-quality-officers-tab'));
+    await waitFor(() => {
+      expect(screen.getByTestId('qo-management-section')).toBeInTheDocument();
+      expect(screen.getByTestId('qo-unit-card-HEALTH_CENTER')).toBeInTheDocument();
+    });
+
+    vi.mocked(api.fetchQualityOfficers).mockResolvedValueOnce([activeHcItem]);
+    fireEvent.click(screen.getByTestId('qo-appoint-btn-HEALTH_CENTER'));
+    await waitFor(() => {
+      expect(screen.getByTestId('qo-appoint-modal')).toBeInTheDocument();
+      expect(screen.getByTestId('qo-candidate-select')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByTestId('qo-candidate-select'), { target: { value: 'cand-samer' } });
+    fireEvent.change(screen.getByTestId('qo-reason-input'), { target: { value: 'تكليف أولي لمتابعة شؤون الجودة' } });
+    fireEvent.click(screen.getByTestId('qo-submit-appoint-btn'));
+
+    await waitFor(() => {
+      expect(api.appointQualityOfficer).toHaveBeenCalledWith({
+        organizationalUnitId: 'unit-hc',
+        newOfficerUserId: 'cand-samer',
+        reason: 'تكليف أولي لمتابعة شؤون الجودة'
+      });
+      expect(screen.getByTestId('qo-replace-btn-HEALTH_CENTER')).toBeInTheDocument();
+      expect(screen.getByTestId('qo-remove-btn-HEALTH_CENTER')).toBeInTheDocument();
+    });
+
+    // View preserved appointment history
+    fireEvent.click(screen.getByTestId('qo-history-btn-HEALTH_CENTER'));
+    await waitFor(() => {
+      expect(screen.getByTestId('qo-history-modal')).toBeInTheDocument();
+      expect(screen.getByTestId('qo-history-item-Terminated')).toBeInTheDocument();
+      expect(screen.getByTestId('qo-history-item-Superceded')).toBeInTheDocument();
+    });
   });
 
   it('2. Organizational Units tree and table do not expose operational QO assignment column', async () => {

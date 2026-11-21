@@ -13,6 +13,7 @@ namespace ZU.IsoSystem.Api.Models.DTOs
         public string OrganizationalUnitNameEn { get; set; } = string.Empty;
         public string UnitType { get; set; } = string.Empty;
         public Guid OfficerUserId { get; set; }
+        public string? OfficerEmployeeNumber { get; set; }
         public string OfficerFullNameAr { get; set; } = string.Empty;
         public string OfficerFullNameEn { get; set; } = string.Empty;
         public string OfficerEmail { get; set; } = string.Empty;
@@ -25,7 +26,11 @@ namespace ZU.IsoSystem.Api.Models.DTOs
     {
         public Guid Id { get; set; }
         public Guid OrganizationalUnitId { get; set; }
+        public Guid? PreviousOfficerUserId { get; set; }
+        public string? PreviousOfficerEmployeeNumber { get; set; }
         public string? PreviousOfficerNameAr { get; set; }
+        public Guid NewOfficerUserId { get; set; }
+        public string? NewOfficerEmployeeNumber { get; set; }
         public string NewOfficerNameAr { get; set; } = string.Empty;
         public string AppointedByNameAr { get; set; } = string.Empty;
         public string AppointmentStatus { get; set; } = string.Empty;
@@ -81,6 +86,7 @@ namespace ZU.IsoSystem.Api.Models.DTOs
     {
         public Guid Id { get; set; }
         public string Username { get; set; } = string.Empty;
+        public string? EmployeeNumber { get; set; }
         public string FullNameAr { get; set; } = string.Empty;
         public string FullNameEn { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;

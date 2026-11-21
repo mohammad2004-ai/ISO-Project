@@ -796,6 +796,149 @@ namespace ZU.IsoSystem.Api.Tests
             }
         }
 
+        [Fact]
+        public async Task AppointOfficer_WithShortOrWhitespaceReason_Returns400BadRequest_AndNonQmRolesReceive403Forbidden()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+
+            var shortResp = await qmClient.PostAsJsonAsync("/api/v1/quality-officers/appoint", new AppointOfficerRequest
+            {
+                OrganizationalUnitId = FacultyOfItUnitId,
+                NewOfficerUserId = LeadAuditorUserId,
+                Reason = "قصير"
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, shortResp.StatusCode);
+
+            var whitespaceResp = await qmClient.PostAsJsonAsync("/api/v1/quality-officers/appoint", new AppointOfficerRequest
+            {
+                OrganizationalUnitId = FacultyOfItUnitId,
+                NewOfficerUserId = LeadAuditorUserId,
+                Reason = "     "
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, whitespaceResp.StatusCode);
+
+            var laClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(laClient, "auditor.lead");
+
+            Assert.Equal(HttpStatusCode.Forbidden, (await laClient.GetAsync($"/api/v1/quality-officers/candidates?unitId={FacultyOfItUnitId}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await laClient.PostAsJsonAsync("/api/v1/quality-officers/appoint", new AppointOfficerRequest
+            {
+                OrganizationalUnitId = FacultyOfItUnitId,
+                NewOfficerUserId = LeadAuditorUserId,
+                Reason = "محاولة تكليف من غير مدير الجودة"
+            })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await laClient.PostAsJsonAsync("/api/v1/quality-officers/remove", new RemoveOfficerRequest
+            {
+                OrganizationalUnitId = FacultyOfItUnitId,
+                Reason = "محاولة إزالة من غير مدير الجودة"
+            })).StatusCode);
+
+            var qoClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qoClient, "qo.it");
+            var healthCenterUnitId = Guid.Parse("66666666-6666-6666-6666-666666666666");
+            Assert.Equal(HttpStatusCode.Forbidden, (await qoClient.GetAsync($"/api/v1/quality-officers/history/{healthCenterUnitId}")).StatusCode);
+        }
+
+        [Fact]
+        public async Task FullQualityOfficerLifecycle_Appoint_Replace_Remove_PreservesEmployeeReferencesAndHistory()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var qoItId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+            var nursingUnitId = Guid.Parse("44444444-4444-4444-4444-444444444444");
+
+            try
+            {
+                // Ensure starting clean Unassigned state for isolated unit
+                await qmClient.PostAsJsonAsync("/api/v1/quality-officers/remove", new RemoveOfficerRequest
+                {
+                    OrganizationalUnitId = nursingUnitId,
+                    Reason = "تفريغ الوحدة قبل بدء اختبار دورة التكليف الكاملة"
+                });
+
+                // 1. Appoint 42015
+                var appointResp = await qmClient.PostAsJsonAsync("/api/v1/quality-officers/appoint", new AppointOfficerRequest
+                {
+                    OrganizationalUnitId = nursingUnitId,
+                    NewOfficerUserId = LeadAuditorUserId,
+                    Reason = "تكليف أولي لدورة التمريض بالرقم الوظيفي"
+                });
+                Assert.Equal(HttpStatusCode.Created, appointResp.StatusCode);
+                var appointedDto = await appointResp.Content.ReadFromJsonAsync<AppointmentHistoryDto>();
+                Assert.NotNull(appointedDto);
+                Assert.Equal("Active", appointedDto.AppointmentStatus);
+                Assert.Equal(LeadAuditorUserId, appointedDto.NewOfficerUserId);
+                Assert.False(string.IsNullOrWhiteSpace(appointedDto.NewOfficerEmployeeNumber));
+
+                var overview1 = await (await qmClient.GetAsync("/api/v1/quality-officers")).Content.ReadFromJsonAsync<List<QualityOfficerItemDto>>();
+                var activeItem1 = Assert.Single(overview1!, o => o.OrganizationalUnitId == nursingUnitId);
+                Assert.Equal("Active", activeItem1.AppointmentStatus);
+                Assert.Equal(LeadAuditorUserId, activeItem1.OfficerUserId);
+                Assert.Equal(appointedDto.NewOfficerEmployeeNumber, activeItem1.OfficerEmployeeNumber);
+
+                // 2. Replace with qoIt (43108)
+                var replaceResp = await qmClient.PostAsJsonAsync("/api/v1/quality-officers/appoint", new AppointOfficerRequest
+                {
+                    OrganizationalUnitId = nursingUnitId,
+                    NewOfficerUserId = qoItId,
+                    Reason = "استبدال إداري مع الحفاظ على سجل المسؤول السابق"
+                });
+                Assert.Equal(HttpStatusCode.Created, replaceResp.StatusCode);
+                var replacedDto = await replaceResp.Content.ReadFromJsonAsync<AppointmentHistoryDto>();
+                Assert.NotNull(replacedDto);
+                Assert.Equal("Active", replacedDto.AppointmentStatus);
+                Assert.Equal(LeadAuditorUserId, replacedDto.PreviousOfficerUserId);
+                Assert.Equal(appointedDto.NewOfficerEmployeeNumber, replacedDto.PreviousOfficerEmployeeNumber);
+                Assert.Equal(qoItId, replacedDto.NewOfficerUserId);
+                Assert.False(string.IsNullOrWhiteSpace(replacedDto.NewOfficerEmployeeNumber));
+
+                // Confirm only 1 active appointment exists for unit
+                using (var scope = _factory.Services.CreateScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<ZU.IsoSystem.Api.Data.IsoDbContext>();
+                    var activeCount = await db.QualityOfficerAppointments
+                        .CountAsync(q => q.OrganizationalUnitId == nursingUnitId && q.AppointmentStatus == "Active" && q.EffectiveToUtc == null);
+                    Assert.Equal(1, activeCount);
+                }
+
+                // 3. Remove active appointment with mandatory reason
+                var revokeReason = "إنهاء التكليف والتحقق من بقاء الأرشيف الكامل";
+                var removeResp = await qmClient.PostAsJsonAsync("/api/v1/quality-officers/remove", new RemoveOfficerRequest
+                {
+                    OrganizationalUnitId = nursingUnitId,
+                    Reason = revokeReason
+                });
+                Assert.Equal(HttpStatusCode.OK, removeResp.StatusCode);
+                var terminatedDto = await removeResp.Content.ReadFromJsonAsync<AppointmentHistoryDto>();
+                Assert.NotNull(terminatedDto);
+                Assert.Equal("Terminated", terminatedDto.AppointmentStatus);
+                Assert.Equal(revokeReason, terminatedDto.TerminationReason);
+                Assert.Equal(qoItId, terminatedDto.NewOfficerUserId);
+                Assert.Equal(replacedDto.NewOfficerEmployeeNumber, terminatedDto.NewOfficerEmployeeNumber);
+
+                // Overview now Unassigned
+                var overviewAfter = await (await qmClient.GetAsync("/api/v1/quality-officers")).Content.ReadFromJsonAsync<List<QualityOfficerItemDto>>();
+                var unassignedItem = Assert.Single(overviewAfter!, o => o.OrganizationalUnitId == nursingUnitId);
+                Assert.Equal("Unassigned", unassignedItem.AppointmentStatus);
+                Assert.Equal(Guid.Empty, unassignedItem.OfficerUserId);
+
+                // Full history retains Terminated + Superceded entries with employee references
+                var history = await (await qmClient.GetAsync($"/api/v1/quality-officers/history/{nursingUnitId}")).Content.ReadFromJsonAsync<List<AppointmentHistoryDto>>();
+                Assert.NotNull(history);
+                Assert.Contains(history!, h => h.Id == terminatedDto.Id && h.AppointmentStatus == "Terminated" && h.TerminationReason == revokeReason);
+                Assert.Contains(history!, h => h.Id == appointedDto.Id && h.AppointmentStatus == "Superceded" && h.EffectiveToUtc != null);
+            }
+            finally
+            {
+                await qmClient.PostAsJsonAsync("/api/v1/quality-officers/remove", new RemoveOfficerRequest
+                {
+                    OrganizationalUnitId = nursingUnitId,
+                    Reason = "تنظيف وحدة التمريض بعد إتمام اختبار دورة التكليف"
+                });
+            }
+        }
+
         private async Task RestoreItOfficerAsync(HttpClient qmClient)
         {
             var qoItId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");

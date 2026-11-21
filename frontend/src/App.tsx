@@ -42,6 +42,7 @@ import { HealthCenterSubmissionsWorkspace } from './components/submissions/Healt
 import { HealthCenterRequirementsGuide } from './components/submissions/HealthCenterRequirementsGuide';
 import { QmIncomingSubmissionsView } from './components/submissions/QmIncomingSubmissionsView';
 import { HealthCenterRepSection } from './components/officers/HealthCenterRepSection';
+import { QualityOfficerSection } from './components/officers/QualityOfficerSection';
 import { AuditScopeModal } from './components/audits/AuditScopeModal';
 import { AuditChecklistModal } from './components/audits/AuditChecklistModal';
 import { AuditFindingsCapModal } from './components/audits/AuditFindingsCapModal';
@@ -57,6 +58,7 @@ import {
   Plus, 
   Database, 
   UserCheck, 
+  Users,
   X, 
   ClipboardList,
   LogOut,
@@ -77,7 +79,7 @@ export default function App() {
   const [auditCycles, setAuditCycles] = useState<AuditCycle[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'audits' | 'submissions' | 'standards' | 'policies' | 'officers' | 'units'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'audits' | 'submissions' | 'standards' | 'policies' | 'officers' | 'quality-officers' | 'units'>('dashboard');
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
 
   // Multi-Unit & Criteria Filtering State (Server-Side)
@@ -668,7 +670,7 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="flex gap-2 overflow-x-auto">
+            <div className="flex gap-2 overflow-x-auto min-w-0 flex-1">
               <button
                 onClick={() => setActiveTab('dashboard')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
@@ -718,7 +720,7 @@ export default function App() {
 
             <button
               onClick={() => setActiveTab('standards')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'standards'
                   ? 'border-zu-primary text-zu-primary'
                   : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -733,7 +735,7 @@ export default function App() {
 
             <button
               onClick={() => setActiveTab('policies')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'policies'
                   ? 'border-zu-primary text-zu-primary'
                   : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -747,7 +749,7 @@ export default function App() {
               <button
                 data-testid="nav-submission-officer-tab"
                 onClick={() => setActiveTab('officers')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
                   activeTab === 'officers'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -758,9 +760,24 @@ export default function App() {
               </button>
             )}
 
+            {isQualityManager && (
+              <button
+                data-testid="nav-quality-officers-tab"
+                onClick={() => setActiveTab('quality-officers')}
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  activeTab === 'quality-officers'
+                    ? 'border-zu-primary text-zu-primary'
+                    : 'border-transparent text-zu-text-muted hover:text-zu-text'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                <span>{isRtl ? 'مسؤولو الجودة والتكليف' : 'Quality Officers'}</span>
+              </button>
+            )}
+
             <button
               onClick={() => setActiveTab('units')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'units'
                   ? 'border-zu-primary text-zu-primary'
                   : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -778,7 +795,7 @@ export default function App() {
           <button
             onClick={() => loadData()}
             disabled={loading}
-            className="flex items-center gap-1.5 text-xs text-zu-text-muted hover:text-zu-primary transition-colors py-2"
+            className="flex items-center gap-1.5 text-xs text-zu-text-muted hover:text-zu-primary transition-colors py-2 shrink-0 ms-3"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>{isRtl ? 'تحديث البيانات' : 'Refresh'}</span>
@@ -1235,6 +1252,13 @@ export default function App() {
         {activeTab === 'officers' && isQualityManager && (
           <div className="space-y-6">
             <HealthCenterRepSection isRtl={isRtl} />
+          </div>
+        )}
+
+        {/* Tab 3B: Quality Officers Lifecycle Governance (QM Exclusive) */}
+        {activeTab === 'quality-officers' && isQualityManager && (
+          <div className="space-y-6">
+            <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
           </div>
         )}
 
