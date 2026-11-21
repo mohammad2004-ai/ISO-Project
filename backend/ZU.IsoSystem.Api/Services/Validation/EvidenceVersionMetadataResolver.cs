@@ -76,8 +76,6 @@ namespace ZU.IsoSystem.Api.Services.Validation
 
                         rawOriginalFileName = TryReadStringProperty(root, "originalFileName");
                         notesDetectedMime = TryReadStringProperty(root, "detectedMime");
-                        var notesSha = TryReadStringProperty(root, "sha256");
-                        var sourceSha = TryReadStringProperty(root, "sourceSha256");
 
                         if (string.IsNullOrWhiteSpace(rawOriginalFileName))
                         {
@@ -95,24 +93,31 @@ namespace ZU.IsoSystem.Api.Services.Validation
                             };
                         }
 
-                        var metaShaToCheck = !string.IsNullOrWhiteSpace(notesSha) ? notesSha : sourceSha;
-                        if (!string.IsNullOrWhiteSpace(metaShaToCheck) &&
-                            hasValidSha &&
-                            !string.Equals(metaShaToCheck.Trim(), expectedSha, StringComparison.OrdinalIgnoreCase))
+                        var displayOriginalName = SanitizeDisplayNameOrFallback(rawOriginalFileName, fallbackDisplayName);
+                        foreach (var digestPropertyName in new[] { "sha256", "sourceSha256" })
                         {
-                            return new EvidenceVersionMetadataResolution
+                            if (!TryValidateOptionalMetadataDigest(
+                                root,
+                                digestPropertyName,
+                                expectedSha,
+                                hasValidSha,
+                                displayOriginalName,
+                                out var digestFailureReason))
                             {
-                                SanitizedOriginalFileName = SanitizeDisplayNameOrFallback(rawOriginalFileName, fallbackDisplayName),
-                                OriginalExtension = Path.GetExtension(rawOriginalFileName.Trim()).ToLowerInvariant(),
-                                DetectedMimeType = notesDetectedMime ?? version.MimeType ?? string.Empty,
-                                ExpectedSha256 = expectedSha,
-                                HasValidSha256 = hasValidSha,
-                                IsMetadataValid = false,
-                                IsSupportedForExtraction = false,
-                                RecommendedTransmissionMode = "Skipped",
-                                FailureCode = "METADATA_SHA256_MISMATCH",
-                                FailureReason = $"تم استبعاد محتوى الملف '{rawOriginalFileName}' بسبب تضارب بصمة SHA-256 داخل البيانات الوصفية."
-                            };
+                                return new EvidenceVersionMetadataResolution
+                                {
+                                    SanitizedOriginalFileName = displayOriginalName,
+                                    OriginalExtension = Path.GetExtension(rawOriginalFileName.Trim()).ToLowerInvariant(),
+                                    DetectedMimeType = notesDetectedMime ?? version.MimeType ?? string.Empty,
+                                    ExpectedSha256 = hasValidSha ? expectedSha : string.Empty,
+                                    HasValidSha256 = hasValidSha,
+                                    IsMetadataValid = false,
+                                    IsSupportedForExtraction = false,
+                                    RecommendedTransmissionMode = "Skipped",
+                                    FailureCode = "METADATA_SHA256_MISMATCH",
+                                    FailureReason = digestFailureReason
+                                };
+                            }
                         }
 
                         if (!string.IsNullOrWhiteSpace(notesDetectedMime) &&
@@ -497,6 +502,43 @@ namespace ZU.IsoSystem.Api.Services.Validation
 
             failureReason = $"التنسيق '{ext}' غير قابل للاستخراج النصي الآلي.";
             return false;
+        }
+
+        private static bool TryValidateOptionalMetadataDigest(
+            JsonElement root,
+            string propertyName,
+            string expectedSha,
+            bool hasValidExpectedSha,
+            string originalFileName,
+            out string? failureReason)
+        {
+            failureReason = null;
+            if (!root.TryGetProperty(propertyName, out var prop))
+            {
+                return true;
+            }
+
+            if (prop.ValueKind != JsonValueKind.String)
+            {
+                failureReason = $"تم استبعاد محتوى الملف '{originalFileName}' لأن حقل البصمة الرقمية '{propertyName}' داخل البيانات الوصفية ليس قيمة نصية صالحة.";
+                return false;
+            }
+
+            var rawDigest = prop.GetString();
+            if (string.IsNullOrWhiteSpace(rawDigest) || !IsValidSha256Hex(rawDigest))
+            {
+                failureReason = $"تم استبعاد محتوى الملف '{originalFileName}' لأن قيمة البصمة الرقمية في حقل '{propertyName}' داخل البيانات الوصفية فارغة أو غير صالحة بصيغة SHA-256.";
+                return false;
+            }
+
+            var normalizedDigest = rawDigest.Trim();
+            if (!hasValidExpectedSha || !string.Equals(normalizedDigest, expectedSha, StringComparison.OrdinalIgnoreCase))
+            {
+                failureReason = $"تم استبعاد محتوى الملف '{originalFileName}' بسبب تضارب بصمة SHA-256 المسجلة في حقل '{propertyName}' داخل البيانات الوصفية مع بصمة النسخة المحفوظة.";
+                return false;
+            }
+
+            return true;
         }
 
         private static string? TryReadStringProperty(JsonElement root, string propertyName)

@@ -1148,6 +1148,297 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Contains(bundle.ExtractionWarnings, w => w.Contains(".jpg"));
         }
 
+        [Fact]
+        public void MetadataResolver_ValidatesAllPopulatedProvenanceDigestsIndependently()
+        {
+            const string validLower = "a1b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef";
+            var validUpper = validLower.ToUpperInvariant();
+            var validMixed = "A1b2C3d4E5f60718293A4b5c6d7e8f901234567890ABCDEF1234567890abcdef";
+            var mismatchA = new string('b', 64);
+            var mismatchB = new string('c', 64);
+            var allZero = new string('0', 64);
+
+            static EvidenceVersion MakeVersion(string storedSha, string validationNotesJson) => new()
+            {
+                Id = Guid.NewGuid(),
+                StoragePath = "unit/2026/provenance.bin",
+                MimeType = "application/pdf",
+                Sha256Hash = storedSha,
+                ValidationNotes = validationNotesJson
+            };
+
+            // 1. Both sha256 and sourceSha256 match -> Accepted
+            var resBothMatch = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = validLower,
+                    sourceSha256 = validLower
+                })));
+            Assert.True(resBothMatch.IsMetadataValid);
+            Assert.True(resBothMatch.IsSuitableForExtraction);
+            Assert.Equal("Base64File", resBothMatch.RecommendedTransmissionMode);
+            Assert.Null(resBothMatch.FailureCode);
+
+            // 2. sha256 matches, sourceSha256 mismatches -> Rejected
+            var resSecondMismatch = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = validLower,
+                    sourceSha256 = mismatchA
+                })));
+            Assert.False(resSecondMismatch.IsMetadataValid);
+            Assert.False(resSecondMismatch.IsSuitableForExtraction);
+            Assert.Equal("Skipped", resSecondMismatch.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resSecondMismatch.FailureCode);
+            Assert.Contains("sourceSha256", resSecondMismatch.FailureReason, StringComparison.Ordinal);
+
+            // 3. sha256 mismatches, sourceSha256 matches -> Rejected
+            var resFirstMismatch = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = mismatchA,
+                    sourceSha256 = validLower
+                })));
+            Assert.False(resFirstMismatch.IsMetadataValid);
+            Assert.False(resFirstMismatch.IsSuitableForExtraction);
+            Assert.Equal("Skipped", resFirstMismatch.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resFirstMismatch.FailureCode);
+            Assert.Contains("sha256", resFirstMismatch.FailureReason, StringComparison.Ordinal);
+
+            // 4. Both fields mismatch -> Rejected
+            var resBothMismatch = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = mismatchA,
+                    sourceSha256 = mismatchB
+                })));
+            Assert.False(resBothMismatch.IsMetadataValid);
+            Assert.False(resBothMismatch.IsSuitableForExtraction);
+            Assert.Equal("Skipped", resBothMismatch.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resBothMismatch.FailureCode);
+
+            // 5. Only sha256 exists and matches -> Accepted
+            var resOnlySha256 = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = validLower
+                })));
+            Assert.True(resOnlySha256.IsMetadataValid);
+            Assert.True(resOnlySha256.IsSuitableForExtraction);
+            Assert.Equal("Base64File", resOnlySha256.RecommendedTransmissionMode);
+
+            // 6. Only sourceSha256 exists and matches -> Accepted
+            var resOnlySourceSha256 = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sourceSha256 = validLower
+                })));
+            Assert.True(resOnlySourceSha256.IsMetadataValid);
+            Assert.True(resOnlySourceSha256.IsSuitableForExtraction);
+            Assert.Equal("Base64File", resOnlySourceSha256.RecommendedTransmissionMode);
+
+            // 7. Both optional digest properties absent -> Backward-compatible Accepted
+            var resNeitherDigest = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf"
+                })));
+            Assert.True(resNeitherDigest.IsMetadataValid);
+            Assert.True(resNeitherDigest.IsSuitableForExtraction);
+            Assert.Equal("Base64File", resNeitherDigest.RecommendedTransmissionMode);
+
+            // 8. sourceSha256 malformed while sha256 matches -> Rejected
+            var resSourceMalformed = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = validLower,
+                    sourceSha256 = "not-a-valid-sha256-digest"
+                })));
+            Assert.False(resSourceMalformed.IsMetadataValid);
+            Assert.False(resSourceMalformed.IsSuitableForExtraction);
+            Assert.Equal("Skipped", resSourceMalformed.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resSourceMalformed.FailureCode);
+
+            // 9. sha256 malformed while sourceSha256 matches -> Rejected
+            var resShaMalformed = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = "1234abcd",
+                    sourceSha256 = validLower
+                })));
+            Assert.False(resShaMalformed.IsMetadataValid);
+            Assert.False(resShaMalformed.IsSuitableForExtraction);
+            Assert.Equal("Skipped", resShaMalformed.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resShaMalformed.FailureCode);
+
+            // 10. Explicitly empty, null, or non-string digest property in either field -> Rejected
+            var invalidLiterals = new[] { "\"\"", "\"   \"", "null", "123", "true", "{}", "[]" };
+            foreach (var invalidLiteral in invalidLiterals)
+            {
+                var notesBadSha = $"{{\"originalFileName\":\"policy.pdf\",\"detectedMime\":\"application/pdf\",\"sha256\":{invalidLiteral},\"sourceSha256\":\"{validLower}\"}}";
+                var resBadSha = EvidenceVersionMetadataResolver.Resolve(MakeVersion(validLower, notesBadSha));
+                Assert.False(resBadSha.IsMetadataValid, $"Expected sha256={invalidLiteral} to fail closed.");
+                Assert.False(resBadSha.IsSuitableForExtraction);
+                Assert.Equal("Skipped", resBadSha.RecommendedTransmissionMode);
+                Assert.Equal("METADATA_SHA256_MISMATCH", resBadSha.FailureCode);
+
+                var notesBadSource = $"{{\"originalFileName\":\"policy.pdf\",\"detectedMime\":\"application/pdf\",\"sha256\":\"{validLower}\",\"sourceSha256\":{invalidLiteral}}}";
+                var resBadSource = EvidenceVersionMetadataResolver.Resolve(MakeVersion(validLower, notesBadSource));
+                Assert.False(resBadSource.IsMetadataValid, $"Expected sourceSha256={invalidLiteral} to fail closed.");
+                Assert.False(resBadSource.IsSuitableForExtraction);
+                Assert.Equal("Skipped", resBadSource.RecommendedTransmissionMode);
+                Assert.Equal("METADATA_SHA256_MISMATCH", resBadSource.FailureCode);
+            }
+
+            // 11. All-zero digest in sha256 or sourceSha256 -> Rejected
+            var resZeroSha = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = allZero,
+                    sourceSha256 = validLower
+                })));
+            Assert.False(resZeroSha.IsMetadataValid);
+            Assert.Equal("Skipped", resZeroSha.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resZeroSha.FailureCode);
+
+            var resZeroSourceSha = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validLower,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = validLower,
+                    sourceSha256 = allZero
+                })));
+            Assert.False(resZeroSourceSha.IsMetadataValid);
+            Assert.Equal("Skipped", resZeroSourceSha.RecommendedTransmissionMode);
+            Assert.Equal("METADATA_SHA256_MISMATCH", resZeroSourceSha.FailureCode);
+
+            // 12. Valid hexadecimal case variation -> Accepted and normalized to lowercase
+            var resCaseVariation = EvidenceVersionMetadataResolver.Resolve(MakeVersion(
+                validUpper,
+                JsonSerializer.Serialize(new
+                {
+                    originalFileName = "policy.pdf",
+                    detectedMime = "application/pdf",
+                    sha256 = validLower,
+                    sourceSha256 = validMixed
+                })));
+            Assert.True(resCaseVariation.IsMetadataValid);
+            Assert.True(resCaseVariation.IsSuitableForExtraction);
+            Assert.Equal("Base64File", resCaseVariation.RecommendedTransmissionMode);
+            Assert.Equal(validLower, resCaseVariation.ExpectedSha256);
+        }
+
+        [Fact]
+        public async Task AiAdvisory_RefusesContentTransmission_WhenSecondMetadataDigestConflicts()
+        {
+            var (db, auditSvc, policySvc, evidenceSvc, storage) = BuildServices();
+            var (audit, qmId, unitId, req1, _) = await SetupAuditInEvidenceCollectionAsync(db, auditSvc);
+
+            var pdfBytes = BuildSearchableMinimalPdf("Confidential policy proof REM08-CONFLICT-TEST");
+            var (_, verPdf) = await UploadAndActivateVersionAsync(
+                db, evidenceSvc, unitId, audit.Id, req1, qmId,
+                "EV-REM08-CONFLICT", "hc-provenance-conflict.pdf", "application/pdf", pdfBytes);
+
+            var verEntity = db.Store.EvidenceVersions.Single(v => v.Id == verPdf.Id);
+            var actualSha = verEntity.Sha256Hash;
+            var conflictingSourceSha = new string(actualSha.StartsWith("a", StringComparison.OrdinalIgnoreCase) ? 'b' : 'a', 64);
+
+            // sha256 matches EvidenceVersion.Sha256Hash, but sourceSha256 conflicts.
+            verEntity.ValidationNotes = JsonSerializer.Serialize(new
+            {
+                originalFileName = "hc-provenance-conflict.pdf",
+                detectedMime = "application/pdf",
+                sha256 = actualSha,
+                sourceSha256 = conflictingSourceSha
+            });
+
+            string? capturedAnalyzeBody = null;
+            await using var server = new LoopbackStubServer(async ctx =>
+            {
+                var corr = ctx.Request.Headers["X-Correlation-ID"] ?? "CORR-REM08";
+                if (string.Equals(ctx.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                {
+                    await LoopbackStubServer.WriteJsonAsync(ctx, 200, "{\"status\":\"healthy\"}", corr);
+                    return;
+                }
+
+                using var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                capturedAnalyzeBody = await sr.ReadToEndAsync();
+                using var reqDoc = JsonDocument.Parse(capturedAnalyzeBody);
+                var sess = reqDoc.RootElement.GetProperty("session_id").GetString() ?? "SESS-REM08";
+                await LoopbackStubServer.WriteJsonAsync(ctx, 200, CreateEmptyDegradedAnalyzeJson(sess, corr, req1), corr);
+            });
+
+            var aiSvc = BuildAiService(db, storage, policySvc, new AiServiceSettings
+            {
+                Enabled = true,
+                BaseUrl = server.BaseUrl,
+                ServiceToken = "rem08-token",
+                TimeoutSeconds = 15
+            });
+
+            var bundle = await aiSvc.RunAdvisoryAnalysisAsync(audit.Id, new TriggerAiAnalysisRequest(), qmId);
+
+            // 1. Outbound payload to FastAPI must NOT transmit content_base64 or content_text.
+            Assert.False(string.IsNullOrWhiteSpace(capturedAnalyzeBody));
+            using (var payloadDoc = JsonDocument.Parse(capturedAnalyzeBody!))
+            {
+                var evidenceArr = payloadDoc.RootElement.GetProperty("evidences");
+                var sentEv = evidenceArr.EnumerateArray()
+                    .Single(e => e.GetProperty("evidence_version_id").GetString() == verPdf.Id.ToString("D"));
+                Assert.Equal("Skipped", sentEv.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+                Assert.True(
+                    !sentEv.TryGetProperty("content_base64", out var b64Prop) || b64Prop.ValueKind == JsonValueKind.Null,
+                    "content_base64 must not be transmitted when sourceSha256 conflicts.");
+                Assert.True(
+                    !sentEv.TryGetProperty("content_text", out var txtProp) || txtProp.ValueKind == JsonValueKind.Null,
+                    "content_text must not be transmitted when sourceSha256 conflicts.");
+            }
+
+            // 2. Persisted run/evidence link must record Skipped (never Base64File) and clear provenance reason.
+            var evLink = Assert.Single(bundle.EvaluatedEvidenceVersions, v => v.EvidenceVersionId == verPdf.Id);
+            Assert.Equal("Skipped", evLink.TransmissionMode);
+            Assert.NotEqual("Base64File", evLink.TransmissionMode);
+            Assert.False(string.IsNullOrWhiteSpace(evLink.ExtractionNote));
+            Assert.Contains("sourceSha256", evLink.ExtractionNote, StringComparison.Ordinal);
+            Assert.Contains(bundle.ExtractionWarnings, w => w.Contains("sourceSha256", StringComparison.Ordinal));
+
+            // 3. No fabricated source locator allowed.
+            Assert.DoesNotContain(bundle.Drafts.SelectMany(d => d.MatchedLocators),
+                l => l.VerbatimText.Contains("REM08-CONFLICT-TEST", StringComparison.Ordinal));
+        }
+
         private static string LocateRepoRoot()
         {
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
