@@ -11,6 +11,11 @@ if str(PROJECT_ROOT) not in sys.path:
 from config.settings import settings
 from src.storage.database import DatabaseManager
 from src.storage.repository import AuditRepository
+from tests.synthetic_fixtures import (
+    create_synthetic_calibration_dir,
+    create_synthetic_reference_dossier,
+    resolve_external_fixture_dir,
+)
 
 
 @pytest.fixture
@@ -23,12 +28,28 @@ def temp_db(tmp_path):
 
 
 @pytest.fixture
-def reference_dir():
-    """Returns the path to the workspace reference files directory."""
-    return settings.REFERENCE_DIR
+def reference_dir(tmp_path):
+    """Creates an isolated deterministic synthetic reference dossier in tmp_path."""
+    return create_synthetic_reference_dossier(tmp_path / "synthetic_reference_dossier")
 
 
 @pytest.fixture
-def calibration_dir():
-    """Returns the path to the external calibration files directory."""
-    return settings.CALIBRATION_DIR
+def calibration_dir(tmp_path):
+    """Creates an isolated deterministic synthetic calibration directory with a raster PDF."""
+    return create_synthetic_calibration_dir(tmp_path / "synthetic_calibration")
+
+
+@pytest.fixture
+def external_reference_dir():
+    """Opt-in fixture for real external reference dossier verification (disabled by default)."""
+    return resolve_external_fixture_dir("ZU_REFERENCE_DIR", settings.REFERENCE_DIR)
+
+
+@pytest.fixture
+def external_calibration_dir():
+    """Opt-in fixture for real external scanned PDF calibration verification (disabled by default)."""
+    return resolve_external_fixture_dir(
+        "ZU_CALIBRATION_DIR",
+        settings.CALIBRATION_DIR,
+        required_extensions=(".pdf",),
+    )

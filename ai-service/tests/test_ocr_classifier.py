@@ -17,11 +17,9 @@ def test_searchable_pdf_classification(reference_dir):
 
 
 def test_scanned_pdf_graceful_handling(calibration_dir):
-    """Verifies that a scanned raster PDF triggers OCR_REQUIRED and does not crash."""
+    """Verifies that a raster image-only PDF triggers OCR_REQUIRED and does not crash."""
     scanned_pdf = calibration_dir / "تقرير التدقيق الداخلي - كلية تكنولوجيا المعلومات.pdf"
-
-    if not scanned_pdf.exists():
-        pytest.skip(f"Calibration file {scanned_pdf.name} not accessible in current environment.")
+    assert scanned_pdf.is_file(), f"Synthetic scanned PDF missing: {scanned_pdf}"
 
     is_searchable, total_streams, text_streams, status, rationale = classify_pdf_text_capability(scanned_pdf)
     assert is_searchable is False
