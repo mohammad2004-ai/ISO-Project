@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
@@ -61,7 +61,7 @@ class AuditGraphBuilder:
         repository: Optional[AuditRepository] = None,
         checkpointer: Optional[BaseCheckpointSaver] = None,
         max_retries: int = 2,
-        applicability_rules: Optional[List[Dict[str, Any]]] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
         cancellation: Optional[Any] = None,
     ):
         self.engine = inference_engine or LocalInferenceEngine(cancellation=cancellation)

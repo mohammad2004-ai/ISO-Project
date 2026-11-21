@@ -57,11 +57,13 @@ class LocalInferenceEngine:
         model_name: Optional[str] = None,
         timeout_seconds: Optional[int] = None,
         cancellation: Optional[Any] = None,
+        http_client: Optional[httpx.Client] = None,
     ):
         self.host = (host or settings.OLLAMA_HOST).rstrip("/")
         self.model_name = model_name or settings.LOCAL_MODEL_NAME
         self.timeout = timeout_seconds or settings.LOCAL_LLM_TIMEOUT
         self.cancellation = cancellation
+        self._http_client = http_client
         self._last_health_check_time: float = 0.0
         self._cached_health: Optional[EngineHealth] = None
         self._cache_ttl_seconds: float = 10.0
@@ -139,6 +141,13 @@ class LocalInferenceEngine:
 
         return None
 
+    def _request(self, method: str, url: str, *, timeout_seconds: float, **kwargs):
+        """Dispatches GET/POST via injected shared client (explicit timeout) or ephemeral client."""
+        if self._http_client is not None:
+            return getattr(self._http_client, method)(url, timeout=timeout_seconds, **kwargs)
+        with httpx.Client(timeout=timeout_seconds) as client:
+            return getattr(client, method)(url, **kwargs)
+
     def check_health(self, force_refresh: bool = False) -> EngineHealth:
         """Probes the local Ollama/compatible daemon and checks model availability."""
         now = time.time()
@@ -153,31 +162,30 @@ class LocalInferenceEngine:
         )
 
         try:
-            with httpx.Client(timeout=1.0) as client:
-                resp = client.get(f"{self.host}/api/tags")
+            resp = self._request("get", f"{self.host}/api/tags", timeout_seconds=1.0)
 
-                latency = (time.perf_counter() - start_time) * 1000.0
-                health.latency_ms = round(latency, 2)
+            latency = (time.perf_counter() - start_time) * 1000.0
+            health.latency_ms = round(latency, 2)
 
-                if resp.status_code == 200:
-                    health.is_connected = True
-                    data = resp.json()
-                    models = [m.get("name", "") for m in data.get("models", [])]
-                    health.available_models = models
+            if resp.status_code == 200:
+                health.is_connected = True
+                data = resp.json()
+                models = [m.get("name", "") for m in data.get("models", [])]
+                health.available_models = models
 
-                    # Exact tag check when tag is explicit; otherwise allow :latest
-                    if ":" in self.model_name:
-                        found = any(m == self.model_name for m in models)
-                    else:
-                        found = any(m == self.model_name or m == f"{self.model_name}:latest" for m in models)
-                    health.is_model_ready = found
-                    if not found:
-                        health.error_message = (
-                            f"Local engine connected, but model '{self.model_name}' is not downloaded. "
-                            f"Available local models: {models or 'None'}"
-                        )
+                # Exact tag check when tag is explicit; otherwise allow :latest
+                if ":" in self.model_name:
+                    found = any(m == self.model_name for m in models)
                 else:
-                    health.error_message = f"Engine returned HTTP status {resp.status_code}: {resp.text[:150]}"
+                    found = any(m == self.model_name or m == f"{self.model_name}:latest" for m in models)
+                health.is_model_ready = found
+                if not found:
+                    health.error_message = (
+                        f"Local engine connected, but model '{self.model_name}' is not downloaded. "
+                        f"Available local models: {models or 'None'}"
+                    )
+            else:
+                health.error_message = f"Engine returned HTTP status {resp.status_code}: {resp.text[:150]}"
 
         except httpx.ConnectError:
             health.error_message = (
@@ -233,34 +241,38 @@ class LocalInferenceEngine:
 
         start_time = time.perf_counter()
         try:
-            with httpx.Client(timeout=float(self.timeout)) as client:
-                resp = client.post(f"{self.host}/api/generate", json=payload)
-                if active_cancel is not None:
-                    active_cancel.raise_if_cancelled()
-                duration_ms = (time.perf_counter() - start_time) * 1000.0
+            resp = self._request(
+                "post",
+                f"{self.host}/api/generate",
+                timeout_seconds=float(self.timeout),
+                json=payload,
+            )
+            if active_cancel is not None:
+                active_cancel.raise_if_cancelled()
+            duration_ms = (time.perf_counter() - start_time) * 1000.0
 
-                if resp.status_code != 200:
-                    raise EngineUnavailableError(
-                        f"Inference error from local engine (HTTP {resp.status_code}): {resp.text[:200]}"
-                    )
-
-                result_data = resp.json()
-                raw_text = result_data.get("response", "").strip()
-
-                parsed_json = None
-                if format_json:
-                    parsed_json = self._extract_json_payload(raw_text)
-                    if parsed_json is None:
-                        logger.warning("Failed to decode expected JSON from local model output.")
-
-                return EngineResponse(
-                    raw_text=raw_text,
-                    parsed_json=parsed_json,
-                    model_name=self.model_name,
-                    prompt_tokens=result_data.get("prompt_eval_count"),
-                    completion_tokens=result_data.get("eval_count"),
-                    duration_ms=round(duration_ms, 2),
+            if resp.status_code != 200:
+                raise EngineUnavailableError(
+                    f"Inference error from local engine (HTTP {resp.status_code}): {resp.text[:200]}"
                 )
+
+            result_data = resp.json()
+            raw_text = result_data.get("response", "").strip()
+
+            parsed_json = None
+            if format_json:
+                parsed_json = self._extract_json_payload(raw_text)
+                if parsed_json is None:
+                    logger.warning("Failed to decode expected JSON from local model output.")
+
+            return EngineResponse(
+                raw_text=raw_text,
+                parsed_json=parsed_json,
+                model_name=self.model_name,
+                prompt_tokens=result_data.get("prompt_eval_count"),
+                completion_tokens=result_data.get("eval_count"),
+                duration_ms=round(duration_ms, 2),
+            )
         except AnalysisCancelledError:
             raise
         except httpx.TimeoutException:

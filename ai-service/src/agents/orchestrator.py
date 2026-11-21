@@ -6,7 +6,7 @@ and enforces human auditor supremacy.
 from datetime import datetime
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
@@ -62,6 +62,7 @@ class LeadOrchestratorAgent(BaseAgent):
         use_sqlite_checkpointer: bool = False,
         persist_traces: bool = True,
         cancellation: Optional[Any] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
     ):
         engine = inference_engine or LocalInferenceEngine(cancellation=cancellation)
         super().__init__(
@@ -88,10 +89,14 @@ class LeadOrchestratorAgent(BaseAgent):
         else:
             self.checkpointer = MemorySaver()
 
-        try:
-            default_rules = DeclarativeRegistry().get_applicability_rules()
-        except Exception:
-            default_rules = []
+        resolved_rules: Sequence[Mapping[str, Any]]
+        if applicability_rules is None:
+            try:
+                resolved_rules = DeclarativeRegistry().get_applicability_rules()
+            except Exception:
+                resolved_rules = ()
+        else:
+            resolved_rules = applicability_rules
 
         # Build and compile LangGraph StateGraph
         self.graph_builder = AuditGraphBuilder(
@@ -99,7 +104,7 @@ class LeadOrchestratorAgent(BaseAgent):
             repository=self.repository if persist_traces else None,
             checkpointer=self.checkpointer,
             max_retries=self.max_retries,
-            applicability_rules=default_rules,
+            applicability_rules=resolved_rules,
             cancellation=cancellation,
         )
         self.graph = self.graph_builder.compile()

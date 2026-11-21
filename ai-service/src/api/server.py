@@ -11,7 +11,9 @@ import binascii
 from collections import deque
 import concurrent.futures
 from contextlib import asynccontextmanager, contextmanager, suppress
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 import hashlib
 import hmac
 import io
@@ -20,12 +22,14 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 import time
-from typing import Any, Callable, Deque, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple, TypeVar
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+import httpx
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field, field_validator
 import uvicorn
@@ -69,6 +73,7 @@ from src.core.state_types import (
 )
 from src.ingestion.docx_parser import parse_docx_file
 from src.ingestion.pdf_parser import parse_pdf_file
+from src.registry.loader import DeclarativeRegistry, freeze_applicability_rules
 from src.storage.database import DatabaseManager
 from src.storage.repository import AuditRepository
 
@@ -1414,6 +1419,112 @@ SERVICE_TOKEN_HEADER = "X-ZU-AI-Service-Token"
 _T = TypeVar("_T")
 
 
+class ClientManagerState(str, Enum):
+    """Explicit lifecycle state for per-lifespan shared HTTP client ownership."""
+
+    NOT_INITIALIZED = "NOT_INITIALIZED"
+    ACTIVE = "ACTIVE"
+    CLOSING = "CLOSING"
+    CLOSED = "CLOSED"
+
+
+class HttpClientLease:
+    """Thread-safe, idempotent HTTP client lease bound to one manager generation."""
+
+    def __init__(self, manager: "_HttpClientLeaseManager", client: httpx.Client) -> None:
+        self._manager = manager
+        self.client = client
+        self._lock = threading.Lock()
+        self._released = False
+
+    def release(self) -> None:
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._manager._release_lease()
+
+
+@dataclass(frozen=True)
+class LeaseAcquisition:
+    """Outcome of requesting a shared HTTP client lease."""
+
+    state: ClientManagerState
+    lease: Optional[HttpClientLease]
+
+
+class _HttpClientLeaseManager:
+    """Owns one shared httpx.Client across a single FastAPI lifespan generation."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self._client: Optional[httpx.Client] = client
+        self._state: ClientManagerState = ClientManagerState.ACTIVE
+        self._active_leases: int = 0
+        self._lock = threading.Lock()
+
+    @property
+    def state(self) -> ClientManagerState:
+        with self._lock:
+            return self._state
+
+    @property
+    def active_leases(self) -> int:
+        with self._lock:
+            return self._active_leases
+
+    def try_acquire_lease(self) -> LeaseAcquisition:
+        with self._lock:
+            if self._state == ClientManagerState.ACTIVE and self._client is not None:
+                self._active_leases += 1
+                return LeaseAcquisition(
+                    state=ClientManagerState.ACTIVE,
+                    lease=HttpClientLease(self, self._client),
+                )
+            return LeaseAcquisition(state=self._state, lease=None)
+
+    def _release_lease(self) -> None:
+        client_to_close: Optional[httpx.Client] = None
+        with self._lock:
+            if self._active_leases > 0:
+                self._active_leases -= 1
+            if (
+                self._state == ClientManagerState.CLOSING
+                and self._active_leases == 0
+                and self._client is not None
+            ):
+                client_to_close = self._client
+                self._client = None
+                self._state = ClientManagerState.CLOSED
+        if client_to_close is not None:
+            client_to_close.close()
+
+    def begin_shutdown(self) -> bool:
+        """Stop granting new leases; close client immediately if idle, else defer to final release."""
+        client_to_close: Optional[httpx.Client] = None
+        closed_now = False
+        with self._lock:
+            if self._state == ClientManagerState.CLOSED or self._client is None:
+                self._state = ClientManagerState.CLOSED
+                self._client = None
+                closed_now = True
+            elif self._active_leases == 0:
+                client_to_close = self._client
+                self._client = None
+                self._state = ClientManagerState.CLOSED
+                closed_now = True
+            else:
+                self._state = ClientManagerState.CLOSING
+                closed_now = False
+        if client_to_close is not None:
+            client_to_close.close()
+        return closed_now
+
+
+def _create_shared_http_client() -> httpx.Client:
+    """Factory creating the generation-scoped shared httpx.Client instance."""
+    return httpx.Client()
+
+
 class _AnalysisPermit:
     """Single-use active analysis permit owned by an executor submission."""
 
@@ -1556,23 +1667,43 @@ class _AnalysisAdmissionController:
         cancellation: Optional[CancellationContext] = None,
         http_request: Optional[Request] = None,
         disconnect_poll_interval: float = 0.25,
+        lease: Optional[HttpClientLease] = None,
+        client_manager: Optional[_HttpClientLeaseManager] = None,
     ) -> _T:
         loop = self._ensure_loop()
+        active_lease = lease
         ctx_key: Optional[str] = None
+
+        def _rollback_before_submit(*, cancel_reason: Optional[str] = None) -> None:
+            if ctx_key is not None:
+                self._active_contexts.pop(ctx_key, None)
+            if cancel_reason is not None and cancellation is not None:
+                cancellation.cancel(cancel_reason)
+            if active_lease is not None:
+                active_lease.release()
+            permit.release()
+
         if cancellation is not None:
             ctx_key = f"{corr_id or 'ctx'}:{id(cancellation)}"
             if self._shutting_down:
-                cancellation.cancel("server_shutdown")
-                permit.release()
+                _rollback_before_submit(cancel_reason="server_shutdown")
                 raise self._capacity_503("AI analysis service is shutting down.")
             self._active_contexts[ctx_key] = cancellation
+        elif self._shutting_down:
+            _rollback_before_submit()
+            raise self._capacity_503("AI analysis service is shutting down.")
+
+        if active_lease is None and client_manager is not None:
+            acq = client_manager.try_acquire_lease()
+            if acq.state in (ClientManagerState.CLOSING, ClientManagerState.CLOSED):
+                _rollback_before_submit(cancel_reason="server_shutdown")
+                raise self._capacity_503("AI analysis service is shutting down.")
+            active_lease = acq.lease
 
         try:
             cf_future = self._executor.submit(sync_fn)
         except Exception:
-            if ctx_key is not None:
-                self._active_contexts.pop(ctx_key, None)
-            permit.release()
+            _rollback_before_submit()
             raise
 
         def _finalize_on_loop() -> None:
@@ -1581,6 +1712,10 @@ class _AnalysisAdmissionController:
             permit.release()
 
         def _on_executor_done(_done: concurrent.futures.Future) -> None:
+            # Release HTTP client lease directly in the completing thread so deferred client
+            # cleanup never depends on the asyncio event loop remaining open.
+            if active_lease is not None:
+                active_lease.release()
             try:
                 if not loop.is_closed():
                     loop.call_soon_threadsafe(_finalize_on_loop)
@@ -1720,20 +1855,43 @@ def create_app(
                 detail="Unauthorized: missing or invalid internal AI service credential.",
             )
 
-    admission = _AnalysisAdmissionController(
-        max_concurrent=active_config.MAX_CONCURRENT_ANALYSES,
-        max_waiting=active_config.MAX_WAITING_ANALYSES,
-        wait_timeout_seconds=active_config.ADMISSION_WAIT_TIMEOUT_SECONDS,
-        retry_after_seconds=active_config.RETRY_AFTER_SECONDS,
-        shutdown_drain_timeout_seconds=active_config.SHUTDOWN_DRAIN_TIMEOUT_SECONDS,
-    )
+    def _new_admission_controller() -> _AnalysisAdmissionController:
+        return _AnalysisAdmissionController(
+            max_concurrent=active_config.MAX_CONCURRENT_ANALYSES,
+            max_waiting=active_config.MAX_WAITING_ANALYSES,
+            wait_timeout_seconds=active_config.ADMISSION_WAIT_TIMEOUT_SECONDS,
+            retry_after_seconds=active_config.RETRY_AFTER_SECONDS,
+            shutdown_drain_timeout_seconds=active_config.SHUTDOWN_DRAIN_TIMEOUT_SECONDS,
+        )
 
     @asynccontextmanager
     async def _lifespan(_fastapi_app: FastAPI):
+        existing_admission = getattr(_fastapi_app.state, "admission_controller", None)
+        if existing_admission is None or existing_admission.is_shutting_down:
+            gen_admission = _new_admission_controller()
+            _fastapi_app.state.admission_controller = gen_admission
+        else:
+            gen_admission = existing_admission
+
+        gen_client = _create_shared_http_client()
+        gen_manager = _HttpClientLeaseManager(gen_client)
+        try:
+            startup_registry = DeclarativeRegistry(definitions_dir=active_config.DEFINITIONS_DIR)
+            frozen_rules = freeze_applicability_rules(startup_registry.get_applicability_rules())
+            _fastapi_app.state.applicability_rules = frozen_rules
+            _fastapi_app.state.http_client_manager = gen_manager
+        except Exception:
+            gen_manager.begin_shutdown()
+            _fastapi_app.state.applicability_rules = None
+            raise
+
         try:
             yield
         finally:
-            await admission.shutdown()
+            gen_manager.begin_shutdown()
+            await gen_admission.shutdown()
+            if getattr(_fastapi_app.state, "http_client_manager", None) is gen_manager:
+                _fastapi_app.state.applicability_rules = None
 
     app = FastAPI(
         title="ZU-AuditIntel Multi-Agent API",
@@ -1741,7 +1899,9 @@ def create_app(
         description="Local air-gapped LangGraph multi-agent compliance analysis service for ZU-ISO-System.",
         lifespan=_lifespan,
     )
-    app.state.admission_controller = admission
+    app.state.admission_controller = _new_admission_controller()
+    app.state.http_client_manager = None
+    app.state.applicability_rules = None
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5000", "http://127.0.0.1:5000"],
@@ -1800,6 +1960,8 @@ def create_app(
         *,
         persist_session: bool = True,
         cancellation: Optional[CancellationContext] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
+        http_client: Optional[httpx.Client] = None,
     ) -> LeadOrchestratorAgent:
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         if not active_model or not active_model.strip():
@@ -1809,6 +1971,7 @@ def create_app(
             model_name=active_model.strip(),
             host=ollama_host,
             cancellation=cancellation,
+            http_client=http_client,
         )
         checkpointer = (
             create_sqlite_checkpointer(db_path=checkpoint_db_path)
@@ -1823,6 +1986,7 @@ def create_app(
             max_retries=active_config.MAX_CRITIC_RETRIES,
             persist_traces=False,
             cancellation=cancellation,
+            applicability_rules=applicability_rules,
         )
 
     @contextmanager
@@ -1831,16 +1995,106 @@ def create_app(
         *,
         persist_session: bool = True,
         cancellation: Optional[CancellationContext] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
+        http_client: Optional[httpx.Client] = None,
     ):
         orchestrator = _build_orchestrator(
             model_override,
             persist_session=persist_session,
             cancellation=cancellation,
+            applicability_rules=applicability_rules,
+            http_client=http_client,
         )
         try:
             yield orchestrator
         finally:
             orchestrator.close()
+
+    def _probe_inference_health(
+        http_request: Request,
+        active_model: str,
+        ollama_host: str,
+    ) -> Tuple[Optional[Any], ClientManagerState]:
+        """Runs engine health check using the active lifespan HTTP lease or uninitialized fallback."""
+        manager = getattr(http_request.app.state, "http_client_manager", None)
+        if manager is None:
+            engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
+            return engine.check_health(force_refresh=True), ClientManagerState.NOT_INITIALIZED
+
+        acq = manager.try_acquire_lease()
+        if acq.state != ClientManagerState.ACTIVE or acq.lease is None:
+            return None, acq.state
+        try:
+            engine = LocalInferenceEngine(
+                model_name=active_model,
+                host=ollama_host,
+                http_client=acq.lease.client,
+            )
+            return engine.check_health(force_refresh=True), ClientManagerState.ACTIVE
+        finally:
+            acq.lease.release()
+
+    async def _submit_admitted_analysis(
+        *,
+        http_request: Request,
+        cancel_ctx: CancellationContext,
+        corr_id: str,
+        worker_factory: Callable[
+            [Optional[Sequence[Mapping[str, Any]]], Optional[httpx.Client]],
+            Callable[[], _T],
+        ],
+    ) -> _T:
+        """Captures coherent generation state in route scope, acquires permit + lease, and submits."""
+        req_admission: _AnalysisAdmissionController = http_request.app.state.admission_controller
+        req_client_manager: Optional[_HttpClientLeaseManager] = getattr(
+            http_request.app.state, "http_client_manager", None
+        )
+        req_rules_snapshot: Optional[Sequence[Mapping[str, Any]]] = getattr(
+            http_request.app.state, "applicability_rules", None
+        )
+
+        try:
+            permit = await req_admission.acquire()
+            req_lease: Optional[HttpClientLease] = None
+            handed_off = False
+            try:
+                if req_client_manager is not None:
+                    acq = req_client_manager.try_acquire_lease()
+                    if acq.state in (ClientManagerState.CLOSING, ClientManagerState.CLOSED):
+                        cancel_ctx.cancel("server_shutdown")
+                        raise req_admission._capacity_503("AI analysis service is shutting down.")
+                    req_lease = acq.lease
+                if req_admission.is_shutting_down:
+                    cancel_ctx.cancel("server_shutdown")
+                    raise req_admission._capacity_503("AI analysis service is shutting down.")
+
+                req_http_client: Optional[httpx.Client] = (
+                    req_lease.client if req_lease is not None else None
+                )
+                worker_fn = worker_factory(req_rules_snapshot, req_http_client)
+
+                handed_off = True
+                return await req_admission.run_admitted(
+                    permit,
+                    worker_fn,
+                    corr_id=corr_id,
+                    cancellation=cancel_ctx,
+                    http_request=http_request,
+                    disconnect_poll_interval=active_config.DISCONNECT_POLL_INTERVAL_SECONDS,
+                    lease=req_lease,
+                )
+            except BaseException:
+                if not handed_off:
+                    if req_lease is not None:
+                        req_lease.release()
+                    permit.release()
+                raise
+        except AnalysisCancelledError as exc:
+            status_code = 504 if exc.reason == "request_timeout" else 503
+            raise HTTPException(
+                status_code=status_code,
+                detail=f"AI analysis cancelled ({exc.reason}).",
+            ) from exc
 
     @app.get("/health", response_model=HealthResponse)
     def health_check(
@@ -1864,8 +2118,22 @@ def create_app(
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         # Also honor monkeypatched settings.OLLAMA_HOST in tests or active_config override
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
-        engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
-        health = engine.check_health(force_refresh=True)
+        health, _mgr_state = _probe_inference_health(http_request, active_model, ollama_host)
+        if health is None:
+            return HealthResponse(
+                status="shutting_down",
+                correlation_id=corr_id,
+                process_healthy=True,
+                service_ready=False,
+                inference_ready=False,
+                advisory_only=True,
+                air_gapped=(active_config.ENABLE_CLOUD_API is False),
+                multi_agent_enabled=active_config.MULTI_AGENT_ENABLED,
+                configured_model=active_model,
+                ollama_host=ollama_host,
+                configuration_warnings=config_warnings,
+                error_message="AI analysis service is shutting down.",
+            )
         inference_ready = bool(health.is_connected and health.is_model_ready)
         return HealthResponse(
             status="healthy",
@@ -1896,6 +2164,16 @@ def create_app(
         model_override: Optional[str] = None,
     ) -> ReadinessResponse:
         corr_id = getattr(http_request.state, "correlation_id", None)
+        manager = getattr(http_request.app.state, "http_client_manager", None)
+        if manager is not None and manager.state in (
+            ClientManagerState.CLOSING,
+            ClientManagerState.CLOSED,
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="AI analysis service is shutting down.",
+            )
+
         try:
             runtime_warnings = validate_startup_configuration(active_config, check_definitions_dir=True)
         except ConfigurationError as exc:
@@ -1912,8 +2190,12 @@ def create_app(
 
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
-        engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
-        health = engine.check_health(force_refresh=True)
+        health, _mgr_state = _probe_inference_health(http_request, active_model, ollama_host)
+        if health is None:
+            raise HTTPException(
+                status_code=503,
+                detail="AI analysis service is shutting down.",
+            )
         inference_ready = bool(health.is_connected and health.is_model_ready)
 
         if require_inference and not inference_ready:
@@ -1969,152 +2251,150 @@ def create_app(
             max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
         )
 
-        def _execute_item() -> AnalyzeItemResponse:
-            created_thread_ids: List[str] = []
-            cancel_ctx.raise_if_cancelled()
-            try:
-                manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
-                    request.session_id,
-                    request.evidences,
-                    max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
-                    max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
-                    cancellation=cancel_ctx,
-                    limits=extraction_limits,
-                    fail_on_extraction_limit=True,
-                )
-            except ExtractionLimitExceededError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason_code": exc.reason_code,
-                        "message": str(exc),
-                        "limit_name": exc.limit_name,
-                        "observed_value": exc.observed_value,
-                        "max_allowed": exc.max_allowed,
-                        "document_id": exc.document_id,
-                        "filename": exc.filename,
-                    },
-                ) from exc
-            except DocumentIdentityConflictError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason_code": exc.reason_code,
-                        "message": str(exc),
-                        "document_id": exc.document_id,
-                        "filename": exc.filename,
-                    },
-                ) from exc
-            except IngestionError as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "reason_code": "EXTRACTION_FAILED",
-                        "message": str(exc),
-                    },
-                ) from exc
-
-            with _orchestrator_scope(
-                request.model_override,
-                persist_session=request.persist_session,
-                cancellation=cancel_ctx,
-            ) as orchestrator:
+        def _build_item_worker(
+            rules_snapshot: Optional[Sequence[Mapping[str, Any]]],
+            http_client: Optional[httpx.Client],
+        ) -> Callable[[], AnalyzeItemResponse]:
+            def _execute_item() -> AnalyzeItemResponse:
+                created_thread_ids: List[str] = []
+                cancel_ctx.raise_if_cancelled()
                 try:
-                    cancel_ctx.raise_if_cancelled()
-                    criterion = _to_criterion(request.criterion)
-                    tid = f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}"
-                    created_thread_ids.append(tid)
-
-                    finding, traces = orchestrator.orchestrate_item(
-                        session_id=request.session_id,
-                        criterion=criterion,
-                        dossier_manifest=manifest,
-                        all_locators=locators,
-                        thread_id=tid,
+                    manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
+                        request.session_id,
+                        request.evidences,
+                        max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                        max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                        cancellation=cancel_ctx,
+                        limits=extraction_limits,
+                        fail_on_extraction_limit=True,
                     )
+                except ExtractionLimitExceededError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason_code": exc.reason_code,
+                            "message": str(exc),
+                            "limit_name": exc.limit_name,
+                            "observed_value": exc.observed_value,
+                            "max_allowed": exc.max_allowed,
+                            "document_id": exc.document_id,
+                            "filename": exc.filename,
+                        },
+                    ) from exc
+                except DocumentIdentityConflictError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason_code": exc.reason_code,
+                            "message": str(exc),
+                            "document_id": exc.document_id,
+                            "filename": exc.filename,
+                        },
+                    ) from exc
+                except IngestionError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason_code": "EXTRACTION_FAILED",
+                            "message": str(exc),
+                        },
+                    ) from exc
 
-                    if not cancel_ctx.try_begin_commit():
+                with _orchestrator_scope(
+                    request.model_override,
+                    persist_session=request.persist_session,
+                    cancellation=cancel_ctx,
+                    applicability_rules=rules_snapshot,
+                    http_client=http_client,
+                ) as orchestrator:
+                    try:
                         cancel_ctx.raise_if_cancelled()
+                        criterion = _to_criterion(request.criterion)
+                        tid = f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}"
+                        created_thread_ids.append(tid)
 
-                    if request.persist_session:
-                        api_repo = _get_repository()
-                        session_record = _build_session_record(
-                            request.session_id,
-                            "HEALTH_CENTER",
-                            manifest,
+                        finding, traces = orchestrator.orchestrate_item(
+                            session_id=request.session_id,
+                            criterion=criterion,
+                            dossier_manifest=manifest,
+                            all_locators=locators,
+                            thread_id=tid,
                         )
-                        try:
-                            api_repo.save_completed_session_bundle(
-                                session_record,
+
+                        if not cancel_ctx.try_begin_commit():
+                            cancel_ctx.raise_if_cancelled()
+
+                        if request.persist_session:
+                            api_repo = _get_repository()
+                            session_record = _build_session_record(
+                                request.session_id,
+                                "HEALTH_CENTER",
                                 manifest,
-                                locators,
-                                [finding],
-                                traces,
                             )
-                        except Exception:
-                            cancel_ctx.mark_failed(during_persistence=True)
-                            raise
+                            try:
+                                api_repo.save_completed_session_bundle(
+                                    session_record,
+                                    manifest,
+                                    locators,
+                                    [finding],
+                                    traces,
+                                )
+                            except Exception:
+                                cancel_ctx.mark_failed(during_persistence=True)
+                                raise
 
-                    cancel_ctx.mark_committed(persisted=request.persist_session)
-                except AnalysisCancelledError:
-                    if request.persist_session:
-                        _cleanup_cancelled_or_failed_checkpoints(
-                            orchestrator.checkpointer,
-                            created_thread_ids,
-                            cancel_ctx,
-                        )
-                    raise
-                except Exception:
-                    cancel_ctx.mark_failed(during_persistence=False)
-                    if request.persist_session:
-                        _cleanup_cancelled_or_failed_checkpoints(
-                            orchestrator.checkpointer,
-                            created_thread_ids,
-                            cancel_ctx,
-                        )
-                    raise
+                        cancel_ctx.mark_committed(persisted=request.persist_session)
+                    except AnalysisCancelledError:
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
+                    except Exception:
+                        cancel_ctx.mark_failed(during_persistence=False)
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
 
-            epistemic_summary = _aggregate_epistemic([finding])
-            trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
-                traces,
-                epistemic_summary.agent_errors,
-            )
-            logger.info(
-                f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
-                f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
-            )
-            return AnalyzeItemResponse(
-                session_id=request.session_id,
-                correlation_id=corr_id,
-                advisory_only=True,
-                degraded_mode=degraded,
-                used_llm_inference=used_llm,
-                execution_status=exec_status,
-                used_model_names=used_models,
-                finding=finding,
-                epistemic_summary=epistemic_summary,
-                agent_errors_count=len(epistemic_summary.agent_errors),
-                agent_errors=epistemic_summary.agent_errors,
-                extraction_warnings=extraction_warnings,
-                traces=trace_dtos,
-            )
+                epistemic_summary = _aggregate_epistemic([finding])
+                trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+                    traces,
+                    epistemic_summary.agent_errors,
+                )
+                logger.info(
+                    f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
+                    f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
+                )
+                return AnalyzeItemResponse(
+                    session_id=request.session_id,
+                    correlation_id=corr_id,
+                    advisory_only=True,
+                    degraded_mode=degraded,
+                    used_llm_inference=used_llm,
+                    execution_status=exec_status,
+                    used_model_names=used_models,
+                    finding=finding,
+                    epistemic_summary=epistemic_summary,
+                    agent_errors_count=len(epistemic_summary.agent_errors),
+                    agent_errors=epistemic_summary.agent_errors,
+                    extraction_warnings=extraction_warnings,
+                    traces=trace_dtos,
+                )
 
-        permit = await admission.acquire()
-        try:
-            return await admission.run_admitted(
-                permit,
-                _execute_item,
-                corr_id=corr_id,
-                cancellation=cancel_ctx,
-                http_request=http_request,
-                disconnect_poll_interval=active_config.DISCONNECT_POLL_INTERVAL_SECONDS,
-            )
-        except AnalysisCancelledError as exc:
-            status_code = 504 if exc.reason == "request_timeout" else 503
-            raise HTTPException(
-                status_code=status_code,
-                detail=f"AI analysis cancelled ({exc.reason}).",
-            ) from exc
+            return _execute_item
+
+        return await _submit_admitted_analysis(
+            http_request=http_request,
+            cancel_ctx=cancel_ctx,
+            corr_id=corr_id,
+            worker_factory=_build_item_worker,
+        )
 
     @app.post(
         "/api/v1/analyze-audit",
@@ -2153,181 +2433,179 @@ def create_app(
             max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
         )
 
-        def _execute_audit() -> AnalyzeAuditResponse:
-            created_thread_ids: List[str] = []
-            cancel_ctx.raise_if_cancelled()
-            manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
-                request.session_id,
-                request.evidences,
-                max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
-                max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
-                cancellation=cancel_ctx,
-                limits=extraction_limits,
-                fail_on_extraction_limit=False,
-            )
-            with _orchestrator_scope(
-                request.model_override,
-                persist_session=request.persist_session,
-                cancellation=cancel_ctx,
-            ) as orchestrator:
-                try:
-                    cancel_ctx.raise_if_cancelled()
-                    for ev_ver in request.evidence_version_ids:
-                        if ev_ver and ev_ver not in evaluated_version_ids:
-                            evaluated_version_ids.append(ev_ver)
-
-                    findings: List[AuditFinding] = []
-                    all_traces: List[AgentTraceEntry] = []
-                    batch_run_id = uuid.uuid4().hex[:6]
-
-                    for item in request.items:
+        def _build_audit_worker(
+            rules_snapshot: Optional[Sequence[Mapping[str, Any]]],
+            http_client: Optional[httpx.Client],
+        ) -> Callable[[], AnalyzeAuditResponse]:
+            def _execute_audit() -> AnalyzeAuditResponse:
+                created_thread_ids: List[str] = []
+                cancel_ctx.raise_if_cancelled()
+                manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
+                    request.session_id,
+                    request.evidences,
+                    max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                    max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                    cancellation=cancel_ctx,
+                    limits=extraction_limits,
+                    fail_on_extraction_limit=False,
+                )
+                with _orchestrator_scope(
+                    request.model_override,
+                    persist_session=request.persist_session,
+                    cancellation=cancel_ctx,
+                    applicability_rules=rules_snapshot,
+                    http_client=http_client,
+                ) as orchestrator:
+                    try:
                         cancel_ctx.raise_if_cancelled()
-                        criterion = _to_criterion(item)
-                        tid = f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}"
-                        created_thread_ids.append(tid)
-                        try:
-                            finding, item_traces = orchestrator.orchestrate_item(
-                                session_id=request.session_id,
-                                criterion=criterion,
-                                dossier_manifest=manifest,
-                                all_locators=locators,
-                                thread_id=tid,
-                            )
-                            findings.append(finding)
-                            all_traces.extend(item_traces)
-                        except AnalysisCancelledError:
-                            raise
-                        except Exception as exc:
-                            err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
-                            logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
-                            all_traces.append(
-                                AgentTraceEntry(
-                                    session_id=request.session_id,
-                                    criterion_id=criterion.criterion_id,
-                                    agent_role=AgentRole.LEAD_ORCHESTRATOR,
-                                    status=AgentStatus.ERROR,
-                                    model_name="AGENT_ERROR_GUARD",
-                                    execution_time_ms=0.0,
-                                    input_summary=f"Criterion: {criterion.item_code}",
-                                    output_summary=err_msg[:300],
-                                    critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
-                                    critic_notes=err_msg,
-                                )
-                            )
-                            findings.append(
-                                AuditFinding(
-                                    finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
-                                    session_id=request.session_id,
-                                    criterion_id=criterion.criterion_id,
-                                    item_code=criterion.item_code,
-                                    criteria_text=criterion.criteria_text_verbatim,
-                                    clause_reference=criterion.clause_reference,
-                                    conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
-                                    summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
-                                    review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
-                                    advisory_only=True,
-                                    epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
-                                )
-                            )
+                        for ev_ver in request.evidence_version_ids:
+                            if ev_ver and ev_ver not in evaluated_version_ids:
+                                evaluated_version_ids.append(ev_ver)
 
-                    if not cancel_ctx.try_begin_commit():
-                        cancel_ctx.raise_if_cancelled()
+                        findings: List[AuditFinding] = []
+                        all_traces: List[AgentTraceEntry] = []
+                        batch_run_id = uuid.uuid4().hex[:6]
 
-                    if request.persist_session:
-                        api_repo = _get_repository()
-                        session_record = _build_session_record(
-                            request.session_id,
-                            request.entity_code,
-                            manifest,
-                        )
-                        try:
-                            api_repo.save_completed_session_bundle(
-                                session_record,
+                        for item in request.items:
+                            cancel_ctx.raise_if_cancelled()
+                            criterion = _to_criterion(item)
+                            tid = f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}"
+                            created_thread_ids.append(tid)
+                            try:
+                                finding, item_traces = orchestrator.orchestrate_item(
+                                    session_id=request.session_id,
+                                    criterion=criterion,
+                                    dossier_manifest=manifest,
+                                    all_locators=locators,
+                                    thread_id=tid,
+                                )
+                                findings.append(finding)
+                                all_traces.extend(item_traces)
+                            except AnalysisCancelledError:
+                                raise
+                            except Exception as exc:
+                                err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
+                                logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
+                                all_traces.append(
+                                    AgentTraceEntry(
+                                        session_id=request.session_id,
+                                        criterion_id=criterion.criterion_id,
+                                        agent_role=AgentRole.LEAD_ORCHESTRATOR,
+                                        status=AgentStatus.ERROR,
+                                        model_name="AGENT_ERROR_GUARD",
+                                        execution_time_ms=0.0,
+                                        input_summary=f"Criterion: {criterion.item_code}",
+                                        output_summary=err_msg[:300],
+                                        critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
+                                        critic_notes=err_msg,
+                                    )
+                                )
+                                findings.append(
+                                    AuditFinding(
+                                        finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
+                                        session_id=request.session_id,
+                                        criterion_id=criterion.criterion_id,
+                                        item_code=criterion.item_code,
+                                        criteria_text=criterion.criteria_text_verbatim,
+                                        clause_reference=criterion.clause_reference,
+                                        conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
+                                        summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
+                                        review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
+                                        advisory_only=True,
+                                        epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                                    )
+                                )
+
+                        if not cancel_ctx.try_begin_commit():
+                            cancel_ctx.raise_if_cancelled()
+
+                        if request.persist_session:
+                            api_repo = _get_repository()
+                            session_record = _build_session_record(
+                                request.session_id,
+                                request.entity_code,
                                 manifest,
-                                locators,
-                                findings,
-                                all_traces,
                             )
-                        except Exception:
-                            cancel_ctx.mark_failed(during_persistence=True)
-                            raise
+                            try:
+                                api_repo.save_completed_session_bundle(
+                                    session_record,
+                                    manifest,
+                                    locators,
+                                    findings,
+                                    all_traces,
+                                )
+                            except Exception:
+                                cancel_ctx.mark_failed(during_persistence=True)
+                                raise
 
-                    cancel_ctx.mark_committed(persisted=request.persist_session)
-                except AnalysisCancelledError:
-                    if request.persist_session:
-                        _cleanup_cancelled_or_failed_checkpoints(
-                            orchestrator.checkpointer,
-                            created_thread_ids,
-                            cancel_ctx,
-                        )
-                    raise
-                except Exception:
-                    cancel_ctx.mark_failed(during_persistence=False)
-                    if request.persist_session:
-                        _cleanup_cancelled_or_failed_checkpoints(
-                            orchestrator.checkpointer,
-                            created_thread_ids,
-                            cancel_ctx,
-                        )
-                    raise
+                        cancel_ctx.mark_committed(persisted=request.persist_session)
+                    except AnalysisCancelledError:
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
+                    except Exception:
+                        cancel_ctx.mark_failed(during_persistence=False)
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
 
-            summary_counts: Dict[str, int] = {}
-            for f in findings:
-                key = f.conclusion_category.value
-                summary_counts[key] = summary_counts.get(key, 0) + 1
+                summary_counts: Dict[str, int] = {}
+                for f in findings:
+                    key = f.conclusion_category.value
+                    summary_counts[key] = summary_counts.get(key, 0) + 1
 
-            epistemic_summary = _aggregate_epistemic(findings)
-            trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
-                all_traces,
-                epistemic_summary.agent_errors,
-            )
-            logger.info(
-                f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
-                f"entity={request.entity_code} items={len(findings)} status={exec_status} "
-                f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
-                f"warnings={len(extraction_warnings)}"
-            )
+                epistemic_summary = _aggregate_epistemic(findings)
+                trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+                    all_traces,
+                    epistemic_summary.agent_errors,
+                )
+                logger.info(
+                    f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
+                    f"entity={request.entity_code} items={len(findings)} status={exec_status} "
+                    f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
+                    f"warnings={len(extraction_warnings)}"
+                )
 
-            return AnalyzeAuditResponse(
-                session_id=request.session_id,
-                audit_id=request.audit_id,
-                correlation_id=corr_id,
-                entity_code=request.entity_code,
-                standard_code=request.standard_code,
-                scope_snapshot_sha256=request.scope_snapshot_sha256,
-                advisory_only=True,
-                degraded_mode=degraded,
-                used_llm_inference=used_llm,
-                execution_status=exec_status,
-                used_model_names=used_models,
-                findings_count=len(findings),
-                summary_by_category=summary_counts,
-                findings=findings,
-                epistemic_summary=epistemic_summary,
-                agent_errors_count=len(epistemic_summary.agent_errors),
-                agent_errors=epistemic_summary.agent_errors,
-                evaluated_evidence_version_ids=evaluated_version_ids,
-                extraction_warnings=extraction_warnings,
-                traces_count=len(trace_dtos),
-                traces=trace_dtos,
-            )
+                return AnalyzeAuditResponse(
+                    session_id=request.session_id,
+                    audit_id=request.audit_id,
+                    correlation_id=corr_id,
+                    entity_code=request.entity_code,
+                    standard_code=request.standard_code,
+                    scope_snapshot_sha256=request.scope_snapshot_sha256,
+                    advisory_only=True,
+                    degraded_mode=degraded,
+                    used_llm_inference=used_llm,
+                    execution_status=exec_status,
+                    used_model_names=used_models,
+                    findings_count=len(findings),
+                    summary_by_category=summary_counts,
+                    findings=findings,
+                    epistemic_summary=epistemic_summary,
+                    agent_errors_count=len(epistemic_summary.agent_errors),
+                    agent_errors=epistemic_summary.agent_errors,
+                    evaluated_evidence_version_ids=evaluated_version_ids,
+                    extraction_warnings=extraction_warnings,
+                    traces_count=len(trace_dtos),
+                    traces=trace_dtos,
+                )
 
-        permit = await admission.acquire()
-        try:
-            return await admission.run_admitted(
-                permit,
-                _execute_audit,
-                corr_id=corr_id,
-                cancellation=cancel_ctx,
-                http_request=http_request,
-                disconnect_poll_interval=active_config.DISCONNECT_POLL_INTERVAL_SECONDS,
-            )
-        except AnalysisCancelledError as exc:
-            status_code = 504 if exc.reason == "request_timeout" else 503
-            raise HTTPException(
-                status_code=status_code,
-                detail=f"AI analysis cancelled ({exc.reason}).",
-            ) from exc
+            return _execute_audit
+
+        return await _submit_admitted_analysis(
+            http_request=http_request,
+            cancel_ctx=cancel_ctx,
+            corr_id=corr_id,
+            worker_factory=_build_audit_worker,
+        )
 
     return app
 
