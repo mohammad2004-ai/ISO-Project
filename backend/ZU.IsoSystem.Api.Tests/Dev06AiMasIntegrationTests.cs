@@ -1846,5 +1846,146 @@ namespace ZU.IsoSystem.Api.Tests
                 }
             }
         }
+
+        [Fact]
+        public async Task AiAdvisory_EvidenceTransmission_AllowsOnlyPdfDocxTxt_AndKeepsUnsupportedFormatsMetadataOnly()
+        {
+            var (db, auditSvc, policySvc, _, storage) = BuildCoreServices();
+            var (audit, qmId, unitId, _, r1, r2, _) = await SetupHealthCenterAuditInAssessmentAsync(db, auditSvc);
+
+            var pdfVer = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-ALLOW-PDF", "policy.pdf", "application/pdf",
+                BuildSearchableMinimalPdf("Allowed PDF evidence"));
+            var docxVer = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-ALLOW-DOCX", "manual.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                BuildMinimalDocx("Allowed DOCX evidence"));
+            var txtVer = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-ALLOW-TXT", "notes.txt", "text/plain",
+                Encoding.UTF8.GetBytes("Allowed plain text evidence"));
+
+            var unsupportedSpecs = new[]
+            {
+                ("EV-UNSUP-MD", "readme.md", "text/markdown", new byte[128]),
+                ("EV-UNSUP-CSV", "metrics.csv", "text/csv", Encoding.UTF8.GetBytes("a,b\n1,2\n")),
+                ("EV-UNSUP-JSON", "export.json", "application/json", new byte[70000]),
+                ("EV-UNSUP-XML", "config.xml", "application/xml", Encoding.UTF8.GetBytes("<root/>")),
+                ("EV-UNSUP-YAML", "spec.yaml", "application/yaml", Encoding.UTF8.GetBytes("k: v\n")),
+                ("EV-UNSUP-YML", "spec2.yml", "application/yaml", Encoding.UTF8.GetBytes("k2: v2\n")),
+                ("EV-UNSUP-LOG", "audit.log", "text/plain", Encoding.UTF8.GetBytes("2026-11-21 OK")),
+                ("EV-UNSUP-PNG", "scan.png", "image/png", new byte[] { 0x89, 0x50, 0x4E, 0x47 }),
+            };
+
+            var unsupportedVers = new List<(string Code, string Ext, EvidenceVersion Ver)>();
+            foreach (var (code, filename, mime, bytes) in unsupportedSpecs)
+            {
+                var ver = await AddEvidenceVersionAsync(db, storage, unitId, audit.Id, r2, qmId, code, filename, mime, bytes);
+                unsupportedVers.Add((code, Path.GetExtension(filename), ver));
+            }
+
+            // Verify SHA-256 verification and cumulative byte budget remain active for extractable TXT
+            var tamperedTxt = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-TAMPER-TXT", "tampered.txt", "text/plain",
+                Encoding.UTF8.GetBytes("tampered text content"));
+            tamperedTxt.Sha256Hash = new string('a', 64);
+
+            var secondTxtOverBudget = await AddEvidenceVersionAsync(
+                db, storage, unitId, audit.Id, r1, qmId, "EV-OVER-TXT", "overbudget.txt", "text/plain",
+                new byte[65500]);
+
+            db.Store.FixupNavigations();
+
+            string? capturedRequestJson = null;
+            await using var server = new LoopbackTestServer(async (ctx, _) =>
+            {
+                if (ctx.Request.Url!.AbsolutePath == "/health")
+                {
+                    await LoopbackTestServer.WriteJsonAsync(ctx, 200, "{\"status\":\"healthy\",\"air_gapped\":true}");
+                    return;
+                }
+
+                var corr = ctx.Request.Headers["X-Correlation-ID"] ?? "CORR-FMT";
+                using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                capturedRequestJson = await reader.ReadToEndAsync();
+                using var reqDoc = JsonDocument.Parse(capturedRequestJson);
+                var sessionId = reqDoc.RootElement.GetProperty("session_id").GetString() ?? "SESS";
+                var okJson = CreateAnalyzeAuditJsonResponse(
+                    sessionId,
+                    corr,
+                    "DEGRADED_NO_LLM",
+                    false,
+                    true,
+                    new List<string>(),
+                    new List<string> { pdfVer.Id.ToString("D"), docxVer.Id.ToString("D"), txtVer.Id.ToString("D") },
+                    audit.ScopeSnapshotSha256,
+                    r1,
+                    pdfVer.Id.ToString("D"),
+                    pdfVer.Sha256Hash);
+                await LoopbackTestServer.WriteJsonAsync(ctx, 200, okJson, corr);
+            });
+
+            var aiSettings = new AiServiceSettings
+            {
+                Enabled = true,
+                BaseUrl = server.BaseUrl,
+                ServiceToken = "test-zu-ai-service-token",
+                MaxEvidencePayloadBytes = 65536,
+                MaxCumulativeEvidenceBytes = 65536,
+                ConnectTimeoutSeconds = 5,
+                HealthTimeoutSeconds = 5,
+                TimeoutSeconds = 30
+            };
+            var aiClient = CreateRealHttpAiClient(aiSettings);
+            var svc = CreateAiAdvisoryService(db, aiClient, storage, policySvc, aiSettings);
+            var run = await svc.RunAdvisoryAnalysisAsync(audit.Id, new TriggerAiAnalysisRequest(), qmId);
+
+            Assert.NotNull(capturedRequestJson);
+            using var captured = JsonDocument.Parse(capturedRequestJson!);
+            var evidences = captured.RootElement.GetProperty("evidences").EnumerateArray().ToList();
+
+            // Eligible PDF, DOCX, and TXT must transmit content_base64 (note export.json 70KB must NOT exhaust budget)
+            var evPdf = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-ALLOW-PDF");
+            Assert.False(string.IsNullOrWhiteSpace(evPdf.GetProperty("content_base64").GetString()));
+            Assert.Equal("Base64File", evPdf.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+            Assert.Equal(JsonValueKind.Null, evPdf.GetProperty("source_extraction_note").ValueKind);
+
+            var evDocx = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-ALLOW-DOCX");
+            Assert.False(string.IsNullOrWhiteSpace(evDocx.GetProperty("content_base64").GetString()));
+            Assert.Equal("Base64File", evDocx.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+            Assert.Equal(JsonValueKind.Null, evDocx.GetProperty("source_extraction_note").ValueKind);
+
+            var evTxt = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-ALLOW-TXT");
+            Assert.False(string.IsNullOrWhiteSpace(evTxt.GetProperty("content_base64").GetString()));
+            Assert.Equal("Utf8Text", evTxt.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+            Assert.Equal(JsonValueKind.Null, evTxt.GetProperty("source_extraction_note").ValueKind);
+
+            // All unsupported extensions (.md/.csv/.json/.xml/.yaml/.yml/.log/.png) must remain MetadataOnly with note and null content_base64
+            foreach (var (code, ext, ver) in unsupportedVers)
+            {
+                var ev = evidences.Single(e => e.GetProperty("document_code").GetString() == code);
+                Assert.Equal(JsonValueKind.Null, ev.GetProperty("content_base64").ValueKind);
+                Assert.Equal(string.Empty, ev.GetProperty("text").GetString());
+                Assert.Equal("MetadataOnly", ev.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+                Assert.Equal(ver.Sha256Hash, ev.GetProperty("sha256_hash").GetString());
+                var note = ev.GetProperty("source_extraction_note").GetString();
+                Assert.Contains("غير قابل للاستخراج النصي الآلي", note);
+                Assert.Contains(ext, note);
+
+                Assert.Contains(run.EvaluatedEvidenceVersions, v =>
+                    v.EvidenceVersionId == ver.Id &&
+                    v.TransmissionMode == "MetadataOnly" &&
+                    v.ExtractionNote == note);
+            }
+
+            // SHA-256 verification and cumulative budget checks still protect extractable TXT
+            var evTamper = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-TAMPER-TXT");
+            Assert.Equal(JsonValueKind.Null, evTamper.GetProperty("content_base64").ValueKind);
+            Assert.Equal("Skipped", evTamper.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+
+            var evOver = evidences.Single(e => e.GetProperty("document_code").GetString() == "EV-OVER-TXT");
+            Assert.Equal(JsonValueKind.Null, evOver.GetProperty("content_base64").ValueKind);
+            Assert.Equal("MetadataOnly", evOver.GetProperty("metadata").GetProperty("transmission_mode").GetString());
+            Assert.Contains("تجاوز حجم الملف", evOver.GetProperty("source_extraction_note").GetString());
+        }
     }
 }

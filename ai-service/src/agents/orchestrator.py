@@ -6,7 +6,7 @@ and enforces human auditor supremacy.
 from datetime import datetime
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
@@ -15,6 +15,7 @@ from config.logging_config import logger
 from config.settings import settings
 from src.agents.applicability_agent import ApplicabilityGovernanceAgent
 from src.agents.audit_graph import AuditGraphBuilder, close_checkpointer, create_sqlite_checkpointer
+from src.core.cancellation import AnalysisCancelledError
 from src.agents.base_agent import BaseAgent
 from src.agents.compliance_agent import ComplianceGapAnalysisAgent
 from src.agents.critic_agent import VerificationCriticAgent
@@ -60,8 +61,10 @@ class LeadOrchestratorAgent(BaseAgent):
         max_retries: Optional[int] = None,
         use_sqlite_checkpointer: bool = False,
         persist_traces: bool = True,
+        cancellation: Optional[Any] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
     ):
-        engine = inference_engine or LocalInferenceEngine()
+        engine = inference_engine or LocalInferenceEngine(cancellation=cancellation)
         super().__init__(
             role=AgentRole.LEAD_ORCHESTRATOR,
             inference_engine=engine,
@@ -76,6 +79,7 @@ class LeadOrchestratorAgent(BaseAgent):
         self.persist_traces = persist_traces
         self.repository = (repository or AuditRepository()) if persist_traces else repository
         self.max_retries = max_retries if max_retries is not None else settings.MAX_CRITIC_RETRIES
+        self.cancellation = cancellation
 
         # Configure LangGraph Checkpointer
         if checkpointer:
@@ -85,10 +89,14 @@ class LeadOrchestratorAgent(BaseAgent):
         else:
             self.checkpointer = MemorySaver()
 
-        try:
-            default_rules = DeclarativeRegistry().get_applicability_rules()
-        except Exception:
-            default_rules = []
+        resolved_rules: Sequence[Mapping[str, Any]]
+        if applicability_rules is None:
+            try:
+                resolved_rules = DeclarativeRegistry().get_applicability_rules()
+            except Exception:
+                resolved_rules = ()
+        else:
+            resolved_rules = applicability_rules
 
         # Build and compile LangGraph StateGraph
         self.graph_builder = AuditGraphBuilder(
@@ -96,7 +104,8 @@ class LeadOrchestratorAgent(BaseAgent):
             repository=self.repository if persist_traces else None,
             checkpointer=self.checkpointer,
             max_retries=self.max_retries,
-            applicability_rules=default_rules,
+            applicability_rules=resolved_rules,
+            cancellation=cancellation,
         )
         self.graph = self.graph_builder.compile()
 
@@ -119,6 +128,8 @@ class LeadOrchestratorAgent(BaseAgent):
         thread_id: Optional[str] = None,
     ) -> Tuple[AuditFinding, List[AgentTraceEntry]]:
         """Executes the LangGraph StateGraph for a single audit criterion with checkpointing."""
+        if self.cancellation is not None:
+            self.cancellation.raise_if_cancelled()
         if criterion is None:
             raise ValueError("criterion must not be None when calling orchestrate_item().")
         if dossier_manifest is None:
@@ -179,6 +190,8 @@ class LeadOrchestratorAgent(BaseAgent):
 
         # Stage 2: Execute LangGraph for each criterion with per-item failure isolation
         for crit in resolved_criteria:
+            if self.cancellation is not None:
+                self.cancellation.raise_if_cancelled()
             try:
                 finding, item_traces = self.orchestrate_item(
                     session_id=session_id,
@@ -188,6 +201,8 @@ class LeadOrchestratorAgent(BaseAgent):
                 )
                 findings.append(finding)
                 all_traces.extend(item_traces)
+            except AnalysisCancelledError:
+                raise
             except Exception as exc:
                 err_msg = f"Failed to orchestrate item {crit.item_code}: {exc}"
                 logger.error(f"[LeadOrchestrator:LangGraph] {err_msg}")

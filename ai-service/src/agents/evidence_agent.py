@@ -2,6 +2,7 @@ import time
 from typing import Any, List, Optional, Tuple
 
 from config.logging_config import logger
+from src.core.cancellation import AnalysisCancelledError
 from src.agents.base_agent import BaseAgent
 from src.agents.evidence_signals import assess_citation_signals
 from src.agents.inference.local_engine import EngineUnavailableError, LocalInferenceEngine
@@ -113,6 +114,8 @@ class EvidenceAnalysisCitationAgent(BaseAgent):
                 dossier_locators=all_locators,
                 excluded_document_ids=excluded_ids,
             )
+        except AnalysisCancelledError:
+            raise
         except Exception as exc:
             duration = (time.perf_counter() - start_time) * 1000.0
             err_msg = f"Candidate retrieval failed: {exc}"
@@ -175,6 +178,8 @@ class EvidenceAnalysisCitationAgent(BaseAgent):
                 except EngineUnavailableError:
                     if status == AgentStatus.SUCCESS:
                         status = AgentStatus.DEGRADED_NO_LLM
+                except AnalysisCancelledError:
+                    raise
                 except Exception as exc:
                     status = AgentStatus.ERROR
                     error_notes = f"Evidence LLM extraction failure: {exc}"

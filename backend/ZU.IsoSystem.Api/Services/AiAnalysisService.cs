@@ -1075,7 +1075,7 @@ namespace ZU.IsoSystem.Api.Services
 
         private static readonly HashSet<string> ExtractableDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".pdf", ".docx", ".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log"
+            ".pdf", ".docx", ".txt"
         };
 
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -2005,8 +2005,10 @@ namespace ZU.IsoSystem.Api.Services
             var records = new List<AiAnalysisRunEvidenceVersion>();
             var warnings = new List<string>();
             var seenVersionIds = new HashSet<Guid>();
-            var maxFileBytes = Math.Max(65536, _aiSettings.MaxEvidencePayloadBytes);
-            long remainingBudgetBytes = Math.Max((long)maxFileBytes * 2, 30L * 1024 * 1024);
+            var maxCumulativeBytes = Math.Clamp(_aiSettings.MaxCumulativeEvidenceBytes, 65536, 100 * 1024 * 1024);
+            var configuredMaxFileBytes = Math.Clamp(_aiSettings.MaxEvidencePayloadBytes, 65536, 50 * 1024 * 1024);
+            var maxFileBytes = Math.Min(configuredMaxFileBytes, maxCumulativeBytes);
+            long remainingBudgetBytes = maxCumulativeBytes;
 
             foreach (var map in mappings)
             {
@@ -2086,10 +2088,7 @@ namespace ZU.IsoSystem.Api.Services
                                     extractionNote = $"تم استبعاد محتوى الملف '{originalFilename}' بسبب عدم تطابق بصمة SHA-256 بين السجل والتخزين.";
                                     warnings.Add(extractionNote);
                                 }
-                                else if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
-                                         ext.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                                         ext.Equals(".csv", StringComparison.OrdinalIgnoreCase) ||
-                                         ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
+                                else if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase))
                                 {
                                     remainingBudgetBytes -= rawBytes.Length;
                                     contentBase64 = Convert.ToBase64String(rawBytes);

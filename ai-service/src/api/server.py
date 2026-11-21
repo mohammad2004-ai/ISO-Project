@@ -5,21 +5,31 @@ without direct subprocess/script hacks. All AI outputs remain advisory drafts
 subject to Quality Manager / Auditor review.
 """
 import argparse
+import asyncio
 import base64
 import binascii
-from contextlib import contextmanager
+from collections import deque
+import concurrent.futures
+from contextlib import asynccontextmanager, contextmanager, suppress
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 import hashlib
 import hmac
+import io
+import math
 import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple, TypeVar
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+import httpx
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field, field_validator
 import uvicorn
@@ -36,7 +46,14 @@ from src.agents.audit_graph import close_checkpointer, create_sqlite_checkpointe
 from src.agents.inference.local_engine import LocalInferenceEngine
 from src.agents.orchestrator import LeadOrchestratorAgent
 from src.agents.protocols import AgentRole, AgentStatus, AgentTraceEntry, CriticVerdict
-from src.core.exceptions import IngestionError, OfficeLockFileIgnoredError
+from src.core.cancellation import AnalysisCancelledError, CancellationContext
+from src.core.exceptions import (
+    DocumentIdentityConflictError,
+    ExtractionLimitExceededError,
+    IngestionError,
+    OfficeLockFileIgnoredError,
+)
+from src.core.extraction_limits import ExtractionLimits
 from src.core.models import (
     ApplicableCriterion,
     AuditFinding,
@@ -56,10 +73,96 @@ from src.core.state_types import (
 )
 from src.ingestion.docx_parser import parse_docx_file
 from src.ingestion.pdf_parser import parse_pdf_file
+from src.registry.loader import DeclarativeRegistry, freeze_applicability_rules
 from src.storage.database import DatabaseManager
 from src.storage.repository import AuditRepository
 
-_MAX_EVIDENCE_PAYLOAD_BYTES = 25 * 1024 * 1024
+_MAX_EVIDENCE_PAYLOAD_BYTES = 15 * 1024 * 1024
+_MAX_CUMULATIVE_EVIDENCE_BYTES = 30 * 1024 * 1024
+
+
+class _RequestBodyTooLarge(Exception):
+    """Internal signal raised when an incoming ASGI request exceeds its byte budget."""
+
+
+class RequestBodyLimitMiddleware:
+    """Enforces a hard request-body ceiling before FastAPI/Pydantic buffers JSON."""
+
+    def __init__(self, app, max_body_bytes: int):
+        self.app = app
+        self.max_body_bytes = int(max_body_bytes)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = scope.get("headers", [])
+        for name, value in headers:
+            if name.lower() == b"content-length":
+                try:
+                    declared_length = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if declared_length > self.max_body_bytes:
+                    body = b'{"detail":"Request body exceeds configured size limit."}'
+                    await send({
+                        "type": "http.response.start",
+                        "status": 413,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode("ascii")),
+                        ],
+                    })
+                    await send({"type": "http.response.body", "body": body})
+                    return
+
+        received_bytes = 0
+        response_started = False
+
+        async def limited_receive():
+            nonlocal received_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                received_bytes += len(message.get("body", b""))
+                if received_bytes > self.max_body_bytes:
+                    raise _RequestBodyTooLarge()
+            return message
+
+        async def tracked_send(message):
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _RequestBodyTooLarge:
+            if response_started:
+                # The request exceeded its limit after a response had begun; do not
+                # attempt to emit a second invalid ASGI response.
+                return
+            body = b'{"detail":"Request body exceeds configured size limit."}'
+            await send({
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+
+
+def _estimated_base64_decoded_size(value: str) -> int:
+    """Estimates decoded size without allocating the decoded evidence buffer."""
+    length = len(value)
+    if length % 4:
+        return (length * 3) // 4 + 3
+    padding = 2 if value.endswith("==") else 1 if value.endswith("=") else 0
+    return max(0, (length // 4) * 3 - padding)
+
+
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _ZERO_SHA256 = "0" * 64
 
@@ -267,17 +370,142 @@ class ReadinessResponse(BaseModel):
     error_message: Optional[str] = None
 
 
-_TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log"}
+_TEXT_EXTENSIONS = {".txt"}
+_DISALLOWED_ARCHIVE_EXTENSIONS = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
+_DISALLOWED_ARCHIVE_MIMES = (
+    "application/zip",
+    "application/x-zip",
+    "application/x-rar",
+    "application/vnd.rar",
+    "application/x-7z",
+    "application/x-tar",
+    "application/gzip",
+    "application/x-gzip",
+    "application/x-bzip2",
+    "application/x-xz",
+)
+
+
+def _detect_disallowed_archive(raw_bytes: bytes, ext: str, mime: str) -> Optional[str]:
+    """Detects standalone archive formats via extension, MIME, or magic signature."""
+    if ext in _DISALLOWED_ARCHIVE_EXTENSIONS or any(tok in mime for tok in _DISALLOWED_ARCHIVE_MIMES):
+        return f"Standalone archive format ({ext or mime or 'archive'}) is not permitted as evidence."
+    if raw_bytes.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")):
+        return "Disguised RAR archive is not permitted as evidence."
+    if raw_bytes.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "Disguised 7Z archive is not permitted as evidence."
+    if raw_bytes.startswith(b"\x1f\x8b"):
+        return "Disguised GZIP archive is not permitted as evidence."
+    if raw_bytes.startswith(b"BZh"):
+        return "Disguised BZIP2 archive is not permitted as evidence."
+    if raw_bytes.startswith(b"\xfd7zXZ\x00"):
+        return "Disguised XZ archive is not permitted as evidence."
+    if len(raw_bytes) > 262 and raw_bytes[257:262] == b"ustar":
+        return "Disguised TAR archive is not permitted as evidence."
+    return None
+
+
+def _extract_text_locators_stream(
+    raw_bytes: bytes,
+    *,
+    document_id: str,
+    safe_name: str,
+    file_hash: str,
+    limits: ExtractionLimits,
+    cancellation: Optional[CancellationContext],
+) -> List[SourceLocator]:
+    """Incrementally extracts SourceLocators from UTF-8 text bytes without unbounded splitlines()."""
+    locators: List[SourceLocator] = []
+    total_chars = 0
+    wrapper = io.TextIOWrapper(io.BytesIO(raw_bytes), encoding="utf-8", errors="replace", newline=None)
+    try:
+        for p_idx, line in enumerate(wrapper, start=1):
+            if cancellation is not None and p_idx % 500 == 1:
+                cancellation.raise_if_cancelled()
+            if p_idx > limits.max_text_lines:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_TEXT_LINES",
+                    f"Text file '{safe_name}' exceeds line limit ({limits.max_text_lines}).",
+                    limit_name="MAX_TEXT_LINES_PER_DOCUMENT",
+                    observed_value=p_idx,
+                    max_allowed=limits.max_text_lines,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if len(stripped) > limits.max_locator_chars:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_LOCATOR_CHARS",
+                    f"Text file '{safe_name}' line length ({len(stripped)} chars) exceeds limit ({limits.max_locator_chars}).",
+                    limit_name="MAX_LOCATOR_CHARS",
+                    observed_value=len(stripped),
+                    max_allowed=limits.max_locator_chars,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            if total_chars + len(stripped) > limits.max_extracted_chars_per_doc:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_DOCUMENT_CHARS",
+                    f"Text file '{safe_name}' extracted characters exceed limit ({limits.max_extracted_chars_per_doc}).",
+                    limit_name="MAX_EXTRACTED_CHARS_PER_DOCUMENT",
+                    observed_value=total_chars + len(stripped),
+                    max_allowed=limits.max_extracted_chars_per_doc,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            if len(locators) + 1 > limits.max_locators_per_doc:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_DOCUMENT_LOCATORS",
+                    f"Text file '{safe_name}' locator count exceeds limit ({limits.max_locators_per_doc}).",
+                    limit_name="MAX_LOCATORS_PER_DOCUMENT",
+                    observed_value=len(locators) + 1,
+                    max_allowed=limits.max_locators_per_doc,
+                    document_id=document_id,
+                    filename=safe_name,
+                )
+            locators.append(
+                SourceLocator(
+                    document_id=document_id,
+                    original_filename=safe_name,
+                    file_hash_sha256=file_hash,
+                    page_number=1,
+                    paragraph_index=p_idx,
+                    verbatim_text=stripped,
+                    normalized_text=normalize_arabic_for_search(stripped),
+                )
+            )
+            total_chars += len(stripped)
+    finally:
+        wrapper.detach()
+    return locators
 
 
 def _decode_and_extract_evidence_bytes(
     session_id: str,
     ev: EvidenceInputPayload,
     max_payload_bytes: int,
+    cancellation: Optional[CancellationContext] = None,
+    limits: Optional[ExtractionLimits] = None,
 ) -> tuple[DossierDocument, List[SourceLocator], List[str]]:
     """Decodes base64 evidence bytes safely, verifies SHA-256, and extracts locators."""
+    if cancellation is not None:
+        cancellation.raise_if_cancelled()
+    active_limits = limits or ExtractionLimits(max_payload_bytes=max_payload_bytes)
+    if active_limits.max_payload_bytes != max_payload_bytes:
+        active_limits = ExtractionLimits(
+            **{**active_limits.__dict__, "max_payload_bytes": max_payload_bytes}
+        )
+    encoded_content = ev.content_base64 or ""
+    maximum_encoded_chars = 4 * ((max_payload_bytes + 2) // 3)
+    if len(encoded_content) > maximum_encoded_chars:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Evidence '{ev.original_filename}' exceeds maximum payload size ({max_payload_bytes} bytes).",
+        )
     try:
-        raw_bytes = base64.b64decode(ev.content_base64 or "", validate=True)
+        raw_bytes = base64.b64decode(encoded_content, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(
             status_code=422,
@@ -316,6 +544,9 @@ def _decode_and_extract_evidence_bytes(
     elif not ext and "wordprocessingml" in mime:
         ext = ".docx"
         safe_name = f"{safe_name}.docx"
+    elif not ext and mime.startswith("text/plain"):
+        ext = ".txt"
+        safe_name = f"{safe_name}.txt"
 
     doc_type = ext.lstrip(".").upper()[:10] if ext else "BIN"
     if not raw_bytes:
@@ -331,7 +562,28 @@ def _decode_and_extract_evidence_bytes(
                 file_size_bytes=0,
                 file_hash_sha256=actual_sha,
                 intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-                ocr_status_message="Empty file payload (0 bytes).",
+                ocr_status_message="[EXTRACTION_EMPTY_FILE] Empty file payload (0 bytes).",
+                document_role=ev.document_role,
+            ),
+            [],
+            warnings,
+        )
+
+    archive_err = _detect_disallowed_archive(raw_bytes, ext, mime)
+    if archive_err is not None:
+        warnings.append(f"تم رفض الأرشيف '{safe_name}': {archive_err}")
+        return (
+            DossierDocument(
+                document_id=ev.document_id,
+                session_id=session_id,
+                file_path=f"api-evidence/{safe_name}",
+                relative_path=safe_name,
+                original_filename=safe_name,
+                file_type=doc_type,
+                file_size_bytes=len(raw_bytes),
+                file_hash_sha256=actual_sha,
+                intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                ocr_status_message=f"[EXTRACTION_UNSUPPORTED_ARCHIVE] {archive_err}",
                 document_role=ev.document_role,
             ),
             [],
@@ -343,11 +595,37 @@ def _decode_and_extract_evidence_bytes(
         tmp_path.write_bytes(raw_bytes)
 
         if ext == ".pdf" or "application/pdf" in mime:
+            if not raw_bytes[:1024].lstrip().startswith(b"%PDF-"):
+                msg = f"File '{safe_name}' does not start with a valid PDF header (%PDF-)."
+                warnings.append(f"تعذر تحليل ملف PDF '{safe_name}': {msg}")
+                return (
+                    DossierDocument(
+                        document_id=ev.document_id,
+                        session_id=session_id,
+                        file_path=f"api-evidence/{safe_name}",
+                        relative_path=safe_name,
+                        original_filename=safe_name,
+                        file_type="PDF",
+                        file_size_bytes=len(raw_bytes),
+                        file_hash_sha256=actual_sha,
+                        intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                        ocr_status_message=f"[EXTRACTION_FORMAT_MISMATCH] {msg}",
+                        document_role=ev.document_role,
+                    ),
+                    [],
+                    warnings,
+                )
             try:
                 locators, page_count, total_blocks, _, intake_status, rationale = parse_pdf_file(
                     tmp_path,
                     document_id=ev.document_id,
+                    cancellation=cancellation,
+                    limits=active_limits,
                 )
+            except AnalysisCancelledError:
+                raise
+            except ExtractionLimitExceededError:
+                raise
             except (IngestionError, Exception) as exc:
                 warnings.append(f"تعذر تحليل ملف PDF '{safe_name}': {exc}")
                 return (
@@ -361,7 +639,7 @@ def _decode_and_extract_evidence_bytes(
                         file_size_bytes=len(raw_bytes),
                         file_hash_sha256=actual_sha,
                         intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-                        ocr_status_message=str(exc),
+                        ocr_status_message=f"[EXTRACTION_PARSE_ERROR] {exc}",
                         document_role=ev.document_role,
                     ),
                     [],
@@ -396,7 +674,13 @@ def _decode_and_extract_evidence_bytes(
                 locators, table_count, paragraph_count, _ = parse_docx_file(
                     tmp_path,
                     document_id=ev.document_id,
+                    cancellation=cancellation,
+                    limits=active_limits,
                 )
+            except AnalysisCancelledError:
+                raise
+            except ExtractionLimitExceededError:
+                raise
             except (IngestionError, OfficeLockFileIgnoredError, Exception) as exc:
                 warnings.append(f"تعذر تحليل ملف DOCX '{safe_name}': {exc}")
                 return (
@@ -410,7 +694,7 @@ def _decode_and_extract_evidence_bytes(
                         file_size_bytes=len(raw_bytes),
                         file_hash_sha256=actual_sha,
                         intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-                        ocr_status_message=str(exc),
+                        ocr_status_message=f"[EXTRACTION_PARSE_ERROR] {exc}",
                         document_role=ev.document_role,
                     ),
                     [],
@@ -437,24 +721,35 @@ def _decode_and_extract_evidence_bytes(
                 warnings,
             )
 
-        if ext in _TEXT_EXTENSIONS or mime.startswith("text/"):
-            decoded_text = raw_bytes.decode("utf-8", errors="replace")
-            locators: List[SourceLocator] = []
-            for p_idx, line in enumerate(decoded_text.splitlines(), start=1):
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                locators.append(
-                    SourceLocator(
+        if ext in _TEXT_EXTENSIONS or mime.startswith("text/plain"):
+            if raw_bytes.startswith(b"PK\x03\x04") or b"\x00" in raw_bytes:
+                msg = f"Text file '{safe_name}' contains binary or archive payload bytes."
+                warnings.append(f"تعذر تحليل الملف النصي '{safe_name}': {msg}")
+                return (
+                    DossierDocument(
                         document_id=ev.document_id,
+                        session_id=session_id,
+                        file_path=f"api-evidence/{safe_name}",
+                        relative_path=safe_name,
                         original_filename=safe_name,
+                        file_type=doc_type,
+                        file_size_bytes=len(raw_bytes),
                         file_hash_sha256=actual_sha,
-                        page_number=1,
-                        paragraph_index=p_idx,
-                        verbatim_text=stripped,
-                        normalized_text=normalize_arabic_for_search(stripped),
-                    )
+                        intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                        ocr_status_message=f"[EXTRACTION_FORMAT_MISMATCH] {msg}",
+                        document_role=ev.document_role,
+                    ),
+                    [],
+                    warnings,
                 )
+            locators = _extract_text_locators_stream(
+                raw_bytes,
+                document_id=ev.document_id,
+                safe_name=safe_name,
+                file_hash=actual_sha,
+                limits=active_limits,
+                cancellation=cancellation,
+            )
             return (
                 DossierDocument(
                     document_id=ev.document_id,
@@ -472,7 +767,7 @@ def _decode_and_extract_evidence_bytes(
                     ),
                     page_count=1,
                     paragraph_count=len(locators),
-                    ocr_status_message=None if locators else "No readable text lines extracted.",
+                    ocr_status_message=None if locators else "[EXTRACTION_EMPTY_FILE] No readable text lines extracted.",
                     document_role=ev.document_role,
                 ),
                 locators,
@@ -491,7 +786,7 @@ def _decode_and_extract_evidence_bytes(
             file_size_bytes=len(raw_bytes),
             file_hash_sha256=actual_sha,
             intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
-            ocr_status_message=f"Unsupported evidence binary format ({ext or mime or 'unknown'}).",
+            ocr_status_message=f"[EXTRACTION_UNSUPPORTED_FORMAT] Unsupported evidence binary format ({ext or mime or 'unknown'}).",
             document_role=ev.document_role,
         ),
         [],
@@ -499,28 +794,253 @@ def _decode_and_extract_evidence_bytes(
     )
 
 
+def _validate_request_collection_limits(
+    *,
+    item_count: int,
+    evidence_count: int,
+    config: Settings,
+) -> None:
+    if item_count > config.MAX_ITEMS_PER_REQUEST:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Request contains {item_count} checklist items; maximum is {config.MAX_ITEMS_PER_REQUEST}.",
+        )
+    if evidence_count > config.MAX_EVIDENCES_PER_REQUEST:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Request contains {evidence_count} evidence entries; maximum is {config.MAX_EVIDENCES_PER_REQUEST}.",
+        )
+
+
 def _build_manifest_and_locators(
     session_id: str,
     evidences: List[EvidenceInputPayload],
     max_payload_bytes: int = _MAX_EVIDENCE_PAYLOAD_BYTES,
+    max_cumulative_bytes: int = _MAX_CUMULATIVE_EVIDENCE_BYTES,
+    cancellation: Optional[CancellationContext] = None,
+    limits: Optional[ExtractionLimits] = None,
+    fail_on_extraction_limit: bool = False,
 ) -> tuple[DossierManifest, List[SourceLocator], List[str], List[str]]:
+    active_limits = limits or ExtractionLimits(max_payload_bytes=max_payload_bytes)
+    if active_limits.max_payload_bytes != max_payload_bytes:
+        active_limits = ExtractionLimits(
+            **{**active_limits.__dict__, "max_payload_bytes": max_payload_bytes}
+        )
+
     docs: Dict[str, DossierDocument] = {}
+    doc_identity: Dict[str, tuple[str, str, DocumentRole, str]] = {}
+    failed_doc_ids: set[str] = set()
+    total_evidence_bytes = 0
     locators: List[SourceLocator] = []
+    total_request_chars = 0
+    total_request_locators = 0
     evaluated_version_ids: List[str] = []
     extraction_warnings: List[str] = []
 
+    def _purge_doc_locators(target_doc_id: str) -> None:
+        nonlocal locators, total_request_chars, total_request_locators
+        kept: List[SourceLocator] = []
+        removed_chars = 0
+        removed_count = 0
+        for existing_loc in locators:
+            if existing_loc.document_id == target_doc_id:
+                removed_chars += len(existing_loc.verbatim_text)
+                removed_count += 1
+            else:
+                kept.append(existing_loc)
+        locators = kept
+        total_request_chars = max(0, total_request_chars - removed_chars)
+        total_request_locators = max(0, total_request_locators - removed_count)
+
+    def _mark_batch_doc_failed(
+        *,
+        document_id: str,
+        filename: str,
+        file_type: str,
+        file_size_bytes: int,
+        file_hash: str,
+        role: DocumentRole,
+        reason_code: str,
+        message: str,
+    ) -> None:
+        failed_doc_ids.add(document_id)
+        _purge_doc_locators(document_id)
+        formatted = f"[{reason_code}] {message}"
+        if document_id in docs:
+            # Retain the first verified source hash; never substitute a conflicting later hash.
+            docs[document_id] = docs[document_id].model_copy(
+                update={
+                    "intake_status": IntakeExtractionStatus.EXTRACTION_FAILED,
+                    "ocr_status_message": formatted,
+                }
+            )
+        else:
+            docs[document_id] = DossierDocument(
+                document_id=document_id,
+                session_id=session_id,
+                file_path=f"api-evidence/{filename}",
+                relative_path=filename,
+                original_filename=filename,
+                file_type=file_type[:10],
+                file_size_bytes=file_size_bytes,
+                file_hash_sha256=file_hash,
+                intake_status=IntakeExtractionStatus.EXTRACTION_FAILED,
+                ocr_status_message=formatted,
+                document_role=role,
+            )
+        warn_msg = f"{filename}: {formatted}"
+        if warn_msg not in extraction_warnings:
+            extraction_warnings.append(warn_msg)
+
     for idx, ev in enumerate(evidences, start=1):
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
+        if ev.content_base64 is not None:
+            estimated_bytes = _estimated_base64_decoded_size(ev.content_base64)
+            if estimated_bytes > max_payload_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Evidence '{ev.original_filename}' exceeds maximum payload size ({max_payload_bytes} bytes).",
+                )
+            if total_evidence_bytes + estimated_bytes > max_cumulative_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Evidence payloads exceed cumulative request limit ({max_cumulative_bytes} bytes).",
+                )
+            total_evidence_bytes += estimated_bytes
+        else:
+            raw_text_bytes = len((ev.text or "").encode("utf-8"))
+            if total_evidence_bytes + raw_text_bytes > max_cumulative_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Evidence payloads exceed cumulative request limit ({max_cumulative_bytes} bytes).",
+                )
+            total_evidence_bytes += raw_text_bytes
+
         if ev.evidence_version_id and ev.evidence_version_id not in evaluated_version_ids:
             evaluated_version_ids.append(ev.evidence_version_id)
 
+        if ev.document_id in failed_doc_ids:
+            # Later duplicate entries cannot restore a failed document_id or overwrite its status.
+            continue
+
         if ev.content_base64 is not None:
-            doc, extracted_locs, warnings = _decode_and_extract_evidence_bytes(
-                session_id=session_id,
-                ev=ev,
-                max_payload_bytes=max_payload_bytes,
+            safe_name = Path(ev.original_filename or "").name or f"{ev.document_id}.bin"
+            ext_str = Path(safe_name).suffix.lstrip(".").upper()[:10] or "BIN"
+            try:
+                doc, extracted_locs, warnings = _decode_and_extract_evidence_bytes(
+                    session_id=session_id,
+                    ev=ev,
+                    max_payload_bytes=max_payload_bytes,
+                    cancellation=cancellation,
+                    limits=active_limits,
+                )
+            except ExtractionLimitExceededError as exc:
+                if fail_on_extraction_limit:
+                    raise
+                verified_sha = (ev.sha256_hash or "").strip().lower()
+                approx_size = _estimated_base64_decoded_size(ev.content_base64)
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=safe_name,
+                    file_type=ext_str,
+                    file_size_bytes=approx_size,
+                    file_hash=verified_sha if _is_valid_sha256(verified_sha) else "UNVERIFIED",
+                    role=ev.document_role,
+                    reason_code=exc.reason_code,
+                    message=str(exc),
+                )
+                continue
+
+            incoming_identity = (
+                doc.file_hash_sha256,
+                doc.original_filename,
+                ev.document_role,
+                "BINARY",
             )
+            if ev.document_id in doc_identity:
+                if incoming_identity == doc_identity[ev.document_id]:
+                    if (
+                        fail_on_extraction_limit
+                        and doc.intake_status == IntakeExtractionStatus.EXTRACTION_FAILED
+                    ):
+                        raise IngestionError(doc.ocr_status_message or "Evidence extraction failed.")
+                    continue
+                conflict_err = DocumentIdentityConflictError(
+                    (
+                        f"Document ID '{ev.document_id}' received conflicting content or metadata "
+                        f"for '{doc.original_filename}'."
+                    ),
+                    document_id=ev.document_id,
+                    filename=doc.original_filename,
+                )
+                if fail_on_extraction_limit:
+                    raise conflict_err
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=docs[ev.document_id].original_filename,
+                    file_type=Path(docs[ev.document_id].original_filename).suffix.lstrip(".").upper()[:10] or "BIN",
+                    file_size_bytes=docs[ev.document_id].file_size_bytes,
+                    file_hash=docs[ev.document_id].file_hash_sha256,
+                    role=ev.document_role,
+                    reason_code=conflict_err.reason_code,
+                    message=str(conflict_err),
+                )
+                continue
+
+            if doc.intake_status == IntakeExtractionStatus.EXTRACTION_FAILED:
+                if fail_on_extraction_limit:
+                    raise IngestionError(
+                        doc.ocr_status_message or f"Failed to extract evidence '{doc.original_filename}'."
+                    )
+                failed_doc_ids.add(ev.document_id)
+                docs[ev.document_id] = doc
+                extraction_warnings.extend(warnings)
+                continue
+
+            doc_chars = sum(len(l.verbatim_text) for l in extracted_locs)
+            doc_locs_count = len(extracted_locs)
+            try:
+                if total_request_chars + doc_chars > active_limits.max_request_extracted_chars:
+                    raise ExtractionLimitExceededError(
+                        "EXTRACTION_LIMIT_REQUEST_CHARS",
+                        f"Request extracted characters exceed aggregate limit ({active_limits.max_request_extracted_chars}).",
+                        limit_name="MAX_REQUEST_EXTRACTED_CHARS",
+                        observed_value=total_request_chars + doc_chars,
+                        max_allowed=active_limits.max_request_extracted_chars,
+                        document_id=ev.document_id,
+                        filename=doc.original_filename,
+                    )
+                if total_request_locators + doc_locs_count > active_limits.max_request_locators:
+                    raise ExtractionLimitExceededError(
+                        "EXTRACTION_LIMIT_REQUEST_LOCATORS",
+                        f"Request locator count exceeds aggregate limit ({active_limits.max_request_locators}).",
+                        limit_name="MAX_REQUEST_LOCATORS",
+                        observed_value=total_request_locators + doc_locs_count,
+                        max_allowed=active_limits.max_request_locators,
+                        document_id=ev.document_id,
+                        filename=doc.original_filename,
+                    )
+            except ExtractionLimitExceededError as exc:
+                if fail_on_extraction_limit:
+                    raise
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=doc.original_filename,
+                    file_type=ext_str,
+                    file_size_bytes=doc.file_size_bytes,
+                    file_hash=doc.file_hash_sha256,
+                    role=ev.document_role,
+                    reason_code=exc.reason_code,
+                    message=str(exc),
+                )
+                continue
+
+            doc_identity[ev.document_id] = incoming_identity
             docs[ev.document_id] = doc
             locators.extend(extracted_locs)
+            total_request_chars += doc_chars
+            total_request_locators += doc_locs_count
             extraction_warnings.extend(warnings)
             if ev.source_extraction_note:
                 note_msg = f"{ev.original_filename}: {ev.source_extraction_note}"
@@ -536,6 +1056,25 @@ def _build_manifest_and_locators(
             if not _is_valid_sha256(provenance_sha):
                 provenance_sha = "UNVERIFIED"
             note_text = ev.source_extraction_note or "Metadata-only provenance record; no extractable evidence content."
+            if ev.document_id in doc_identity:
+                conflict_err = DocumentIdentityConflictError(
+                    f"Document ID '{ev.document_id}' conflicts with previously registered content entry.",
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+                if fail_on_extraction_limit:
+                    raise conflict_err
+                _mark_batch_doc_failed(
+                    document_id=ev.document_id,
+                    filename=docs[ev.document_id].original_filename,
+                    file_type=Path(docs[ev.document_id].original_filename).suffix.lstrip(".").upper()[:10] or "BIN",
+                    file_size_bytes=docs[ev.document_id].file_size_bytes,
+                    file_hash=docs[ev.document_id].file_hash_sha256,
+                    role=ev.document_role,
+                    reason_code=conflict_err.reason_code,
+                    message=str(conflict_err),
+                )
+                continue
             extraction_warnings.append(f"{ev.original_filename}: {note_text}")
             if ev.document_id not in docs:
                 docs[ev.document_id] = DossierDocument(
@@ -570,21 +1109,120 @@ def _build_manifest_and_locators(
             )
 
         file_hash = expected_sha
-        if ev.document_id not in docs:
-            ext = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "TXT"
-            docs[ev.document_id] = DossierDocument(
+        incoming_identity = (
+            file_hash,
+            ev.original_filename,
+            ev.document_role,
+            "TEXT",
+        )
+        if ev.document_id in doc_identity:
+            if incoming_identity == doc_identity[ev.document_id]:
+                # Idempotent duplicate entry with matching identity and hash.
+                continue
+            conflict_err = DocumentIdentityConflictError(
+                f"Document ID '{ev.document_id}' conflicts with previously registered content or metadata.",
                 document_id=ev.document_id,
-                session_id=session_id,
-                file_path=f"api-evidence/{ev.original_filename}",
-                relative_path=ev.original_filename,
-                original_filename=ev.original_filename,
-                file_type=ext[:10],
-                file_size_bytes=max(1, len(clean_text.encode("utf-8"))),
-                file_hash_sha256=file_hash,
-                intake_status=IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED,
-                document_role=ev.document_role,
+                filename=ev.original_filename,
             )
+            if fail_on_extraction_limit:
+                raise conflict_err
+            _mark_batch_doc_failed(
+                document_id=ev.document_id,
+                filename=docs[ev.document_id].original_filename,
+                file_type=Path(docs[ev.document_id].original_filename).suffix.lstrip(".").upper()[:10] or "TXT",
+                file_size_bytes=docs[ev.document_id].file_size_bytes,
+                file_hash=docs[ev.document_id].file_hash_sha256,
+                role=ev.document_role,
+                reason_code=conflict_err.reason_code,
+                message=str(conflict_err),
+            )
+            continue
 
+        ext_label = ev.original_filename.rsplit(".", 1)[-1].upper() if "." in ev.original_filename else "TXT"
+        byte_len = max(1, len(clean_text.encode("utf-8")))
+        try:
+            line_count = 0
+            for line_count, _line in enumerate(io.StringIO(clean_text, newline=None), start=1):
+                if line_count > active_limits.max_text_lines:
+                    raise ExtractionLimitExceededError(
+                        "EXTRACTION_LIMIT_TEXT_LINES",
+                        f"Text evidence '{ev.original_filename}' exceeds line limit ({active_limits.max_text_lines}).",
+                        limit_name="MAX_TEXT_LINES_PER_DOCUMENT",
+                        observed_value=line_count,
+                        max_allowed=active_limits.max_text_lines,
+                        document_id=ev.document_id,
+                        filename=ev.original_filename,
+                    )
+            if len(clean_text) > active_limits.max_locator_chars:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_LOCATOR_CHARS",
+                    f"Text evidence '{ev.original_filename}' length ({len(clean_text)} chars) exceeds locator limit ({active_limits.max_locator_chars}).",
+                    limit_name="MAX_LOCATOR_CHARS",
+                    observed_value=len(clean_text),
+                    max_allowed=active_limits.max_locator_chars,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+            if len(clean_text) > active_limits.max_extracted_chars_per_doc:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_DOCUMENT_CHARS",
+                    f"Text evidence '{ev.original_filename}' exceeds per-document character limit ({active_limits.max_extracted_chars_per_doc}).",
+                    limit_name="MAX_EXTRACTED_CHARS_PER_DOCUMENT",
+                    observed_value=len(clean_text),
+                    max_allowed=active_limits.max_extracted_chars_per_doc,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+            if total_request_chars + len(clean_text) > active_limits.max_request_extracted_chars:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_REQUEST_CHARS",
+                    f"Request extracted characters exceed aggregate limit ({active_limits.max_request_extracted_chars}).",
+                    limit_name="MAX_REQUEST_EXTRACTED_CHARS",
+                    observed_value=total_request_chars + len(clean_text),
+                    max_allowed=active_limits.max_request_extracted_chars,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+            if total_request_locators + 1 > active_limits.max_request_locators:
+                raise ExtractionLimitExceededError(
+                    "EXTRACTION_LIMIT_REQUEST_LOCATORS",
+                    f"Request locator count exceeds aggregate limit ({active_limits.max_request_locators}).",
+                    limit_name="MAX_REQUEST_LOCATORS",
+                    observed_value=total_request_locators + 1,
+                    max_allowed=active_limits.max_request_locators,
+                    document_id=ev.document_id,
+                    filename=ev.original_filename,
+                )
+        except ExtractionLimitExceededError as exc:
+            if fail_on_extraction_limit:
+                raise
+            _mark_batch_doc_failed(
+                document_id=ev.document_id,
+                filename=ev.original_filename,
+                file_type=ext_label[:10],
+                file_size_bytes=byte_len,
+                file_hash=file_hash,
+                role=ev.document_role,
+                reason_code=exc.reason_code,
+                message=str(exc),
+            )
+            continue
+
+        doc_identity[ev.document_id] = incoming_identity
+        docs[ev.document_id] = DossierDocument(
+            document_id=ev.document_id,
+            session_id=session_id,
+            file_path=f"api-evidence/{ev.original_filename}",
+            relative_path=ev.original_filename,
+            original_filename=ev.original_filename,
+            file_type=ext_label[:10],
+            file_size_bytes=byte_len,
+            file_hash_sha256=file_hash,
+            intake_status=IntakeExtractionStatus.SUBMITTED_AND_EXTRACTED,
+            document_role=ev.document_role,
+        )
+
+        # Preserve single-SourceLocator granularity for direct ev.text entries.
         locators.append(
             SourceLocator(
                 document_id=ev.document_id,
@@ -596,6 +1234,8 @@ def _build_manifest_and_locators(
                 normalized_text=normalize_arabic_for_search(clean_text),
             )
         )
+        total_request_chars += len(clean_text)
+        total_request_locators += 1
 
     doc_list = list(docs.values())
     manifest_seed = "|".join(sorted(f"{d.document_id}:{d.file_hash_sha256}" for d in doc_list))
@@ -725,14 +1365,12 @@ def _aggregate_epistemic(findings: List[AuditFinding]) -> EpistemicBreakdown:
     )
 
 
-def _ensure_session_persisted(
-    repository: AuditRepository,
+def _build_session_record(
     session_id: str,
     entity_code: str,
     manifest: DossierManifest,
-    locators: List[SourceLocator],
-) -> None:
-    session = AuditSession(
+) -> AuditSession:
+    return AuditSession(
         session_id=session_id,
         entity_id=entity_code,
         checklist_id="ZU-CHK-ADMIN-2026",
@@ -742,11 +1380,441 @@ def _ensure_session_persisted(
         dossier_manifest_id=manifest.manifest_id,
         status="IN_REVIEW",
     )
+
+
+def _cleanup_cancelled_or_failed_checkpoints(
+    checkpointer: Any,
+    thread_ids: List[str],
+    cancel_ctx: CancellationContext,
+) -> None:
+    """Logically deletes checkpoints/writes for request-owned thread IDs without altering cancel_ctx.state."""
+    if not thread_ids or checkpointer is None or not hasattr(checkpointer, "delete_thread"):
+        cancel_ctx.record_cleanup(True, [])
+        return
+    errors: List[str] = []
+    for tid in thread_ids:
+        try:
+            checkpointer.delete_thread(tid)
+        except Exception as exc:
+            err = f"thread={tid}: {exc}"
+            errors.append(err)
+            logger.warning(f"[FastAPI:Cleanup] Failed to delete checkpoints ({err})")
+    cancel_ctx.record_cleanup(len(errors) == 0, errors)
+
+
+def _ensure_session_persisted(
+    repository: AuditRepository,
+    session_id: str,
+    entity_code: str,
+    manifest: DossierManifest,
+    locators: List[SourceLocator],
+) -> None:
+    session = _build_session_record(session_id, entity_code, manifest)
     repository.save_audit_session(session)
     repository.save_dossier_manifest(manifest, locators)
 
 
 SERVICE_TOKEN_HEADER = "X-ZU-AI-Service-Token"
+
+_T = TypeVar("_T")
+
+
+class ClientManagerState(str, Enum):
+    """Explicit lifecycle state for per-lifespan shared HTTP client ownership."""
+
+    NOT_INITIALIZED = "NOT_INITIALIZED"
+    ACTIVE = "ACTIVE"
+    CLOSING = "CLOSING"
+    CLOSED = "CLOSED"
+
+
+class HttpClientLease:
+    """Thread-safe, idempotent HTTP client lease bound to one manager generation."""
+
+    def __init__(self, manager: "_HttpClientLeaseManager", client: httpx.Client) -> None:
+        self._manager = manager
+        self.client = client
+        self._lock = threading.Lock()
+        self._released = False
+
+    def release(self) -> None:
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._manager._release_lease()
+
+
+@dataclass(frozen=True)
+class LeaseAcquisition:
+    """Outcome of requesting a shared HTTP client lease."""
+
+    state: ClientManagerState
+    lease: Optional[HttpClientLease]
+
+
+class _HttpClientLeaseManager:
+    """Owns one shared httpx.Client across a single FastAPI lifespan generation."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self._client: Optional[httpx.Client] = client
+        self._state: ClientManagerState = ClientManagerState.ACTIVE
+        self._active_leases: int = 0
+        self._lock = threading.Lock()
+
+    @property
+    def state(self) -> ClientManagerState:
+        with self._lock:
+            return self._state
+
+    @property
+    def active_leases(self) -> int:
+        with self._lock:
+            return self._active_leases
+
+    def try_acquire_lease(self) -> LeaseAcquisition:
+        with self._lock:
+            if self._state == ClientManagerState.ACTIVE and self._client is not None:
+                self._active_leases += 1
+                return LeaseAcquisition(
+                    state=ClientManagerState.ACTIVE,
+                    lease=HttpClientLease(self, self._client),
+                )
+            return LeaseAcquisition(state=self._state, lease=None)
+
+    def _release_lease(self) -> None:
+        client_to_close: Optional[httpx.Client] = None
+        with self._lock:
+            if self._active_leases > 0:
+                self._active_leases -= 1
+            if (
+                self._state == ClientManagerState.CLOSING
+                and self._active_leases == 0
+                and self._client is not None
+            ):
+                client_to_close = self._client
+                self._client = None
+                self._state = ClientManagerState.CLOSED
+        if client_to_close is not None:
+            client_to_close.close()
+
+    def begin_shutdown(self) -> bool:
+        """Stop granting new leases; close client immediately if idle, else defer to final release."""
+        client_to_close: Optional[httpx.Client] = None
+        closed_now = False
+        with self._lock:
+            if self._state == ClientManagerState.CLOSED or self._client is None:
+                self._state = ClientManagerState.CLOSED
+                self._client = None
+                closed_now = True
+            elif self._active_leases == 0:
+                client_to_close = self._client
+                self._client = None
+                self._state = ClientManagerState.CLOSED
+                closed_now = True
+            else:
+                self._state = ClientManagerState.CLOSING
+                closed_now = False
+        if client_to_close is not None:
+            client_to_close.close()
+        return closed_now
+
+
+def _create_shared_http_client() -> httpx.Client:
+    """Factory creating the generation-scoped shared httpx.Client instance."""
+    return httpx.Client()
+
+
+class _AnalysisPermit:
+    """Single-use active analysis permit owned by an executor submission."""
+
+    def __init__(self, controller: "_AnalysisAdmissionController"):
+        self._controller = controller
+        self._released = False
+
+    @property
+    def released(self) -> bool:
+        return self._released
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._controller._release_slot()
+
+
+class _WaitTicket:
+    """Bounded queue entry for a caller awaiting an active analysis slot."""
+
+    def __init__(self, future: "asyncio.Future[_AnalysisPermit]"):
+        self.future = future
+        self.state = "QUEUED"  # QUEUED | GRANTED | CANCELLED
+        self.permit: Optional[_AnalysisPermit] = None
+
+
+class _AnalysisAdmissionController:
+    """Bounded concurrency gate, wait queue, and executor lifecycle manager.
+
+    Permit release is bound strictly to `concurrent.futures.Future` completion
+    via `add_done_callback` -> `loop.call_soon_threadsafe(permit.release)`,
+    so HTTP route or asyncio-task cancellation never frees capacity while
+    the underlying synchronous callable is still running.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_concurrent: int,
+        max_waiting: int,
+        wait_timeout_seconds: float,
+        retry_after_seconds: int,
+        shutdown_drain_timeout_seconds: float,
+    ):
+        self._max_concurrent = max(1, int(max_concurrent))
+        self._max_waiting = max(0, int(max_waiting))
+        self._wait_timeout_seconds = max(0.0, float(wait_timeout_seconds))
+        self._retry_after_seconds = max(1, int(retry_after_seconds))
+        self._shutdown_drain_timeout_seconds = max(1.0, float(shutdown_drain_timeout_seconds))
+
+        self._active = 0
+        self._shutting_down = False
+        self._waiters: Deque[_WaitTicket] = deque()
+        self._active_contexts: Dict[str, CancellationContext] = {}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._drained_event: Optional[asyncio.Event] = None
+        self._executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=self._max_concurrent,
+            thread_name_prefix="zu-ai-analysis",
+        )
+
+    @property
+    def active_count(self) -> int:
+        return self._active
+
+    @property
+    def waiting_count(self) -> int:
+        return len(self._waiters)
+
+    @property
+    def is_shutting_down(self) -> bool:
+        return self._shutting_down
+
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        running = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = running
+            self._drained_event = asyncio.Event()
+        elif self._loop is not running:
+            # Test harnesses using multiple sequential loops on the same app instance
+            self._loop = running
+            self._drained_event = asyncio.Event()
+        return running
+
+    def _capacity_503(self, detail: str = "AI analysis service is at capacity; please retry shortly.") -> HTTPException:
+        return HTTPException(
+            status_code=503,
+            detail=detail,
+            headers={"Retry-After": str(self._retry_after_seconds)},
+        )
+
+    async def acquire(self) -> _AnalysisPermit:
+        loop = self._ensure_loop()
+        if self._shutting_down:
+            raise self._capacity_503("AI analysis service is shutting down.")
+
+        if self._active < self._max_concurrent:
+            self._active += 1
+            return _AnalysisPermit(self)
+
+        # Explicit zero-capacity check: never create an unbounded queue when max_waiting == 0
+        if self._max_waiting == 0 or len(self._waiters) >= self._max_waiting:
+            raise self._capacity_503()
+
+        ticket = _WaitTicket(loop.create_future())
+        self._waiters.append(ticket)
+
+        try:
+            permit = await asyncio.wait_for(ticket.future, timeout=self._wait_timeout_seconds)
+            return permit
+        except asyncio.TimeoutError as exc:
+            if ticket.state == "QUEUED":
+                ticket.state = "CANCELLED"
+                try:
+                    self._waiters.remove(ticket)
+                except ValueError:
+                    pass
+                raise self._capacity_503() from exc
+            if ticket.state == "GRANTED" and ticket.permit is not None:
+                ticket.permit.release()
+            raise self._capacity_503() from exc
+        except asyncio.CancelledError:
+            if ticket.state == "QUEUED":
+                ticket.state = "CANCELLED"
+                try:
+                    self._waiters.remove(ticket)
+                except ValueError:
+                    pass
+            elif ticket.state == "GRANTED" and ticket.permit is not None:
+                ticket.permit.release()
+            raise
+
+    async def run_admitted(
+        self,
+        permit: _AnalysisPermit,
+        sync_fn: Callable[[], _T],
+        *,
+        corr_id: str = "",
+        cancellation: Optional[CancellationContext] = None,
+        http_request: Optional[Request] = None,
+        disconnect_poll_interval: float = 0.25,
+        lease: Optional[HttpClientLease] = None,
+        client_manager: Optional[_HttpClientLeaseManager] = None,
+    ) -> _T:
+        loop = self._ensure_loop()
+        active_lease = lease
+        ctx_key: Optional[str] = None
+
+        def _rollback_before_submit(*, cancel_reason: Optional[str] = None) -> None:
+            if ctx_key is not None:
+                self._active_contexts.pop(ctx_key, None)
+            if cancel_reason is not None and cancellation is not None:
+                cancellation.cancel(cancel_reason)
+            if active_lease is not None:
+                active_lease.release()
+            permit.release()
+
+        if cancellation is not None:
+            ctx_key = f"{corr_id or 'ctx'}:{id(cancellation)}"
+            if self._shutting_down:
+                _rollback_before_submit(cancel_reason="server_shutdown")
+                raise self._capacity_503("AI analysis service is shutting down.")
+            self._active_contexts[ctx_key] = cancellation
+        elif self._shutting_down:
+            _rollback_before_submit()
+            raise self._capacity_503("AI analysis service is shutting down.")
+
+        if active_lease is None and client_manager is not None:
+            acq = client_manager.try_acquire_lease()
+            if acq.state in (ClientManagerState.CLOSING, ClientManagerState.CLOSED):
+                _rollback_before_submit(cancel_reason="server_shutdown")
+                raise self._capacity_503("AI analysis service is shutting down.")
+            active_lease = acq.lease
+
+        try:
+            cf_future = self._executor.submit(sync_fn)
+        except Exception:
+            _rollback_before_submit()
+            raise
+
+        def _finalize_on_loop() -> None:
+            if ctx_key is not None:
+                self._active_contexts.pop(ctx_key, None)
+            permit.release()
+
+        def _on_executor_done(_done: concurrent.futures.Future) -> None:
+            # Release HTTP client lease directly in the completing thread so deferred client
+            # cleanup never depends on the asyncio event loop remaining open.
+            if active_lease is not None:
+                active_lease.release()
+            try:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(_finalize_on_loop)
+            except RuntimeError:
+                # Owning event loop closed during final process teardown; no new work can be admitted.
+                pass
+
+        cf_future.add_done_callback(_on_executor_done)
+        async_fut = asyncio.wrap_future(cf_future, loop=loop)
+
+        monitor_task: Optional[asyncio.Task] = None
+        if cancellation is not None and (
+            http_request is not None or cancellation.deadline_monotonic is not None
+        ):
+            async def _monitor_disconnect_and_deadline() -> None:
+                while not async_fut.done():
+                    if cancellation.is_cancelled():
+                        return
+                    if http_request is not None:
+                        try:
+                            if await http_request.is_disconnected():
+                                cancellation.cancel("client_disconnected")
+                                return
+                        except Exception:
+                            pass
+                    await asyncio.sleep(disconnect_poll_interval)
+
+            monitor_task = asyncio.create_task(_monitor_disconnect_and_deadline())
+
+        try:
+            return await asyncio.shield(async_fut)
+        except asyncio.CancelledError:
+            if cancellation is not None:
+                cancellation.cancel("route_cancelled")
+            # Client disconnected or HTTP route task was cancelled; the underlying executor
+            # thread retains the permit until cf_future actually finishes.
+            logger.info(
+                f"[FastAPI corr={corr_id}] HTTP caller cancelled/disconnected while executor "
+                "analysis remains active; permit retained until worker completion."
+            )
+            async_fut.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
+            raise
+        finally:
+            if monitor_task is not None:
+                monitor_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await monitor_task
+
+    def _release_slot(self) -> None:
+        while self._waiters:
+            ticket = self._waiters.popleft()
+            if ticket.state != "QUEUED" or ticket.future.done():
+                continue
+            new_permit = _AnalysisPermit(self)
+            ticket.state = "GRANTED"
+            ticket.permit = new_permit
+            ticket.future.set_result(new_permit)
+            return
+
+        if self._active > 0:
+            self._active -= 1
+        if self._shutting_down and self._active == 0 and self._drained_event is not None:
+            self._drained_event.set()
+
+    async def shutdown(self) -> None:
+        self._ensure_loop()
+        self._shutting_down = True
+
+        while self._waiters:
+            ticket = self._waiters.popleft()
+            if ticket.state == "QUEUED":
+                ticket.state = "CANCELLED"
+                if not ticket.future.done():
+                    ticket.future.set_exception(
+                        self._capacity_503("AI analysis service is shutting down.")
+                    )
+
+        for ctx in list(self._active_contexts.values()):
+            ctx.cancel("server_shutdown")
+
+        if self._active > 0:
+            if self._drained_event is None:
+                self._drained_event = asyncio.Event()
+            try:
+                await asyncio.wait_for(
+                    self._drained_event.wait(),
+                    timeout=self._shutdown_drain_timeout_seconds,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    f"[FastAPI:Shutdown] Drain timeout ({self._shutdown_drain_timeout_seconds}s) "
+                    f"expired with {self._active} active executor analysis still running; "
+                    "not releasing active permits prematurely."
+                )
+
+        # Note: shutdown(wait=False) stops accepting new futures without blocking the ASGI
+        # event loop; Python cannot forcibly terminate an already-running OS worker thread.
+        # Uvicorn's timeout_graceful_shutdown bounds process exit before OS reclamation.
+        self._executor.shutdown(wait=False, cancel_futures=True)
 
 
 def create_app(
@@ -787,11 +1855,53 @@ def create_app(
                 detail="Unauthorized: missing or invalid internal AI service credential.",
             )
 
+    def _new_admission_controller() -> _AnalysisAdmissionController:
+        return _AnalysisAdmissionController(
+            max_concurrent=active_config.MAX_CONCURRENT_ANALYSES,
+            max_waiting=active_config.MAX_WAITING_ANALYSES,
+            wait_timeout_seconds=active_config.ADMISSION_WAIT_TIMEOUT_SECONDS,
+            retry_after_seconds=active_config.RETRY_AFTER_SECONDS,
+            shutdown_drain_timeout_seconds=active_config.SHUTDOWN_DRAIN_TIMEOUT_SECONDS,
+        )
+
+    @asynccontextmanager
+    async def _lifespan(_fastapi_app: FastAPI):
+        existing_admission = getattr(_fastapi_app.state, "admission_controller", None)
+        if existing_admission is None or existing_admission.is_shutting_down:
+            gen_admission = _new_admission_controller()
+            _fastapi_app.state.admission_controller = gen_admission
+        else:
+            gen_admission = existing_admission
+
+        gen_client = _create_shared_http_client()
+        gen_manager = _HttpClientLeaseManager(gen_client)
+        try:
+            startup_registry = DeclarativeRegistry(definitions_dir=active_config.DEFINITIONS_DIR)
+            frozen_rules = freeze_applicability_rules(startup_registry.get_applicability_rules())
+            _fastapi_app.state.applicability_rules = frozen_rules
+            _fastapi_app.state.http_client_manager = gen_manager
+        except Exception:
+            gen_manager.begin_shutdown()
+            _fastapi_app.state.applicability_rules = None
+            raise
+
+        try:
+            yield
+        finally:
+            gen_manager.begin_shutdown()
+            await gen_admission.shutdown()
+            if getattr(_fastapi_app.state, "http_client_manager", None) is gen_manager:
+                _fastapi_app.state.applicability_rules = None
+
     app = FastAPI(
         title="ZU-AuditIntel Multi-Agent API",
         version="1.0.0",
         description="Local air-gapped LangGraph multi-agent compliance analysis service for ZU-ISO-System.",
+        lifespan=_lifespan,
     )
+    app.state.admission_controller = _new_admission_controller()
+    app.state.http_client_manager = None
+    app.state.applicability_rules = None
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5000", "http://127.0.0.1:5000"],
@@ -799,16 +1909,45 @@ def create_app(
         allow_headers=["*"],
         expose_headers=["X-Correlation-ID"],
     )
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        max_body_bytes=active_config.MAX_REQUEST_BODY_BYTES,
+    )
 
-    @app.middleware("http")
-    async def _correlation_id_middleware(http_request: Request, call_next):
-        incoming = (http_request.headers.get("X-Correlation-ID") or "").strip()[:128]
-        corr_id = incoming or f"CORR-{uuid.uuid4().hex[:12]}"
-        http_request.state.correlation_id = corr_id
-        response = await call_next(http_request)
-        effective_corr = getattr(http_request.state, "correlation_id", corr_id)
-        response.headers["X-Correlation-ID"] = effective_corr
-        return response
+    class _CorrelationIdMiddleware:
+        """Pure ASGI correlation-ID middleware preserving raw receive() for disconnect polling."""
+
+        def __init__(self, asgi_app):
+            self.asgi_app = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") != "http":
+                await self.asgi_app(scope, receive, send)
+                return
+
+            incoming = ""
+            for name, value in scope.get("headers", []):
+                if name.lower() == b"x-correlation-id":
+                    incoming = value.decode("latin-1", errors="ignore").strip()[:128]
+                    break
+            corr_id = incoming or f"CORR-{uuid.uuid4().hex[:12]}"
+            scope.setdefault("state", {})["correlation_id"] = corr_id
+
+            async def _send_with_corr(message):
+                if message.get("type") == "http.response.start":
+                    effective_corr = str(scope.get("state", {}).get("correlation_id", corr_id))
+                    headers = [
+                        (k, v)
+                        for (k, v) in message.get("headers", [])
+                        if k.lower() != b"x-correlation-id"
+                    ]
+                    headers.append((b"x-correlation-id", effective_corr.encode("latin-1")))
+                    message = {**message, "headers": headers}
+                await send(message)
+
+            await self.asgi_app(scope, receive, _send_with_corr)
+
+    app.add_middleware(_CorrelationIdMiddleware)
 
     def _get_repository() -> AuditRepository:
         if repository is not None:
@@ -820,40 +1959,146 @@ def create_app(
         model_override: Optional[str] = None,
         *,
         persist_session: bool = True,
+        cancellation: Optional[CancellationContext] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
+        http_client: Optional[httpx.Client] = None,
     ) -> LeadOrchestratorAgent:
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         if not active_model or not active_model.strip():
             raise HTTPException(status_code=422, detail="model_override / LOCAL_MODEL_NAME must be non-empty.")
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
-        engine = LocalInferenceEngine(model_name=active_model.strip(), host=ollama_host)
-        repo = _get_repository() if persist_session else None
+        engine = LocalInferenceEngine(
+            model_name=active_model.strip(),
+            host=ollama_host,
+            cancellation=cancellation,
+            http_client=http_client,
+        )
         checkpointer = (
             create_sqlite_checkpointer(db_path=checkpoint_db_path)
             if persist_session
             else MemorySaver()
         )
-        return LeadOrchestratorAgent(
-            repository=repo,
-            inference_engine=engine,
-            checkpointer=checkpointer,
-            max_retries=active_config.MAX_CRITIC_RETRIES,
-            persist_traces=persist_session,
-        )
+        # Graph-level repository writes are disabled; server.py owns the final atomic bundle commit.
+        try:
+            return LeadOrchestratorAgent(
+                repository=None,
+                inference_engine=engine,
+                checkpointer=checkpointer,
+                max_retries=active_config.MAX_CRITIC_RETRIES,
+                persist_traces=False,
+                cancellation=cancellation,
+                applicability_rules=applicability_rules,
+            )
+        except BaseException:
+            close_checkpointer(checkpointer)
+            raise
 
     @contextmanager
     def _orchestrator_scope(
         model_override: Optional[str] = None,
         *,
         persist_session: bool = True,
+        cancellation: Optional[CancellationContext] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
+        http_client: Optional[httpx.Client] = None,
     ):
         orchestrator = _build_orchestrator(
             model_override,
             persist_session=persist_session,
+            cancellation=cancellation,
+            applicability_rules=applicability_rules,
+            http_client=http_client,
         )
         try:
             yield orchestrator
         finally:
             orchestrator.close()
+
+    def _probe_inference_health(
+        http_request: Request,
+        active_model: str,
+        ollama_host: str,
+    ) -> Tuple[Optional[Any], ClientManagerState]:
+        """Runs engine health check using the active lifespan HTTP lease or uninitialized fallback."""
+        manager = getattr(http_request.app.state, "http_client_manager", None)
+        if manager is None:
+            engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
+            return engine.check_health(force_refresh=True), ClientManagerState.NOT_INITIALIZED
+
+        acq = manager.try_acquire_lease()
+        if acq.state != ClientManagerState.ACTIVE or acq.lease is None:
+            return None, acq.state
+        try:
+            engine = LocalInferenceEngine(
+                model_name=active_model,
+                host=ollama_host,
+                http_client=acq.lease.client,
+            )
+            return engine.check_health(force_refresh=True), ClientManagerState.ACTIVE
+        finally:
+            acq.lease.release()
+
+    async def _submit_admitted_analysis(
+        *,
+        http_request: Request,
+        cancel_ctx: CancellationContext,
+        corr_id: str,
+        worker_factory: Callable[
+            [Optional[Sequence[Mapping[str, Any]]], Optional[httpx.Client]],
+            Callable[[], _T],
+        ],
+    ) -> _T:
+        """Captures coherent generation state in route scope, acquires permit + lease, and submits."""
+        req_admission: _AnalysisAdmissionController = http_request.app.state.admission_controller
+        req_client_manager: Optional[_HttpClientLeaseManager] = getattr(
+            http_request.app.state, "http_client_manager", None
+        )
+        req_rules_snapshot: Optional[Sequence[Mapping[str, Any]]] = getattr(
+            http_request.app.state, "applicability_rules", None
+        )
+
+        try:
+            permit = await req_admission.acquire()
+            req_lease: Optional[HttpClientLease] = None
+            handed_off = False
+            try:
+                if req_client_manager is not None:
+                    acq = req_client_manager.try_acquire_lease()
+                    if acq.state in (ClientManagerState.CLOSING, ClientManagerState.CLOSED):
+                        cancel_ctx.cancel("server_shutdown")
+                        raise req_admission._capacity_503("AI analysis service is shutting down.")
+                    req_lease = acq.lease
+                if req_admission.is_shutting_down:
+                    cancel_ctx.cancel("server_shutdown")
+                    raise req_admission._capacity_503("AI analysis service is shutting down.")
+
+                req_http_client: Optional[httpx.Client] = (
+                    req_lease.client if req_lease is not None else None
+                )
+                worker_fn = worker_factory(req_rules_snapshot, req_http_client)
+
+                handed_off = True
+                return await req_admission.run_admitted(
+                    permit,
+                    worker_fn,
+                    corr_id=corr_id,
+                    cancellation=cancel_ctx,
+                    http_request=http_request,
+                    disconnect_poll_interval=active_config.DISCONNECT_POLL_INTERVAL_SECONDS,
+                    lease=req_lease,
+                )
+            except BaseException:
+                if not handed_off:
+                    if req_lease is not None:
+                        req_lease.release()
+                    permit.release()
+                raise
+        except AnalysisCancelledError as exc:
+            status_code = 504 if exc.reason == "request_timeout" else 503
+            raise HTTPException(
+                status_code=status_code,
+                detail=f"AI analysis cancelled ({exc.reason}).",
+            ) from exc
 
     @app.get("/health", response_model=HealthResponse)
     def health_check(
@@ -877,8 +2122,22 @@ def create_app(
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         # Also honor monkeypatched settings.OLLAMA_HOST in tests or active_config override
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
-        engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
-        health = engine.check_health(force_refresh=True)
+        health, _mgr_state = _probe_inference_health(http_request, active_model, ollama_host)
+        if health is None:
+            return HealthResponse(
+                status="shutting_down",
+                correlation_id=corr_id,
+                process_healthy=True,
+                service_ready=False,
+                inference_ready=False,
+                advisory_only=True,
+                air_gapped=(active_config.ENABLE_CLOUD_API is False),
+                multi_agent_enabled=active_config.MULTI_AGENT_ENABLED,
+                configured_model=active_model,
+                ollama_host=ollama_host,
+                configuration_warnings=config_warnings,
+                error_message="AI analysis service is shutting down.",
+            )
         inference_ready = bool(health.is_connected and health.is_model_ready)
         return HealthResponse(
             status="healthy",
@@ -909,6 +2168,16 @@ def create_app(
         model_override: Optional[str] = None,
     ) -> ReadinessResponse:
         corr_id = getattr(http_request.state, "correlation_id", None)
+        manager = getattr(http_request.app.state, "http_client_manager", None)
+        if manager is not None and manager.state in (
+            ClientManagerState.CLOSING,
+            ClientManagerState.CLOSED,
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="AI analysis service is shutting down.",
+            )
+
         try:
             runtime_warnings = validate_startup_configuration(active_config, check_definitions_dir=True)
         except ConfigurationError as exc:
@@ -925,8 +2194,12 @@ def create_app(
 
         active_model = model_override or os.environ.get("ZU_LOCAL_MODEL") or active_config.LOCAL_MODEL_NAME
         ollama_host = settings.OLLAMA_HOST if config is None else active_config.OLLAMA_HOST
-        engine = LocalInferenceEngine(model_name=active_model, host=ollama_host)
-        health = engine.check_health(force_refresh=True)
+        health, _mgr_state = _probe_inference_health(http_request, active_model, ollama_host)
+        if health is None:
+            raise HTTPException(
+                status_code=503,
+                detail="AI analysis service is shutting down.",
+            )
         inference_ready = bool(health.is_connected and health.is_model_ready)
 
         if require_inference and not inference_ready:
@@ -953,7 +2226,7 @@ def create_app(
         response_model=AnalyzeItemResponse,
         dependencies=[Depends(_require_internal_service_auth)],
     )
-    def analyze_item(
+    async def analyze_item(
         request: AnalyzeItemRequest,
         http_request: Request,
         x_correlation_id: Optional[str] = Header(default=None, alias="X-Correlation-ID"),
@@ -965,61 +2238,166 @@ def create_app(
             or f"CORR-{uuid.uuid4().hex[:12]}"
         )
         http_request.state.correlation_id = corr_id
+        _validate_request_collection_limits(
+            item_count=1,
+            evidence_count=len(request.evidences),
+            config=active_config,
+        )
 
-        with _orchestrator_scope(
-            request.model_override,
-            persist_session=request.persist_session,
-        ) as orchestrator:
-            manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
-                request.session_id,
-                request.evidences,
-            )
-            criterion = _to_criterion(request.criterion)
+        cancel_ctx = CancellationContext(
+            correlation_id=corr_id,
+            session_id=request.session_id,
+            deadline_monotonic=time.monotonic() + float(active_config.ANALYSIS_REQUEST_TIMEOUT_SECONDS),
+        )
 
-            if request.persist_session:
-                _ensure_session_persisted(
-                    orchestrator.repository,
-                    request.session_id,
-                    "HEALTH_CENTER",
-                    manifest,
-                    locators,
+        extraction_limits = ExtractionLimits.from_settings(
+            active_config,
+            max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+        )
+
+        def _build_item_worker(
+            rules_snapshot: Optional[Sequence[Mapping[str, Any]]],
+            http_client: Optional[httpx.Client],
+        ) -> Callable[[], AnalyzeItemResponse]:
+            def _execute_item() -> AnalyzeItemResponse:
+                created_thread_ids: List[str] = []
+                cancel_ctx.raise_if_cancelled()
+                try:
+                    manifest, locators, _, extraction_warnings = _build_manifest_and_locators(
+                        request.session_id,
+                        request.evidences,
+                        max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                        max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                        cancellation=cancel_ctx,
+                        limits=extraction_limits,
+                        fail_on_extraction_limit=True,
+                    )
+                except ExtractionLimitExceededError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason_code": exc.reason_code,
+                            "message": str(exc),
+                            "limit_name": exc.limit_name,
+                            "observed_value": exc.observed_value,
+                            "max_allowed": exc.max_allowed,
+                            "document_id": exc.document_id,
+                            "filename": exc.filename,
+                        },
+                    ) from exc
+                except DocumentIdentityConflictError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason_code": exc.reason_code,
+                            "message": str(exc),
+                            "document_id": exc.document_id,
+                            "filename": exc.filename,
+                        },
+                    ) from exc
+                except IngestionError as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason_code": "EXTRACTION_FAILED",
+                            "message": str(exc),
+                        },
+                    ) from exc
+
+                with _orchestrator_scope(
+                    request.model_override,
+                    persist_session=request.persist_session,
+                    cancellation=cancel_ctx,
+                    applicability_rules=rules_snapshot,
+                    http_client=http_client,
+                ) as orchestrator:
+                    try:
+                        cancel_ctx.raise_if_cancelled()
+                        criterion = _to_criterion(request.criterion)
+                        tid = f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}"
+                        created_thread_ids.append(tid)
+
+                        finding, traces = orchestrator.orchestrate_item(
+                            session_id=request.session_id,
+                            criterion=criterion,
+                            dossier_manifest=manifest,
+                            all_locators=locators,
+                            thread_id=tid,
+                        )
+
+                        if not cancel_ctx.try_begin_commit():
+                            cancel_ctx.raise_if_cancelled()
+
+                        if request.persist_session:
+                            api_repo = _get_repository()
+                            session_record = _build_session_record(
+                                request.session_id,
+                                "HEALTH_CENTER",
+                                manifest,
+                            )
+                            try:
+                                api_repo.save_completed_session_bundle(
+                                    session_record,
+                                    manifest,
+                                    locators,
+                                    [finding],
+                                    traces,
+                                )
+                            except Exception:
+                                cancel_ctx.mark_failed(during_persistence=True)
+                                raise
+
+                        cancel_ctx.mark_committed(persisted=request.persist_session)
+                    except AnalysisCancelledError:
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
+                    except Exception:
+                        cancel_ctx.mark_failed(during_persistence=False)
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
+
+                epistemic_summary = _aggregate_epistemic([finding])
+                trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+                    traces,
+                    epistemic_summary.agent_errors,
+                )
+                logger.info(
+                    f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
+                    f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
+                )
+                return AnalyzeItemResponse(
+                    session_id=request.session_id,
+                    correlation_id=corr_id,
+                    advisory_only=True,
+                    degraded_mode=degraded,
+                    used_llm_inference=used_llm,
+                    execution_status=exec_status,
+                    used_model_names=used_models,
+                    finding=finding,
+                    epistemic_summary=epistemic_summary,
+                    agent_errors_count=len(epistemic_summary.agent_errors),
+                    agent_errors=epistemic_summary.agent_errors,
+                    extraction_warnings=extraction_warnings,
+                    traces=trace_dtos,
                 )
 
-            finding, traces = orchestrator.orchestrate_item(
-                session_id=request.session_id,
-                criterion=criterion,
-                dossier_manifest=manifest,
-                all_locators=locators,
-                thread_id=f"{request.session_id}_{criterion.criterion_id}_{uuid.uuid4().hex[:6]}",
-            )
+            return _execute_item
 
-            if request.persist_session:
-                orchestrator.repository.save_audit_findings([finding])
-                orchestrator.repository.save_agent_traces(traces)
-
-        epistemic_summary = _aggregate_epistemic([finding])
-        trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
-            traces,
-            epistemic_summary.agent_errors,
-        )
-        logger.info(
-            f"[FastAPI corr={corr_id}] Completed analyze-item session={request.session_id} "
-            f"status={exec_status} used_llm={used_llm} warnings={len(extraction_warnings)}"
-        )
-        return AnalyzeItemResponse(
-            session_id=request.session_id,
-            correlation_id=corr_id,
-            advisory_only=True,
-            degraded_mode=degraded,
-            used_llm_inference=used_llm,
-            execution_status=exec_status,
-            used_model_names=used_models,
-            finding=finding,
-            epistemic_summary=epistemic_summary,
-            agent_errors_count=len(epistemic_summary.agent_errors),
-            agent_errors=epistemic_summary.agent_errors,
-            extraction_warnings=extraction_warnings,
-            traces=trace_dtos,
+        return await _submit_admitted_analysis(
+            http_request=http_request,
+            cancel_ctx=cancel_ctx,
+            corr_id=corr_id,
+            worker_factory=_build_item_worker,
         )
 
     @app.post(
@@ -1027,7 +2405,7 @@ def create_app(
         response_model=AnalyzeAuditResponse,
         dependencies=[Depends(_require_internal_service_auth)],
     )
-    def analyze_audit(
+    async def analyze_audit(
         request: AnalyzeAuditRequest,
         http_request: Request,
         x_correlation_id: Optional[str] = Header(default=None, alias="X-Correlation-ID"),
@@ -1039,123 +2417,198 @@ def create_app(
             or f"CORR-{uuid.uuid4().hex[:12]}"
         )
         http_request.state.correlation_id = corr_id
+        _validate_request_collection_limits(
+            item_count=len(request.items),
+            evidence_count=len(request.evidences),
+            config=active_config,
+        )
 
         if not request.items:
             raise HTTPException(status_code=422, detail="At least one checklist item is required.")
 
-        with _orchestrator_scope(
-            request.model_override,
-            persist_session=request.persist_session,
-        ) as orchestrator:
-            manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
-                request.session_id,
-                request.evidences,
-            )
-            for ev_ver in request.evidence_version_ids:
-                if ev_ver and ev_ver not in evaluated_version_ids:
-                    evaluated_version_ids.append(ev_ver)
+        cancel_ctx = CancellationContext(
+            correlation_id=corr_id,
+            session_id=request.session_id,
+            deadline_monotonic=time.monotonic() + float(active_config.ANALYSIS_REQUEST_TIMEOUT_SECONDS),
+        )
 
-            if request.persist_session:
-                _ensure_session_persisted(
-                    orchestrator.repository,
+        extraction_limits = ExtractionLimits.from_settings(
+            active_config,
+            max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+        )
+
+        def _build_audit_worker(
+            rules_snapshot: Optional[Sequence[Mapping[str, Any]]],
+            http_client: Optional[httpx.Client],
+        ) -> Callable[[], AnalyzeAuditResponse]:
+            def _execute_audit() -> AnalyzeAuditResponse:
+                created_thread_ids: List[str] = []
+                cancel_ctx.raise_if_cancelled()
+                manifest, locators, evaluated_version_ids, extraction_warnings = _build_manifest_and_locators(
                     request.session_id,
-                    request.entity_code,
-                    manifest,
-                    locators,
+                    request.evidences,
+                    max_payload_bytes=active_config.MAX_EVIDENCE_PAYLOAD_BYTES,
+                    max_cumulative_bytes=active_config.MAX_CUMULATIVE_EVIDENCE_BYTES,
+                    cancellation=cancel_ctx,
+                    limits=extraction_limits,
+                    fail_on_extraction_limit=False,
+                )
+                with _orchestrator_scope(
+                    request.model_override,
+                    persist_session=request.persist_session,
+                    cancellation=cancel_ctx,
+                    applicability_rules=rules_snapshot,
+                    http_client=http_client,
+                ) as orchestrator:
+                    try:
+                        cancel_ctx.raise_if_cancelled()
+                        for ev_ver in request.evidence_version_ids:
+                            if ev_ver and ev_ver not in evaluated_version_ids:
+                                evaluated_version_ids.append(ev_ver)
+
+                        findings: List[AuditFinding] = []
+                        all_traces: List[AgentTraceEntry] = []
+                        batch_run_id = uuid.uuid4().hex[:6]
+
+                        for item in request.items:
+                            cancel_ctx.raise_if_cancelled()
+                            criterion = _to_criterion(item)
+                            tid = f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}"
+                            created_thread_ids.append(tid)
+                            try:
+                                finding, item_traces = orchestrator.orchestrate_item(
+                                    session_id=request.session_id,
+                                    criterion=criterion,
+                                    dossier_manifest=manifest,
+                                    all_locators=locators,
+                                    thread_id=tid,
+                                )
+                                findings.append(finding)
+                                all_traces.extend(item_traces)
+                            except AnalysisCancelledError:
+                                raise
+                            except Exception as exc:
+                                err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
+                                logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
+                                all_traces.append(
+                                    AgentTraceEntry(
+                                        session_id=request.session_id,
+                                        criterion_id=criterion.criterion_id,
+                                        agent_role=AgentRole.LEAD_ORCHESTRATOR,
+                                        status=AgentStatus.ERROR,
+                                        model_name="AGENT_ERROR_GUARD",
+                                        execution_time_ms=0.0,
+                                        input_summary=f"Criterion: {criterion.item_code}",
+                                        output_summary=err_msg[:300],
+                                        critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
+                                        critic_notes=err_msg,
+                                    )
+                                )
+                                findings.append(
+                                    AuditFinding(
+                                        finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
+                                        session_id=request.session_id,
+                                        criterion_id=criterion.criterion_id,
+                                        item_code=criterion.item_code,
+                                        criteria_text=criterion.criteria_text_verbatim,
+                                        clause_reference=criterion.clause_reference,
+                                        conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
+                                        summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
+                                        review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
+                                        advisory_only=True,
+                                        epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
+                                    )
+                                )
+
+                        if not cancel_ctx.try_begin_commit():
+                            cancel_ctx.raise_if_cancelled()
+
+                        if request.persist_session:
+                            api_repo = _get_repository()
+                            session_record = _build_session_record(
+                                request.session_id,
+                                request.entity_code,
+                                manifest,
+                            )
+                            try:
+                                api_repo.save_completed_session_bundle(
+                                    session_record,
+                                    manifest,
+                                    locators,
+                                    findings,
+                                    all_traces,
+                                )
+                            except Exception:
+                                cancel_ctx.mark_failed(during_persistence=True)
+                                raise
+
+                        cancel_ctx.mark_committed(persisted=request.persist_session)
+                    except AnalysisCancelledError:
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
+                    except Exception:
+                        cancel_ctx.mark_failed(during_persistence=False)
+                        if request.persist_session:
+                            _cleanup_cancelled_or_failed_checkpoints(
+                                orchestrator.checkpointer,
+                                created_thread_ids,
+                                cancel_ctx,
+                            )
+                        raise
+
+                summary_counts: Dict[str, int] = {}
+                for f in findings:
+                    key = f.conclusion_category.value
+                    summary_counts[key] = summary_counts.get(key, 0) + 1
+
+                epistemic_summary = _aggregate_epistemic(findings)
+                trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
+                    all_traces,
+                    epistemic_summary.agent_errors,
+                )
+                logger.info(
+                    f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
+                    f"entity={request.entity_code} items={len(findings)} status={exec_status} "
+                    f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
+                    f"warnings={len(extraction_warnings)}"
                 )
 
-            findings: List[AuditFinding] = []
-            all_traces: List[AgentTraceEntry] = []
-            batch_run_id = uuid.uuid4().hex[:6]
+                return AnalyzeAuditResponse(
+                    session_id=request.session_id,
+                    audit_id=request.audit_id,
+                    correlation_id=corr_id,
+                    entity_code=request.entity_code,
+                    standard_code=request.standard_code,
+                    scope_snapshot_sha256=request.scope_snapshot_sha256,
+                    advisory_only=True,
+                    degraded_mode=degraded,
+                    used_llm_inference=used_llm,
+                    execution_status=exec_status,
+                    used_model_names=used_models,
+                    findings_count=len(findings),
+                    summary_by_category=summary_counts,
+                    findings=findings,
+                    epistemic_summary=epistemic_summary,
+                    agent_errors_count=len(epistemic_summary.agent_errors),
+                    agent_errors=epistemic_summary.agent_errors,
+                    evaluated_evidence_version_ids=evaluated_version_ids,
+                    extraction_warnings=extraction_warnings,
+                    traces_count=len(trace_dtos),
+                    traces=trace_dtos,
+                )
 
-            for item in request.items:
-                criterion = _to_criterion(item)
-                try:
-                    finding, item_traces = orchestrator.orchestrate_item(
-                        session_id=request.session_id,
-                        criterion=criterion,
-                        dossier_manifest=manifest,
-                        all_locators=locators,
-                        thread_id=f"{request.session_id}_{criterion.criterion_id}_{batch_run_id}",
-                    )
-                    findings.append(finding)
-                    all_traces.extend(item_traces)
-                except Exception as exc:
-                    err_msg = f"Failed to analyze item {criterion.item_code}: {exc}"
-                    logger.error(f"[FastAPI corr={corr_id}] {err_msg}")
-                    all_traces.append(
-                        AgentTraceEntry(
-                            session_id=request.session_id,
-                            criterion_id=criterion.criterion_id,
-                            agent_role=AgentRole.LEAD_ORCHESTRATOR,
-                            status=AgentStatus.ERROR,
-                            model_name="AGENT_ERROR_GUARD",
-                            execution_time_ms=0.0,
-                            input_summary=f"Criterion: {criterion.item_code}",
-                            output_summary=err_msg[:300],
-                            critic_verdict=CriticVerdict.REJECTED_AGENT_ERROR,
-                            critic_notes=err_msg,
-                        )
-                    )
-                    findings.append(
-                        AuditFinding(
-                            finding_id=f"FND-{criterion.criterion_id}-{request.session_id[:8]}",
-                            session_id=request.session_id,
-                            criterion_id=criterion.criterion_id,
-                            item_code=criterion.item_code,
-                            criteria_text=criterion.criteria_text_verbatim,
-                            clause_reference=criterion.clause_reference,
-                            conclusion_category=AuditConclusionCategory.REQUIRES_HUMAN_REVIEW,
-                            summary_ar=f"تعذر إتمام التقييم التلقائي للبند ({criterion.item_code})؛ يتطلب مراجعة المدقق البشري.",
-                            review_state=HumanReviewState.PROPOSED_BY_SYSTEM,
-                            advisory_only=True,
-                            epistemic_breakdown=EpistemicBreakdown(agent_errors=[err_msg]),
-                        )
-                    )
+            return _execute_audit
 
-            if request.persist_session:
-                orchestrator.repository.save_audit_findings(findings)
-                orchestrator.repository.save_agent_traces(all_traces)
-
-        summary_counts: Dict[str, int] = {}
-        for f in findings:
-            key = f.conclusion_category.value
-            summary_counts[key] = summary_counts.get(key, 0) + 1
-
-        epistemic_summary = _aggregate_epistemic(findings)
-        trace_dtos, used_models, degraded, used_llm, exec_status = _summarize_traces(
-            all_traces,
-            epistemic_summary.agent_errors,
-        )
-        logger.info(
-            f"[FastAPI corr={corr_id}] Completed analyze-audit session={request.session_id} "
-            f"entity={request.entity_code} items={len(findings)} status={exec_status} "
-            f"degraded={degraded} used_llm={used_llm} errors={len(epistemic_summary.agent_errors)} "
-            f"warnings={len(extraction_warnings)}"
-        )
-
-        return AnalyzeAuditResponse(
-            session_id=request.session_id,
-            audit_id=request.audit_id,
-            correlation_id=corr_id,
-            entity_code=request.entity_code,
-            standard_code=request.standard_code,
-            scope_snapshot_sha256=request.scope_snapshot_sha256,
-            advisory_only=True,
-            degraded_mode=degraded,
-            used_llm_inference=used_llm,
-            execution_status=exec_status,
-            used_model_names=used_models,
-            findings_count=len(findings),
-            summary_by_category=summary_counts,
-            findings=findings,
-            epistemic_summary=epistemic_summary,
-            agent_errors_count=len(epistemic_summary.agent_errors),
-            agent_errors=epistemic_summary.agent_errors,
-            evaluated_evidence_version_ids=evaluated_version_ids,
-            extraction_warnings=extraction_warnings,
-            traces_count=len(trace_dtos),
-            traces=trace_dtos,
+        return await _submit_admitted_analysis(
+            http_request=http_request,
+            cancel_ctx=cancel_ctx,
+            corr_id=corr_id,
+            worker_factory=_build_audit_worker,
         )
 
     return app
@@ -1201,6 +2654,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         host=cfg.API_HOST,
         port=cfg.API_PORT,
         log_level=cfg.LOG_LEVEL.lower(),
+        timeout_graceful_shutdown=int(math.ceil(cfg.SHUTDOWN_DRAIN_TIMEOUT_SECONDS)),
     )
     return 0
 

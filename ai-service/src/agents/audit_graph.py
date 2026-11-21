@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 
 from config.logging_config import logger
 from config.settings import settings
+from src.storage.database import DEFAULT_SQLITE_BUSY_TIMEOUT_MS, configure_sqlite_wal_connection
 from src.agents.applicability_agent import ApplicabilityGovernanceAgent
 from src.agents.compliance_agent import ComplianceGapAnalysisAgent
 from src.agents.critic_agent import VerificationCriticAgent
@@ -60,12 +61,14 @@ class AuditGraphBuilder:
         repository: Optional[AuditRepository] = None,
         checkpointer: Optional[BaseCheckpointSaver] = None,
         max_retries: int = 2,
-        applicability_rules: Optional[List[Dict[str, Any]]] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
+        cancellation: Optional[Any] = None,
     ):
-        self.engine = inference_engine or LocalInferenceEngine()
+        self.engine = inference_engine or LocalInferenceEngine(cancellation=cancellation)
         self.repo = repository
         self.checkpointer = checkpointer or MemorySaver()
         self.max_retries = max_retries
+        self.cancellation = cancellation
 
         if applicability_rules is None:
             try:
@@ -81,15 +84,23 @@ class AuditGraphBuilder:
         )
         self.evidence_agent = EvidenceAnalysisCitationAgent(inference_engine=self.engine)
         self.compliance_agent = ComplianceGapAnalysisAgent(inference_engine=self.engine)
-        self.critic_agent = VerificationCriticAgent(inference_engine=self.engine)
+        self.critic_agent = VerificationCriticAgent(
+            inference_engine=self.engine,
+            cancellation=cancellation,
+        )
 
         self._compiled_graph = None
+
+    def _check_cancelled(self) -> None:
+        if self.cancellation is not None:
+            self.cancellation.raise_if_cancelled()
 
     # -------------------------------------------------------------------------
     # NODE 1: Applicability & Governance
     # -------------------------------------------------------------------------
     def applicability_governance_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 1: Evaluates organizational applicability, exemptions, and conditional (**) markers."""
+        self._check_cancelled()
         criterion: ApplicableCriterion = state["criterion"]
         session_id: str = state["session_id"]
 
@@ -149,6 +160,7 @@ class AuditGraphBuilder:
 
     def evidence_retrieval_citation_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 2: Discovers verbatim candidates, validates exact matches, and checks OCR status."""
+        self._check_cancelled()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
         dossier_manifest: DossierManifest = state["dossier_manifest"]
@@ -186,6 +198,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def compliance_analysis_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 3: Formulates a compliance finding proposal with local LLM or rule guard."""
+        self._check_cancelled()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
         citations: List[VerbatimCitation] = state.get("retrieved_citations", [])
@@ -222,6 +235,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def critic_verification_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 4: Adversarially evaluates proposal for verbatim grounding, similarity decoupling, and conditional markers."""
+        self._check_cancelled()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
         proposal: Optional[ComplianceProposal] = state.get("proposal")
@@ -351,6 +365,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def human_review_gate_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 5: Explicit governance checkpoint. Freezes finding to REQUIRES_HUMAN_REVIEW."""
+        self._check_cancelled()
         start_time = time.perf_counter()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
@@ -493,6 +508,7 @@ class AuditGraphBuilder:
     # -------------------------------------------------------------------------
     def finalization_persistence_node(self, state: AuditGraphState) -> Dict[str, Any]:
         """Node 6: Synthesizes final formal AuditFinding and persists execution traces."""
+        self._check_cancelled()
         start_time = time.perf_counter()
         session_id: str = state["session_id"]
         criterion: ApplicableCriterion = state["criterion"]
@@ -689,19 +705,45 @@ class AuditGraphBuilder:
         return self._compiled_graph
 
 
-def create_sqlite_checkpointer(db_path: Optional[str] = None) -> SqliteSaver:
+def create_sqlite_checkpointer(
+    db_path: Optional[str] = None,
+    *,
+    busy_timeout_ms: int = DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
+) -> SqliteSaver:
     """Creates a dedicated SQLite checkpointer for LangGraph execution state.
-    
+
     CRITICAL DISTINCTION:
       This SQLite database stores thread execution states and resumption checkpoints.
       It is strictly decoupled from the domain audit findings and SHA-256 review ledger.
     """
+    timeout_ms = int(busy_timeout_ms)
+    if timeout_ms < 0:
+        raise ValueError(f"Invalid busy_timeout_ms={busy_timeout_ms!r}: must be >= 0.")
+
     path = db_path or str(Path(settings.DATABASE_PATH).parent / "zu_langgraph_checkpoints.db")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
-    saver = SqliteSaver(conn)
-    saver.setup()
-    return saver
+    conn = sqlite3.connect(
+        path,
+        check_same_thread=False,
+        timeout=max(0.001, timeout_ms / 1000.0),
+    )
+    try:
+        configure_sqlite_wal_connection(
+            conn,
+            busy_timeout_ms=timeout_ms,
+            enable_foreign_keys=False,
+            ensure_wal=True,
+            db_label=f"checkpoint database '{path}'",
+        )
+        saver = SqliteSaver(conn)
+        saver.setup()
+        return saver
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        raise
 
 
 def close_checkpointer(checkpointer: Any) -> None:

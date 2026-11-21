@@ -1,7 +1,8 @@
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from config.logging_config import logger
+from src.core.cancellation import AnalysisCancelledError
 from src.agents.base_agent import BaseAgent
 from src.agents.inference.local_engine import EngineUnavailableError, LocalInferenceEngine
 from src.agents.protocols import AgentRole, AgentStatus, AgentTraceEntry
@@ -20,7 +21,7 @@ class ApplicabilityGovernanceAgent(BaseAgent):
 
     def __init__(
         self,
-        applicability_rules: Optional[List[Dict[str, Any]]] = None,
+        applicability_rules: Optional[Sequence[Mapping[str, Any]]] = None,
         inference_engine: Optional[LocalInferenceEngine] = None,
     ):
         super().__init__(
@@ -28,8 +29,12 @@ class ApplicabilityGovernanceAgent(BaseAgent):
             inference_engine=inference_engine,
             allowed_tools=["query_registry", "check_governance_status", "check_operational_profile"],
         )
-        self.rules = applicability_rules or []
-        self._rules_by_id = {r.get("rule_id"): r for r in self.rules if "rule_id" in r}
+        self.rules: Sequence[Mapping[str, Any]] = (
+            applicability_rules if applicability_rules is not None else ()
+        )
+        self._rules_by_id: Dict[Any, Mapping[str, Any]] = {
+            r.get("rule_id"): r for r in self.rules if "rule_id" in r
+        }
 
     def assess_item(self, criterion: ApplicableCriterion) -> ApplicableCriterion:
         """Assesses applicability for a single criterion using configured governance rules and markers."""
@@ -128,6 +133,8 @@ class ApplicabilityGovernanceAgent(BaseAgent):
                 used_llm=False,
             )
             return assessment, [trace]
+        except AnalysisCancelledError:
+            raise
         except Exception as exc:
             duration = (time.perf_counter() - start_time) * 1000.0
             err_msg = f"Applicability evaluation failed for {getattr(criterion, 'criterion_id', 'UNKNOWN')}: {exc}"
@@ -244,7 +251,7 @@ class ApplicabilityGovernanceAgent(BaseAgent):
         traces.append(trace)
         return resolved, traces
 
-    def _find_rule(self, rule_id: Optional[str], verbatim: str) -> Optional[Dict[str, Any]]:
+    def _find_rule(self, rule_id: Optional[str], verbatim: str) -> Optional[Mapping[str, Any]]:
         if rule_id and rule_id in self._rules_by_id:
             return self._rules_by_id[rule_id]
         for r in self.rules:
