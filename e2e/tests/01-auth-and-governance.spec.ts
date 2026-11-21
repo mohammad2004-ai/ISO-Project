@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test, expect, type Locator } from '@playwright/test';
 import {
   BASE_URL,
@@ -11,8 +13,19 @@ import {
   UNIT_IDS,
   assertIsolatedDisposableDatabase,
   closeDbPools,
-  queryAppDb
+  queryAppDb,
+  resolveJsonStorageRoot
 } from '../helpers/db';
+
+function readStateCollection(collectionName: string): Array<Record<string, unknown>> {
+  const filePath = path.join(resolveJsonStorageRoot(), 'state', `${collectionName}.json`);
+  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  return Array.isArray(parsed.records) ? parsed.records : [];
+}
+
+function sameUuid(a: unknown, b: string): boolean {
+  return String(a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
+}
 
 async function selectOptionMatching(select: Locator, pattern: RegExp): Promise<void> {
   const options = select.locator('option');
@@ -76,6 +89,7 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
     await expect(page.getByTestId('non-operational-landing')).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('button', { name: /جدولة تدقيق|Schedule New Audit|Schedule Audit/i })).toHaveCount(0);
     await expect(page.getByTestId('nav-submission-officer-tab')).toHaveCount(0);
+    await expect(page.getByTestId('nav-quality-officers-tab')).toHaveCount(0);
 
     // Direct API authorization enforcement (403 Forbidden) for Lead Auditor and QO_IT
     for (const account of [TEST_ACCOUNTS.LEAD_AUDITOR, TEST_ACCOUNTS.QO_IT]) {
@@ -105,36 +119,189 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
         version: '1.0'
       });
       expect(createPolicyRes.status).toBe(403);
+
+      const candidatesRes = await apiRequestAsUser(
+        account.employeeNumber,
+        account.password,
+        'GET',
+        `/api/v1/quality-officers/candidates?unitId=${UNIT_IDS.HEALTH_CENTER}`
+      );
+      expect(candidatesRes.status).toBe(403);
+
+      const appointQoRes = await apiRequestAsUser(
+        account.employeeNumber,
+        account.password,
+        'POST',
+        '/api/v1/quality-officers/appoint',
+        {
+          organizationalUnitId: UNIT_IDS.HEALTH_CENTER,
+          newOfficerUserId: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          reason: 'Unauthorized QO appoint attempt'
+        }
+      );
+      expect(appointQoRes.status).toBe(403);
+
+      const removeQoRes = await apiRequestAsUser(
+        account.employeeNumber,
+        account.password,
+        'POST',
+        '/api/v1/quality-officers/remove',
+        {
+          organizationalUnitId: UNIT_IDS.HEALTH_CENTER,
+          reason: 'Unauthorized QO remove attempt'
+        }
+      );
+      expect(removeQoRes.status).toBe(403);
     }
 
     telemetry.assertClean();
   });
 
-  test('QO appointment management removed from V1 UI, historical DB records preserved, and Lead Auditor route retired', async ({ page }) => {
+  test('QM restores and executes full Quality Officer lifecycle (appoint, replace, revoke, history) while HC Rep stays separate and Lead Auditor route stays retired', async ({ page }) => {
     const telemetry = attachTelemetry(page, { allowHttpStatuses: [400] });
+    const runTag = Date.now().toString().slice(-6);
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
-    // 1. QO appointment administration is completely absent from V1 UI
-    await expect(page.getByText('مسؤولو الجودة والتكليف')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /إزالة مسؤول الجودة|استبدال وتسليم المهام|تكليف مسؤول جودة/i })).toHaveCount(0);
-
-    // 2. Submission Officer tab is present and displays HealthCenterRepSection
+    // 1. Both Governance tabs exist and remain cleanly separated
     const repTab = page.getByTestId('nav-submission-officer-tab');
+    const qoTab = page.getByTestId('nav-quality-officers-tab');
     await expect(repTab).toBeVisible({ timeout: 10000 });
+    await expect(qoTab).toBeVisible({ timeout: 10000 });
+
     await repTab.click();
     await expect(page.getByTestId('hc-rep-section')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('qo-management-section')).toHaveCount(0);
 
-    // 3. Organizational Units table does NOT display "Assigned Quality Officer" column
-    await page.getByRole('button', { name: /الهيكل المؤسسي|Organizational Units/i }).first().click();
-    await expect(page.getByText(/مسؤول الجودة المعيّن|Assigned Quality Officer/i)).toHaveCount(0);
+    // 2. Open Quality Officers tab -> inspect HEALTH_CENTER -> Appoint first eligible candidate
+    await qoTab.click();
+    await expect(page.getByTestId('qo-management-section')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('hc-rep-section')).toHaveCount(0);
 
-    // 4. Verify historical Quality Officer records remain preserved in PostgreSQL
+    const hcCard = page.getByTestId('qo-unit-card-HEALTH_CENTER');
+    await expect(hcCard).toBeVisible({ timeout: 10000 });
+
+    // If seeded baseline starts with an Active QO on HEALTH_CENTER, revoke it via UI first so Appoint -> Replace -> Revoke runs end-to-end
+    const initialBadgeText = (await page.getByTestId('qo-status-badge-HEALTH_CENTER').textContent()) || '';
+    if (/Active|معين ونشط/i.test(initialBadgeText)) {
+      await page.getByTestId('qo-remove-btn-HEALTH_CENTER').click();
+      const seedRemoveTextarea = page.locator('#termination-reason');
+      await expect(seedRemoveTextarea).toBeVisible({ timeout: 10000 });
+      await seedRemoveTextarea.fill(`إنهاء التكليف التمهيدي قبل دورة اختبار E2E-${runTag}`);
+      await page.getByRole('button', { name: /متابعة للمراجعة|Proceed to Review/i }).click();
+      const seedRemoveRespPromise = page.waitForResponse(
+        (res) => res.url().endsWith('/api/v1/quality-officers/remove') && res.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: /تأكيد إنهاء التكليف والإزالة|Confirm Termination & Removal/i }).click();
+      expect((await seedRemoveRespPromise).status()).toBe(200);
+      await expect(seedRemoveTextarea).toBeHidden({ timeout: 10000 });
+    }
+
+    await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/غير مكلّف|Unassigned/i, { timeout: 10000 });
+
+    await page.getByTestId('qo-appoint-btn-HEALTH_CENTER').click();
+    const appointModal = page.getByTestId('qo-appoint-modal');
+    await expect(appointModal).toBeVisible({ timeout: 10000 });
+
+    const candidateSelect = page.getByTestId('qo-candidate-select');
+    await expect(candidateSelect).toBeVisible({ timeout: 10000 });
+    const candOptions = await candidateSelect.locator('option').evaluateAll((opts) =>
+      opts
+        .map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent || '' }))
+        .filter((o) => !!o.value)
+    );
+    expect(candOptions.length).toBeGreaterThanOrEqual(2);
+    const firstCand = candOptions.find((o) => /48920|samer/i.test(o.text)) || candOptions[0];
+    const secondCand = candOptions.find((o) => o.value !== firstCand.value && /42015|43108/i.test(o.text))
+      || candOptions.find((o) => o.value !== firstCand.value)!;
+
+    const appointReason1 = `تكليف أولي لمسؤول جودة المركز الصحي E2E-${runTag}`;
+    await candidateSelect.selectOption(firstCand.value);
+    await page.getByTestId('qo-reason-input').fill(appointReason1);
+
+    const appointRespPromise = page.waitForResponse(
+      (res) => res.url().endsWith('/api/v1/quality-officers/appoint') && res.request().method() === 'POST'
+    );
+    await page.getByTestId('qo-submit-appoint-btn').click();
+    expect([200, 201]).toContain((await appointRespPromise).status());
+    await expect(appointModal).toBeHidden({ timeout: 10000 });
+    await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/Active|معين ونشط/i, { timeout: 10000 });
+
+    // 3. Reload browser & confirm active QO appointment persists from backend
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('nav-quality-officers-tab').click();
+    await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/Active|معين ونشط/i, { timeout: 15000 });
+    await expect(page.getByTestId('qo-current-officer-HEALTH_CENTER')).toContainText(appointReason1);
+
+    // 4. Replace active QO with second candidate
+    await page.getByTestId('qo-replace-btn-HEALTH_CENTER').click();
+    await expect(page.getByTestId('qo-outgoing-officer-box')).toBeVisible({ timeout: 10000 });
+    const replaceReason2 = `استبدال إداري لمسؤول جودة المركز الصحي E2E-${runTag}`;
+    await page.getByTestId('qo-candidate-select').selectOption(secondCand.value);
+    await page.getByTestId('qo-reason-input').fill(replaceReason2);
+
+    const replaceRespPromise = page.waitForResponse(
+      (res) => res.url().endsWith('/api/v1/quality-officers/appoint') && res.request().method() === 'POST'
+    );
+    await page.getByTestId('qo-submit-appoint-btn').click();
+    expect([200, 201]).toContain((await replaceRespPromise).status());
+    await expect(appointModal).toBeHidden({ timeout: 10000 });
+    await expect(page.getByTestId('qo-current-officer-HEALTH_CENTER')).toContainText(replaceReason2, { timeout: 10000 });
+
+    // Verify Superceded + single Active invariant in persisted JSON storage
+    const apptsAfterReplace = readStateCollection('quality_officer_appointments').filter((a) =>
+      sameUuid(a.organizationalUnitId, UNIT_IDS.HEALTH_CENTER)
+    );
+    expect(apptsAfterReplace.filter((a) => a.appointmentStatus === 'Active' && !a.effectiveToUtc).length).toBe(1);
+    expect(apptsAfterReplace.some((a) => a.appointmentStatus === 'Superceded' && !!a.effectiveToUtc)).toBe(true);
+
+    // 5. Remove/Revoke active QO via 2-step RemoveOfficerModal with mandatory reason validation
+    await page.getByTestId('qo-remove-btn-HEALTH_CENTER').click();
+    const removeReasonTextarea = page.locator('#termination-reason');
+    await expect(removeReasonTextarea).toBeVisible({ timeout: 10000 });
+    const proceedBtn = page.getByRole('button', { name: /متابعة للمراجعة|Proceed to Review/i });
+    await expect(proceedBtn).toBeDisabled();
+    await removeReasonTextarea.fill('قصير');
+    await expect(proceedBtn).toBeDisabled();
+
+    const revokeReason3 = `إنهاء تكليف مسؤول الجودة واختبار الحفظ التاريخي E2E-${runTag}`;
+    await removeReasonTextarea.fill(revokeReason3);
+    await expect(proceedBtn).toBeEnabled();
+    await proceedBtn.click();
+
+    const removeRespPromise = page.waitForResponse(
+      (res) => res.url().endsWith('/api/v1/quality-officers/remove') && res.request().method() === 'POST'
+    );
+    await page.getByRole('button', { name: /تأكيد إنهاء التكليف والإزالة|Confirm Termination & Removal/i }).click();
+    expect((await removeRespPromise).status()).toBe(200);
+    await expect(removeReasonTextarea).toBeHidden({ timeout: 10000 });
+    await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/غير مكلّف|Unassigned/i, { timeout: 10000 });
+
+    // 6. Reload & inspect preserved history (Terminated + Superceded) in UI & Native JSON
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('nav-quality-officers-tab').click();
+    await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/غير مكلّف|Unassigned/i, { timeout: 15000 });
+
+    await page.getByTestId('qo-history-btn-HEALTH_CENTER').click();
+    const historyModal = page.getByTestId('qo-history-modal');
+    await expect(historyModal).toBeVisible({ timeout: 10000 });
+    await expect(historyModal.getByTestId('qo-history-item-Terminated').first()).toBeVisible();
+    await expect(historyModal.getByTestId('qo-history-item-Superceded').first()).toBeVisible();
+    await expect(historyModal).toContainText(revokeReason3);
+    await expect(historyModal).toContainText(appointReason1);
+    await page.getByTestId('qo-close-history-btn').click();
+    await expect(historyModal).toBeHidden({ timeout: 10000 });
+
+    // 7. Confirm Health Center Submission Officer section remains independent & unaffected
+    await page.getByTestId('nav-submission-officer-tab').click();
+    await expect(page.getByTestId('hc-rep-section')).toBeVisible({ timeout: 10000 });
+
+    // 8. Confirm historical QO records remain preserved in storage
     const historyRows = await queryAppDb<{ count: string }>(
       `SELECT COUNT(*)::text AS count FROM quality_officer_appointments`
     );
-    expect(parseInt(historyRows[0].count, 10)).toBeGreaterThan(0);
+    expect(parseInt(historyRows[0].count, 10)).toBeGreaterThanOrEqual(2);
 
-    // 5. Verify Lead Auditor assignment endpoint is cleanly retired with 400 LEAD_AUDITOR_ASSIGNMENT_RETIRED
+    // 9. Verify obsolete Lead Auditor assignment endpoint remains retired with 400 LEAD_AUDITOR_ASSIGNMENT_RETIRED
     const retiredLeadAuditorRes = await apiRequestAsUser(
       TEST_ACCOUNTS.QM.employeeNumber,
       TEST_ACCOUNTS.QM.password,

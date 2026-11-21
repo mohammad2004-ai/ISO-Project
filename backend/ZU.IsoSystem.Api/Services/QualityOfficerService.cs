@@ -66,6 +66,7 @@ namespace ZU.IsoSystem.Api.Services
                         OrganizationalUnitNameEn = u.NameEn,
                         UnitType = u.UnitType,
                         OfficerUserId = appt.NewOfficerUserId,
+                        OfficerEmployeeNumber = appt.NewOfficerUser.EmployeeNumber,
                         OfficerFullNameAr = appt.NewOfficerUser.FullNameAr,
                         OfficerFullNameEn = appt.NewOfficerUser.FullNameEn,
                         OfficerEmail = appt.NewOfficerUser.Email,
@@ -127,7 +128,11 @@ namespace ZU.IsoSystem.Api.Services
                 {
                     Id = q.Id,
                     OrganizationalUnitId = q.OrganizationalUnitId,
+                    PreviousOfficerUserId = q.PreviousOfficerUserId,
+                    PreviousOfficerEmployeeNumber = q.PreviousOfficerUser?.EmployeeNumber,
                     PreviousOfficerNameAr = q.PreviousOfficerUser?.FullNameAr,
+                    NewOfficerUserId = q.NewOfficerUserId,
+                    NewOfficerEmployeeNumber = q.NewOfficerUser.EmployeeNumber,
                     NewOfficerNameAr = q.NewOfficerUser.FullNameAr,
                     AppointedByNameAr = q.AppointedByUser.FullNameAr,
                     AppointmentStatus = q.AppointmentStatus,
@@ -204,6 +209,7 @@ namespace ZU.IsoSystem.Api.Services
                 {
                     Id = u.Id,
                     Username = u.Username,
+                    EmployeeNumber = u.EmployeeNumber,
                     FullNameAr = u.FullNameAr,
                     FullNameEn = u.FullNameEn,
                     Email = u.Email
@@ -299,12 +305,14 @@ namespace ZU.IsoSystem.Api.Services
                     var now = DateTime.UtcNow;
                     var incomingAt = now.AddTicks(10);
                     Guid? prevOfficerId = null;
+                    string? prevOfficerEmpNo = null;
                     string? prevOfficerName = null;
 
                     var currentActive = currentActiveList.FirstOrDefault();
                     if (currentActive != null)
                     {
                         prevOfficerId = currentActive.NewOfficerUserId;
+                        prevOfficerEmpNo = currentActive.NewOfficerUser?.EmployeeNumber;
                         prevOfficerName = currentActive.NewOfficerUser?.FullNameAr;
 
                         if (currentActive.EffectiveFromUtc >= incomingAt)
@@ -388,7 +396,11 @@ namespace ZU.IsoSystem.Api.Services
                     {
                         Id = newAppt.Id,
                         OrganizationalUnitId = newAppt.OrganizationalUnitId,
+                        PreviousOfficerUserId = prevOfficerId,
+                        PreviousOfficerEmployeeNumber = prevOfficerEmpNo,
                         PreviousOfficerNameAr = prevOfficerName,
+                        NewOfficerUserId = newAppt.NewOfficerUserId,
+                        NewOfficerEmployeeNumber = newOfficer.EmployeeNumber,
                         NewOfficerNameAr = newOfficer.FullNameAr,
                         AppointedByNameAr = appointingUser.FullNameAr,
                         AppointmentStatus = newAppt.AppointmentStatus,
@@ -534,7 +546,11 @@ namespace ZU.IsoSystem.Api.Services
                     {
                         Id = currentActive.Id,
                         OrganizationalUnitId = currentActive.OrganizationalUnitId,
+                        PreviousOfficerUserId = currentActive.PreviousOfficerUserId,
+                        PreviousOfficerEmployeeNumber = currentActive.PreviousOfficerUser?.EmployeeNumber,
                         PreviousOfficerNameAr = currentActive.PreviousOfficerUser?.FullNameAr,
+                        NewOfficerUserId = currentActive.NewOfficerUserId,
+                        NewOfficerEmployeeNumber = currentActive.NewOfficerUser.EmployeeNumber,
                         NewOfficerNameAr = currentActive.NewOfficerUser.FullNameAr,
                         AppointedByNameAr = removingUser.FullNameAr,
                         AppointmentStatus = currentActive.AppointmentStatus,

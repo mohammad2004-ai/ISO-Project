@@ -47,6 +47,7 @@ test.describe('04. Arabic RTL / English LTR Bilingual Layout & Visual Responsive
         { name: /المعايير القياسية|Standards/i, key: 'standards' },
         { name: /السياسات|Policies/i, key: 'policies' },
         { name: /المكلّف برفع تقارير المركز الصحي|Health Center Submission Officer/i, key: 'submission-officer' },
+        { name: /مسؤولو الجودة والتكليف|Quality Officers/i, key: 'quality-officers' },
         { name: /الهيكل المؤسسي|Units/i, key: 'units' }
       ];
 
