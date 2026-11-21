@@ -42,6 +42,7 @@ from src.core.models import (
     EvidenceVerification,
     SourceLocator,
 )
+from src.core.normalization import normalize_arabic_for_search
 from src.core.state_types import (
     ApplicabilityStatus,
     AuditConclusionCategory,
@@ -547,7 +548,7 @@ class AuditGraphBuilder:
                     row_index=c.row_index,
                     cell_index=c.cell_index,
                     verbatim_text=c.verbatim_quote,
-                    normalized_text=c.verbatim_quote,
+                    normalized_text=normalize_arabic_for_search(c.verbatim_quote),
                 )
                 for c in proposal.citations
                 if c.exact_match_verified and c.verbatim_quote.strip()

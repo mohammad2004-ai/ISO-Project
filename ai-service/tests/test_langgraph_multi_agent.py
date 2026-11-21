@@ -215,7 +215,11 @@ def test_langgraph_critic_rejection_and_bounded_retry_loop(isolated_env):
 # 5. Test Critic Approval of Grounded Verbatim Quotation
 # -----------------------------------------------------------------------------
 def test_langgraph_critic_approval_grounded_citation(isolated_env):
-    """Verifies that an authentic citation matching a source locator is approved by the Critic."""
+    """Verifies that an authentic citation matching a source locator is approved by the Critic when inference produces a grounded CONFORMING conclusion."""
+    from unittest.mock import MagicMock
+    from src.agents.inference.local_engine import EngineResponse
+    from src.core.normalization import normalize_arabic_for_search
+
     repo, pipeline, _, _ = isolated_env
     session = pipeline.create_session(
         entity_id="ZU-ENT-IT",
@@ -223,9 +227,20 @@ def test_langgraph_critic_approval_grounded_citation(isolated_env):
         standard_id="ISO-21001-2025",
         lead_auditor="مدقق رئيسي",
     )
-    orchestrator = LeadOrchestratorAgent(repository=repo)
+    mock_engine = MagicMock(spec=LocalInferenceEngine)
+    mock_engine.model_name = "mock-qwen3:4b-instruct"
+    mock_engine.generate.return_value = EngineResponse(
+        raw_text='{"category":"CONFORMING","summary_ar":"يتوفر دليل موثق للخطة الاستراتيجية المعتمدة","detailed_rationale_ar":"تعتمد كلية تكنولوجيا المعلومات الخطة الاستراتيجية المعتمدة للسنوات 2024-2027","gap_analysis_ar":null}',
+        parsed_json={
+            "category": "CONFORMING",
+            "summary_ar": "يتوفر دليل موثق للخطة الاستراتيجية المعتمدة",
+            "detailed_rationale_ar": "تعتمد كلية تكنولوجيا المعلومات الخطة الاستراتيجية المعتمدة للسنوات 2024-2027",
+            "gap_analysis_ar": None,
+        },
+        model_name="mock-qwen3:4b-instruct",
+    )
+    orchestrator = LeadOrchestratorAgent(repository=repo, inference_engine=mock_engine)
 
-    from src.core.normalization import normalize_arabic_for_search
     real_text = "تعتمد كلية تكنولوجيا المعلومات الخطة الاستراتيجية المعتمدة للسنوات 2024-2027"
     locator = SourceLocator(
         document_id="DOC-REAL-01",
@@ -279,6 +294,7 @@ def test_langgraph_critic_approval_grounded_citation(isolated_env):
     assert finding.conclusion_category == AuditConclusionCategory.CONFORMING
     assert finding.verification_details is not None
     assert len(finding.verification_details.matched_locators) >= 1
+    assert finding.verification_details.matched_locators[0].normalized_text == normalize_arabic_for_search(real_text)
 
     # Critic must approve
     critic_traces = [t for t in traces if t.agent_role == AgentRole.VERIFICATION_CRITIC]
@@ -412,7 +428,7 @@ def test_langgraph_real_ollama_integration_contract():
             health = engine.check_health(force_refresh=True)
         if not health.is_model_ready:
             pytest.skip(
-                f"Live Ollama Integration Test skipped: Model '{health.model_name}' not pulled "
+                f"Live Ollama Integration Test skipped: Model '{health.active_model}' not pulled "
                 f"(available: {health.available_models})."
             )
 

@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2026-11-21 Post-Remediation 06 Verification Reconciliation:** This historical report (2026-11-13) predates Remediation 06 and the Native JSON Storage migration. Current `main` baseline reflects: (1) AI service lives under `ai-service/` (replacing external `C:\Users\moham\Desktop\رر\`), (2) PostgreSQL runtime is retired and replaced by **Native JSON Storage** (`ZU-ISO-JSON-V1`, `FileSystemJsonStore`, `storage.lock`), (3) Quality Manager AI UI (`frontend/src/components/audits/AiReviewPanelModal.tsx`) is implemented and live-verified via Playwright E2E `09-ai-multi-agent-e2e.spec.ts`, (4) test counts stand at Python `204 passed` offline (`9` pre-existing missing-external-folder failures, `3` skipped) + `2 passed` live Ollama, `.NET` `610/610`, React `81/81`, and (5) CPU `qwen3:4b-instruct` deployments require `ZU_LLM_TIMEOUT >= 120`, `ZU_ANALYSIS_TIMEOUT_SECONDS >= 240`, `.NET AiServiceSettings:TimeoutSeconds >= 240`. Authoritative current report: [`00_EXECUTIVE_SUMMARY_AND_VERDICT.md`](../multi-agent-runtime-verification/00_EXECUTIVE_SUMMARY_AND_VERDICT.md).
+
 # AGENT COMPLETION & INTEGRATION ACCEPTANCE REPORT
 
 **Date:** 2026-11-13  

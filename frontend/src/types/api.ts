@@ -744,24 +744,91 @@ export interface ArchivePolicyRequest {
 export interface AiServiceStatusDto {
   enabled: boolean;
   isOnline: boolean;
+  processHealthy?: boolean;
+  serviceReady?: boolean;
+  dbReady?: boolean;
+  inferenceReady?: boolean;
+  operationalState?: 'READY' | 'DEGRADED_NO_INFERENCE' | 'SERVICE_UNAVAILABLE' | 'CIRCUIT_OPEN' | 'CONFIGURATION_ERROR' | 'DISABLED' | string;
   airGapped: boolean;
   serviceBaseUrl: string;
   configuredModel?: string | null;
   ollamaConnected: boolean;
   ollamaModelReady: boolean;
   availableModels: string[];
+  configurationWarnings?: string[];
+  circuitBreakerState?: string;
+  consecutiveFailures?: number;
+  circuitOpenedUntilUtc?: string | null;
+  correlationId?: string | null;
   errorMessage?: string | null;
 }
 
 export interface AiMatchedLocatorDto {
   documentId: string;
   originalFilename: string;
+  fileHashSha256?: string | null;
   pageNumber?: number | null;
+  paragraphIndex?: number | null;
+  tableIndex?: number | null;
+  rowIndex?: number | null;
+  cellIndex?: number | null;
   verbatimText: string;
+}
+
+export interface AiEpistemicBreakdownDto {
+  verifiedFacts: string[];
+  unsupportedClaims: string[];
+  uncertainties: string[];
+  agentErrors: string[];
+}
+
+export interface AiAgentTraceDto {
+  id: string;
+  sequenceNumber: number;
+  traceId: string;
+  criterionId: string;
+  agentRole: string;
+  agentStatus: string;
+  modelName?: string | null;
+  executionTimeMs: number;
+  inputSummary: string;
+  outputSummary: string;
+  criticVerdict?: string | null;
+  criticNotes?: string | null;
+  createdAtUtc: string;
+}
+
+export interface AiEvaluatedEvidenceVersionDto {
+  evidenceVersionId: string;
+  evidenceDocumentId: string;
+  versionNumber: number;
+  documentCode: string;
+  originalFileName: string;
+  sha256Hash: string;
+  transmissionMode: string;
+  extractionNote?: string | null;
+}
+
+export interface AiDraftReviewDecisionDto {
+  decisionId: string;
+  sequenceNumber: number;
+  decisionAction: string;
+  previousReviewState: string;
+  newReviewState: string;
+  aiOriginalCategory: string;
+  qmSelectedCategory?: string | null;
+  editedSummaryAr?: string | null;
+  decisionReason?: string | null;
+  promotedFindingId?: string | null;
+  correlationId: string;
+  decidedByUserId: string;
+  decidedByNameAr: string;
+  decidedAtUtc: string;
 }
 
 export interface AiFindingDraftDto {
   draftId: string;
+  runId?: string;
   auditId: string;
   sessionId: string;
   criterionId: string;
@@ -771,32 +838,56 @@ export interface AiFindingDraftDto {
   criteriaText: string;
   aiConclusionCategory: string;
   summaryAr: string;
+  rationaleAr?: string | null;
   candidateSimilarityScore?: number | null;
   adequacyStatus?: string | null;
+  criticVerdict?: string | null;
+  criticNotes?: string | null;
   matchedLocators: AiMatchedLocatorDto[];
   absenceRationale?: string | null;
+  epistemicBreakdown?: AiEpistemicBreakdownDto | null;
   modelNames: string[];
   degradedMode: boolean;
   advisoryOnly: boolean;
   generatedAtUtc: string;
-  qmDecisionStatus: 'PendingReview' | 'Accepted' | 'Overridden' | 'Rejected' | string;
+  reviewState?: string;
+  qmDecisionStatus: 'PendingReview' | 'Accepted' | 'EditedAndAccepted' | 'Overridden' | 'Rejected' | string;
   qmFinalCategory?: string | null;
+  qmEditedSummaryAr?: string | null;
   qmOverrideReason?: string | null;
   qmReviewedByUserId?: string | null;
   qmReviewedByNameAr?: string | null;
   qmReviewedAtUtc?: string | null;
   promotedFindingId?: string | null;
+  promotedAtUtc?: string | null;
+  decisionHistory?: AiDraftReviewDecisionDto[];
 }
 
 export interface AiAuditDraftBundleDto {
   auditId: string;
+  runId?: string | null;
+  runNumber?: number | null;
   lastRunSessionId?: string | null;
+  correlationId?: string | null;
   lastRunAtUtc?: string | null;
+  executionStatus?: string | null;
   degradedMode: boolean;
+  usedLlmInference?: boolean;
+  configuredModel?: string | null;
   usedModelNames: string[];
   summaryByCategory: Record<string, number>;
   evaluatedEvidenceCount: number;
   advisoryOnly: boolean;
+  advisoryNotice?: string | null;
+  scopeSnapshotSha256?: string | null;
+  agentErrorsCount?: number;
+  agentErrors?: string[];
+  extractionWarnings?: string[];
+  epistemicSummary?: AiEpistemicBreakdownDto | null;
+  evaluatedEvidenceVersions?: AiEvaluatedEvidenceVersionDto[];
+  agentTraces?: AiAgentTraceDto[];
+  errorCode?: string | null;
+  errorMessage?: string | null;
   drafts: AiFindingDraftDto[];
 }
 
@@ -807,8 +898,9 @@ export interface TriggerAiAnalysisRequest {
 }
 
 export interface QmDraftDecisionRequest {
-  decision: 'Accept' | 'Override' | 'Reject';
+  decision: 'Accept' | 'EditAndAccept' | 'Override' | 'Reject';
   qmFinalCategory?: string;
+  editedSummaryAr?: string;
   overrideReason?: string;
   recordFormalFinding?: boolean;
 }

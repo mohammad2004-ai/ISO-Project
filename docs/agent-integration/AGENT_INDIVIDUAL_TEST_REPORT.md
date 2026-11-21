@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2026-11-21 Post-Remediation 06 Verification Reconciliation:** This historical report (2026-11-13) references pre-R06 paths under `C:\Users\moham\Desktop\رر\`. On current `main`, all agent code and tests reside under `ai-service/`, expanded with R06 resource/lifecycle/SQLite-WAL governance tests and [`test_multi_agent_runtime_verification.py`](../../ai-service/tests/test_multi_agent_runtime_verification.py) (reaching `204 passed` offline, `9` pre-existing missing `LAST DRAFTقوائم الفحص` failures, `3` skipped + `2 passed` live Ollama). Authoritative current report: [`01_AGENT_AND_LANGGRAPH_RUNTIME_VERIFICATION.md`](../multi-agent-runtime-verification/01_AGENT_AND_LANGGRAPH_RUNTIME_VERIFICATION.md).
+
 # AGENT INDIVIDUAL TEST REPORT (LEVEL 1)
 
 **Date:** 2026-11-13  

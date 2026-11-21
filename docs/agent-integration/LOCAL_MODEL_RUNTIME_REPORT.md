@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2026-11-21 Post-Remediation 06 Verification Reconciliation:** Updated baseline on `main` (2026-11-21) supersedes the 2026-11-13 timings: (1) CPU/hybrid `qwen3:4b-instruct` runs on real Health Center DOCX dossiers (`TOP-0585` + `TOP-0564`) and synthetic E2E benchmarks take ~`38–84s` per LLM-evaluated criterion (`99.5%` LLM-bound per Stage 5 profiling), requiring `ZU_LLM_TIMEOUT >= 120`, `ZU_ANALYSIS_TIMEOUT_SECONDS >= 240`, and `.NET AiServiceSettings:TimeoutSeconds >= 240`; (2) `settings.FALLBACK_MODEL_NAME` (`qwen2.5:1.5b`) has no runtime implementation in `ai-service/src/`; and (3) real read-only Health Center `secrete/` files were tested safely in isolated `%TEMP%` FastAPI probes (`hashes_unchanged=true`). Authoritative current reports: [`02_LIVE_OLLAMA_AND_HEALTH_CENTER_DATASET_REPORT.md`](../multi-agent-runtime-verification/02_LIVE_OLLAMA_AND_HEALTH_CENTER_DATASET_REPORT.md) & [`05_PROFILING_AND_OPTIMIZATION_GATE_REPORT.md`](../multi-agent-runtime-verification/05_PROFILING_AND_OPTIMIZATION_GATE_REPORT.md).
+
 # LOCAL MODEL RUNTIME REPORT (`qwen3:4b-instruct` via Ollama)
 
 **Date:** 2026-11-13  

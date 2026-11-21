@@ -159,7 +159,14 @@ class VerificationCriticAgent(BaseAgent):
 
         # 2. Rule Check: Verbatim Quotation Integrity (Anti-Hallucination)
         locator_map = {
-            (loc.document_id, loc.page_number, loc.paragraph_index, loc.table_index): loc
+            (
+                loc.document_id,
+                loc.page_number,
+                loc.paragraph_index,
+                loc.table_index,
+                loc.row_index,
+                getattr(loc, "cell_index", None),
+            ): loc
             for loc in all_locators
         }
 
@@ -178,16 +185,26 @@ class VerificationCriticAgent(BaseAgent):
                 )
                 return _finalize_rejection(feedback)
 
-            key = (cit.document_id, cit.page_number, cit.paragraph_index, cit.table_index)
+            key = (
+                cit.document_id,
+                cit.page_number,
+                cit.paragraph_index,
+                cit.table_index,
+                cit.row_index,
+                getattr(cit, "cell_index", None),
+            )
             loc = locator_map.get(key)
-            if not loc:
+            if not loc or (cit.verbatim_quote not in loc.verbatim_text):
                 # Fallback check by document_id and page (requiring verbatim containment if multiple locators share page)
                 locs_on_page = [
                     l for l in all_locators
                     if l.document_id == cit.document_id and l.page_number == cit.page_number
                 ]
                 matching_on_page = [l for l in locs_on_page if cit.verbatim_quote in l.verbatim_text]
-                loc = matching_on_page[0] if matching_on_page else (locs_on_page[0] if locs_on_page else None)
+                if matching_on_page:
+                    loc = matching_on_page[0]
+                elif not loc and locs_on_page:
+                    loc = locs_on_page[0]
 
             if not loc:
                 feedback = CriticFeedback(
