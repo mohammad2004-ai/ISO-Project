@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 
 from config.logging_config import logger
 from config.settings import settings
+from src.storage.database import DEFAULT_SQLITE_BUSY_TIMEOUT_MS, configure_sqlite_wal_connection
 from src.agents.applicability_agent import ApplicabilityGovernanceAgent
 from src.agents.compliance_agent import ComplianceGapAnalysisAgent
 from src.agents.critic_agent import VerificationCriticAgent
@@ -704,19 +705,45 @@ class AuditGraphBuilder:
         return self._compiled_graph
 
 
-def create_sqlite_checkpointer(db_path: Optional[str] = None) -> SqliteSaver:
+def create_sqlite_checkpointer(
+    db_path: Optional[str] = None,
+    *,
+    busy_timeout_ms: int = DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
+) -> SqliteSaver:
     """Creates a dedicated SQLite checkpointer for LangGraph execution state.
-    
+
     CRITICAL DISTINCTION:
       This SQLite database stores thread execution states and resumption checkpoints.
       It is strictly decoupled from the domain audit findings and SHA-256 review ledger.
     """
+    timeout_ms = int(busy_timeout_ms)
+    if timeout_ms < 0:
+        raise ValueError(f"Invalid busy_timeout_ms={busy_timeout_ms!r}: must be >= 0.")
+
     path = db_path or str(Path(settings.DATABASE_PATH).parent / "zu_langgraph_checkpoints.db")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
-    saver = SqliteSaver(conn)
-    saver.setup()
-    return saver
+    conn = sqlite3.connect(
+        path,
+        check_same_thread=False,
+        timeout=max(0.001, timeout_ms / 1000.0),
+    )
+    try:
+        configure_sqlite_wal_connection(
+            conn,
+            busy_timeout_ms=timeout_ms,
+            enable_foreign_keys=False,
+            ensure_wal=True,
+            db_label=f"checkpoint database '{path}'",
+        )
+        saver = SqliteSaver(conn)
+        saver.setup()
+        return saver
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        raise
 
 
 def close_checkpointer(checkpointer: Any) -> None:
