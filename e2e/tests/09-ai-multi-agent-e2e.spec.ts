@@ -461,4 +461,197 @@ test.describe('09. Live 4-Tier Physical Evidence Ingestion, AI Grounding & QM Go
 
     telemetry.assertClean();
   });
+
+  test('unsupported format (.jpg) MetadataOnly warning without false extraction, AI-disabled UI resilience, and Closed audit read-only AI lock', async ({ page }) => {
+    test.setTimeout(300_000);
+    const telemetry = attachTelemetry(page, { allowHttpStatuses: [409] });
+    const runTag = `${Date.now().toString().slice(-6)}J`;
+    const docCode = `HC-JPG-E2E-${runTag}`;
+    const jpgFilename = `hc-photo-evidence-${runTag}.jpg`;
+    const jpgBuffer = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+      0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9
+    ]);
+
+    const { auditId, auditRow, versionId, expectedSha256 } = await prepareSyntheticAuditAndUploadFileViaUi(
+      page,
+      runTag,
+      docCode,
+      {
+        name: jpgFilename,
+        mimeType: 'image/jpeg',
+        buffer: jpgBuffer
+      }
+    );
+
+    // 1. A4: Unsupported extraction format (.jpg) -> MetadataOnly mode, explicit warning, zero fabricated locators
+    await auditRow.getByRole('button', { name: /AI استشاري|AI Review/i }).click();
+    const aiModal = page.locator('div.fixed', { hasText: /المساعد التحليلي متعدد الوكلاء|Multi-Agent AI Advisory/i }).first();
+    await expect(aiModal).toBeVisible({ timeout: 10000 });
+    await expect(aiModal.getByText(/State:\s*READY/i)).toBeVisible({ timeout: 20000 });
+
+    const runBtn = aiModal.getByRole('button', { name: /تشغيل التحليل الاستشاري|Run Advisory Analysis/i });
+    const aiAnalyzePromise = page.waitForResponse(
+      res => res.url().includes(`/api/v1/audits/${auditId}/ai-analyze`) && res.request().method() === 'POST',
+      { timeout: 240_000 }
+    );
+    await runBtn.click();
+    const aiAnalyzeResp = await aiAnalyzePromise;
+    expect(aiAnalyzeResp.status()).toBe(200);
+
+    const aiBundle = await aiAnalyzeResp.json();
+    const evalJpg = (aiBundle.evaluatedEvidenceVersions as Array<Record<string, unknown>>).find(
+      v => sameUuid(v.evidenceVersionId, versionId)
+    );
+    expect(evalJpg).toBeTruthy();
+    expect(evalJpg?.originalFileName).toBe(jpgFilename);
+    expect(evalJpg?.transmissionMode).toBe('MetadataOnly');
+    expect(evalJpg?.sha256Hash).toBe(expectedSha256);
+
+    const warnings: string[] = Array.isArray(aiBundle.extractionWarnings) ? aiBundle.extractionWarnings : [];
+    expect(warnings.some(w => w.includes('.jpg'))).toBe(true);
+
+    const drafts: Array<Record<string, unknown>> = Array.isArray(aiBundle.drafts) ? aiBundle.drafts : [];
+    expect(drafts.length).toBeGreaterThanOrEqual(1);
+    for (const d of drafts) {
+      const locs = Array.isArray(d.matchedLocators) ? (d.matchedLocators as Array<Record<string, unknown>>) : [];
+      expect(locs.some(l => sameUuid(l.documentId, versionId))).toBe(false);
+    }
+
+    await expect(aiModal.getByText(/تنبيهات استخراج الأدلة|Evidence Extraction Warnings/i)).toBeVisible({ timeout: 10000 });
+    await expect(aiModal.getByText(/\.jpg/).first()).toBeVisible();
+
+    const storedRuns = readStateCollection('ai_analysis_runs').filter(r => sameUuid(r.auditId, auditId));
+    expect(storedRuns.length).toBe(1);
+    const storedRunEv = readStateCollection('ai_analysis_run_evidence_versions').find(
+      ev => sameUuid(ev.runId, String(storedRuns[0].id)) && sameUuid(ev.evidenceVersionId, versionId)
+    );
+    expect(storedRunEv?.transmissionMode).toBe('MetadataOnly');
+
+    // Exercise QM Override decision control with mandatory rationale guard
+    await aiModal.getByRole('button', { name: /تعديل بمبرر|Override/i }).nth(0).click();
+    const saveOverrideBtn = aiModal.getByRole('button', { name: /حفظ التعديل المسبب|Save Override/i });
+    await expect(saveOverrideBtn).toBeDisabled();
+    const overrideReasonText = `تجاوز مسبب لعدم قابلية استخراج الصورة النصية (${runTag})`;
+    await aiModal.getByPlaceholder(/مبرر مدير الجودة|Mandatory QM override rationale/i).fill(overrideReasonText);
+    await expect(saveOverrideBtn).toBeEnabled();
+    const overrideRespPromise = page.waitForResponse(
+      res => res.url().includes(`/api/v1/audits/${auditId}/ai-drafts/`) && res.url().includes('/decision') && res.request().method() === 'POST'
+    );
+    await saveOverrideBtn.click();
+    expect((await overrideRespPromise).status()).toBe(200);
+    await expect(aiModal.getByText(/Overridden/).first()).toBeVisible({ timeout: 10000 });
+
+    await aiModal.locator('button').first().click();
+    await expect(aiModal).toBeHidden({ timeout: 10000 });
+
+    // 2. C1: AI-disabled / unavailable state displays accurate warning without blocking normal audit workflows
+    await page.route(`**/api/v1/audits/${auditId}/ai-status`, async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          isOnline: false,
+          ollamaModelReady: false,
+          operationalState: 'DISABLED',
+          configuredModel: 'qwen3:4b-instruct',
+          statusMessage: 'AI service is disabled in configuration.'
+        })
+      });
+    });
+
+    await auditRow.getByRole('button', { name: /AI استشاري|AI Review/i }).click();
+    await expect(aiModal).toBeVisible({ timeout: 10000 });
+    await expect(aiModal.getByText(/State:\s*DISABLED/i)).toBeVisible({ timeout: 10000 });
+    await expect(aiModal.getByText(/خدمة AI غير متصلة|AI Service Offline/i)).toBeVisible();
+    await expect(aiModal.getByRole('button', { name: /تشغيل التحليل الاستشاري|Run Advisory Analysis/i })).toBeDisabled();
+    await aiModal.locator('button').first().click();
+    await expect(aiModal).toBeHidden({ timeout: 10000 });
+    await page.unroute(`**/api/v1/audits/${auditId}/ai-status`);
+
+    // Verify core Evidence Workspace and Scope modals remain fully operational
+    await auditRow.getByRole('button', { name: /^الأدلة$|^Evidence$/i }).click();
+    const evWorkspace = page.locator('div.fixed', { hasText: /ساحة الأدلة|Evidence Workspace/i }).first();
+    await expect(evWorkspace.getByText(docCode).first()).toBeVisible({ timeout: 10000 });
+    await evWorkspace.getByRole('button', { name: /إغلاق الساحة|Close Workspace/i }).click();
+    await expect(evWorkspace).toBeHidden({ timeout: 10000 });
+
+    // 3. C2 / A5: Closed audit enforces read-only lock in AiReviewPanelModal
+    let closedAudit = readStateCollection('audits').find(
+      a => String(a.currentStatus) === 'Closed' && sameUuid(a.organizationalUnitId, UNIT_IDS.HEALTH_CENTER)
+    );
+    if (!closedAudit) {
+      // Standalone run fallback: cleanly advance current synthetic audit to Closed
+      const activeMap = readStateCollection('evidence_requirement_mappings').find(
+        m => sameUuid(m.auditId, auditId) && sameUuid(m.evidenceVersionId, versionId)
+      );
+      expect(activeMap).toBeTruthy();
+      const evalRes = await apiRequestAsUser(
+        TEST_ACCOUNTS.QM.employeeNumber,
+        TEST_ACCOUNTS.QM.password,
+        'PUT',
+        `/api/v1/evidence/mappings/${String(activeMap?.id)}/evaluation`,
+        { sufficiencyStatus: 'Sufficient', auditorComments: 'Sufficient for standalone E2E closure' }
+      );
+      expect(evalRes.status).toBe(200);
+      for (const body of [
+        { toStatus: 'Assessment', reason: 'Standalone AI closure lock check', idempotencyKey: `AI-T03-${runTag}` },
+        { toStatus: 'QualityReview', reason: 'Standalone AI closure lock check', idempotencyKey: `AI-T04-${runTag}` }
+      ]) {
+        const tr = await apiRequestAsUser(TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password, 'POST', `/api/v1/audits/${auditId}/transitions`, body);
+        expect(tr.status).toBe(200);
+      }
+      const gateRes = await apiRequestAsUser(
+        TEST_ACCOUNTS.QM.employeeNumber,
+        TEST_ACCOUNTS.QM.password,
+        'PUT',
+        `/api/v1/audits/${auditId}/checklist/authorization`,
+        {
+          authorizationStatus: 'AuthorizedByReference',
+          programmeReferenceCode: `ZU-PRG-AI09-${runTag}`,
+          cycleLabel: '2026/2027',
+          applicableUnitCode: 'HEALTH_CENTER',
+          issuingAuthority: 'Deanship of Academic Development & Quality Assurance',
+          documentTitle: `Annual Audit Programme Charter AI09-${runTag}`,
+          issueDate: '2026-10-01',
+          sourceDocumentId: `DEC-AI09-${runTag}`,
+          attestationStatement: `Quality Manager attests supporting decree DEC-AI09-${runTag} for cycle 2026/2027 and HEALTH_CENTER.`,
+          qmAttestationConfirmed: true
+        }
+      );
+      expect(gateRes.status).toBe(200);
+      for (const body of [
+        { toStatus: 'ReadyForClosure', reason: 'Standalone AI closure lock check', idempotencyKey: `AI-T07-${runTag}` },
+        {
+          toStatus: 'Closed',
+          reason: 'Standalone AI closure lock check',
+          closureSummary: 'Closed for AI modal read-only lock verification',
+          finalComplianceRating: 'Compliant',
+          idempotencyKey: `AI-T10-${runTag}`
+        }
+      ]) {
+        const tr = await apiRequestAsUser(TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password, 'POST', `/api/v1/audits/${auditId}/transitions`, body);
+        expect(tr.status).toBe(200);
+      }
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: /عمليات التدقيق|Audits/i }).first().click();
+      closedAudit = readStateCollection('audits').find(a => sameUuid(a.id, auditId));
+    }
+    expect(closedAudit).toBeTruthy();
+    const closedAuditId = String(closedAudit?.id ?? '');
+
+    await page.locator('main select').nth(0).selectOption(UNIT_IDS.HEALTH_CENTER);
+    await page.locator('main select').nth(1).selectOption(String(closedAudit?.isoStandardId ?? SYNTH_E2E_STANDARD_ID));
+    await page.locator('main select').nth(2).selectOption('Closed');
+
+    const closedRow = page.locator('tbody tr', { hasText: closedAuditId }).first();
+    await expect(closedRow).toBeVisible({ timeout: 15000 });
+    await closedRow.getByRole('button', { name: /AI استشاري|AI Review/i }).click();
+
+    await expect(aiModal).toBeVisible({ timeout: 10000 });
+    await expect(aiModal.getByText(/عملية التدقيق مغلقة رسمياً \(Closed\)|This audit is Closed/i)).toBeVisible({ timeout: 10000 });
+    await expect(aiModal.getByRole('button', { name: /تشغيل التحليل الاستشاري|Run Advisory Analysis/i })).toBeDisabled();
+
+    telemetry.assertClean();
+  });
 });
