@@ -579,3 +579,146 @@ def test_ready_endpoint_closes_sqlite_connection_cleanly(tmp_path, monkeypatch):
         assert resp.status_code == 200
         assert resp.json()["db_ready"] is True
         assert close_calls >= 1
+
+
+def test_build_manifest_preserves_pdf_and_docx_base64_provenance_and_coordinates(tmp_path):
+    import base64
+    import hashlib
+    import docx
+    import pymupdf
+    from src.api.server import EvidenceInputPayload, _build_manifest_and_locators
+
+    pdf_path = tmp_path / "hc-physical-evidence.pdf"
+    pdf_doc = pymupdf.open()
+    page = pdf_doc.new_page()
+    page.insert_text((72, 72), "Health Center emergency infection control protocol approved 2026 PDF-PROOF")
+    pdf_doc.save(str(pdf_path))
+    pdf_doc.close()
+    pdf_bytes = pdf_path.read_bytes()
+    pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+
+    docx_path = tmp_path / "hc-table-evidence.docx"
+    word_doc = docx.Document()
+    tbl = word_doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Clause"
+    tbl.cell(0, 1).text = "Evidence Detail"
+    tbl.cell(1, 0).text = "SYNTH-REQ-01"
+    tbl.cell(1, 1).text = "Approved internal audit corrective action log DOCX-CELL-PROOF"
+    word_doc.save(str(docx_path))
+    docx_bytes = docx_path.read_bytes()
+    docx_sha = hashlib.sha256(docx_bytes).hexdigest()
+
+    manifest, locators, eval_ids, warnings = _build_manifest_and_locators(
+        "SESS-PROV-01",
+        [
+            EvidenceInputPayload(
+                document_id="VER-PDF-1",
+                evidence_document_id="DOC-PDF-1",
+                evidence_version_id="VER-PDF-1",
+                version_number=1,
+                document_code="HC-PDF-01",
+                original_filename="hc-physical-evidence.pdf",
+                mime_type="application/pdf",
+                sha256_hash=pdf_sha,
+                content_base64=base64.b64encode(pdf_bytes).decode("ascii"),
+            ),
+            EvidenceInputPayload(
+                document_id="VER-DOCX-1",
+                evidence_document_id="DOC-DOCX-1",
+                evidence_version_id="VER-DOCX-1",
+                version_number=1,
+                document_code="HC-DOCX-01",
+                original_filename="hc-table-evidence.docx",
+                mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                sha256_hash=docx_sha,
+                content_base64=base64.b64encode(docx_bytes).decode("ascii"),
+            ),
+        ],
+    )
+
+    assert eval_ids == ["VER-PDF-1", "VER-DOCX-1"]
+    assert warnings == []
+    assert len(manifest.documents) == 2
+
+    pdf_locs = [l for l in locators if l.document_id == "VER-PDF-1"]
+    assert len(pdf_locs) == 1
+    assert pdf_locs[0].original_filename == "hc-physical-evidence.pdf"
+    assert pdf_locs[0].file_hash_sha256 == pdf_sha
+    assert pdf_locs[0].page_number == 1
+    assert pdf_locs[0].paragraph_index is not None
+    assert "PDF-PROOF" in pdf_locs[0].verbatim_text
+    assert pdf_locs[0].normalized_text == normalize_arabic_for_search(pdf_locs[0].verbatim_text)
+
+    docx_locs = [l for l in locators if l.document_id == "VER-DOCX-1"]
+    assert len(docx_locs) == 4
+    cell_loc = next(l for l in docx_locs if l.table_index == 0 and l.row_index == 1 and l.cell_index == 1)
+    assert cell_loc.original_filename == "hc-table-evidence.docx"
+    assert cell_loc.file_hash_sha256 == docx_sha
+    assert "DOCX-CELL-PROOF" in cell_loc.verbatim_text
+    assert cell_loc.normalized_text == normalize_arabic_for_search(cell_loc.verbatim_text)
+
+
+def test_docx_table_cell_provenance_approves_critic_without_retry_loops(tmp_path):
+    import base64
+    import hashlib
+    import docx
+    from src.api.server import EvidenceInputPayload, _build_manifest_and_locators
+
+    docx_path = tmp_path / "hc-table-crit-check.docx"
+    word_doc = docx.Document()
+    tbl = word_doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "رمز البند"
+    tbl.cell(0, 1).text = "وصف الدليل الموثق"
+    tbl.cell(1, 0).text = "SYNTH-REQ-01"
+    tbl.cell(1, 1).text = "توثيق خطة التحسين ومعالجة ملاحظات التدقيق الداخلي DOCX-TABLE-PROVENANCE-2026"
+    word_doc.save(str(docx_path))
+    docx_bytes = docx_path.read_bytes()
+    docx_sha = hashlib.sha256(docx_bytes).hexdigest()
+
+    manifest, locators, _, warnings = _build_manifest_and_locators(
+        "SESS-TBL-CRIT",
+        [
+            EvidenceInputPayload(
+                document_id="VER-DOCX-TBL",
+                evidence_document_id="DOC-DOCX-TBL",
+                evidence_version_id="VER-DOCX-TBL",
+                version_number=1,
+                document_code="HC-TBL-01",
+                original_filename="hc-table-crit-check.docx",
+                mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                sha256_hash=docx_sha,
+                content_base64=base64.b64encode(docx_bytes).decode("ascii"),
+            )
+        ],
+    )
+    assert warnings == []
+
+    crit = _make_criterion(text="توثيق خطة التحسين ومعالجة ملاحظات التدقيق الداخلي")
+    mock_engine = MagicMock(spec=LocalInferenceEngine)
+    mock_engine.model_name = "mock-qwen3-tbl"
+    mock_engine.generate.return_value = EngineResponse(
+        raw_text='{"category":"CONFORMING","summary_ar":"يتوفر دليل موثق في خلية الجدول.","detailed_rationale_ar":"موثق في الجدول 0 الصف 1 العمود 1.","gap_analysis_ar":null}',
+        parsed_json={
+            "category": "CONFORMING",
+            "summary_ar": "يتوفر دليل موثق في خلية الجدول.",
+            "detailed_rationale_ar": "موثق في الجدول 0 الصف 1 العمود 1.",
+            "gap_analysis_ar": None,
+        },
+        model_name="mock-qwen3-tbl",
+    )
+
+    repo = AuditRepository(manager=DatabaseManager(db_path=str(tmp_path / "tbl_crit.db")))
+    orch = LeadOrchestratorAgent(repository=repo, inference_engine=mock_engine, persist_traces=False)
+    finding, traces = orch.orchestrate_item("SESS-TBL-CRIT", crit, manifest, locators, thread_id="thr_docx_tbl")
+
+    assert finding.conclusion_category == AuditConclusionCategory.CONFORMING
+    assert finding.critic_verdict == CriticVerdict.APPROVED
+    assert not any(t.critic_verdict == CriticVerdict.REJECTED_UNGROUNDED_CITATION for t in traces)
+    assert finding.verification_details is not None
+    matched = finding.verification_details.matched_locators[0]
+    assert matched.original_filename == "hc-table-crit-check.docx"
+    assert matched.file_hash_sha256 == docx_sha
+    assert matched.table_index == 0
+    assert matched.row_index == 1
+    assert matched.cell_index == 1
+    assert "DOCX-TABLE-PROVENANCE-2026" in matched.verbatim_text

@@ -980,29 +980,7 @@ namespace ZU.IsoSystem.Api.Services
         }
 
         private static string ExtractOriginalFileName(string? validationNotes, string fallbackTitle)
-        {
-            if (!string.IsNullOrWhiteSpace(validationNotes))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(validationNotes);
-                    if (doc.RootElement.TryGetProperty("originalFileName", out var prop))
-                    {
-                        var name = prop.GetString();
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            return name;
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore JSON parse errors and fallback
-                }
-            }
-
-            return $"{fallbackTitle}.bin";
-        }
+            => EvidenceVersionMetadataResolver.ResolveDisplayOriginalFileName(validationNotes, fallbackTitle);
 
         public async Task<EvidenceVersionDto> SupersedeVersionAsync(
             SupersedeEvidenceVersionRequest request,

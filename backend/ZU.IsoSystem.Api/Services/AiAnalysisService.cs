@@ -23,6 +23,7 @@ using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
 using ZU.IsoSystem.Api.Services.Security;
 using ZU.IsoSystem.Api.Services.Storage;
+using ZU.IsoSystem.Api.Services.Validation;
 
 namespace ZU.IsoSystem.Api.Services
 {
@@ -1073,11 +1074,6 @@ namespace ZU.IsoSystem.Api.Services
             "REQUIRES_HUMAN_REVIEW"
         };
 
-        private static readonly HashSet<string> ExtractableDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".pdf", ".docx", ".txt"
-        };
-
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             WriteIndented = true,
@@ -1278,6 +1274,13 @@ namespace ZU.IsoSystem.Api.Services
                 throw new InvalidOperationException("لا توجد متطلبات منطبقة مرتبطة بهذه العملية لإجراء التحليل الاستشاري.");
             }
 
+            var correlationId = Activity.Current?.Id ?? $"CORR-{Guid.NewGuid():N}"[..17];
+            var sessionId = $"ZU-{audit.Id:N}"[..14] + "-" + Guid.NewGuid().ToString("N")[..8];
+            var runId = Guid.NewGuid();
+            var startedAt = DateTime.UtcNow;
+            var sw = Stopwatch.StartNew();
+            var auditLock = AuditLocks.GetOrAdd(auditId, _ => new SemaphoreSlim(1, 1));
+
             // 2. Gather strictly safe evidence (Active mapping + Active version + Security scan Passed ONLY)
             var mappings = await _db.EvidenceRequirementMappings
                 .Include(m => m.EvidenceVersion)
@@ -1290,7 +1293,38 @@ namespace ZU.IsoSystem.Api.Services
                     && m.EvidenceVersion.FileSecurityScanStatus == "Passed")
                 .ToListAsync(cancellationToken);
 
-            var (evidences, runEvidenceRecords, extractionNotes) = await BuildEvidencePayloadsAsync(mappings, cancellationToken);
+            List<FastApiEvidencePayload> evidences;
+            List<AiAnalysisRunEvidenceVersion> runEvidenceRecords;
+            List<string> extractionNotes;
+            try
+            {
+                (evidences, runEvidenceRecords, extractionNotes) = await BuildEvidencePayloadsAsync(mappings, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                var cancelledRun = new AiAnalysisRun
+                {
+                    Id = runId,
+                    AuditId = auditId,
+                    SessionId = sessionId,
+                    CorrelationId = correlationId,
+                    RequestedByUserId = callerUserId,
+                    RequestedAtUtc = startedAt,
+                    CompletedAtUtc = DateTime.UtcNow,
+                    DurationMs = sw.Elapsed.TotalMilliseconds,
+                    ExecutionStatus = "CANCELLED",
+                    AdvisoryOnly = true,
+                    DegradedMode = true,
+                    UsedLlmInference = false,
+                    ConfiguredModel = string.IsNullOrWhiteSpace(request.ModelOverride) ? null : request.ModelOverride.Trim(),
+                    ScopeSnapshotSha256 = audit.ScopeSnapshot?.ScopeSnapshotSha256,
+                    ErrorCode = "CALLER_CANCELLED",
+                    ErrorMessage = "تم إلغاء الطلب من المتصل أثناء قراءة ملفات الأدلة قبل إرسال التحليل.",
+                    PythonServiceUrl = _aiSettings.BaseUrl ?? string.Empty
+                };
+                await PersistFailedRunAsync(cancelledRun, new List<AiAnalysisRunEvidenceVersion>(), auditLock, CancellationToken.None);
+                throw;
+            }
 
             // 3. Gather active unit policies as contextual governance references
             var activePolicies = await _policyService.GetPoliciesAsync(unitCode: audit.OrganizationalUnit.Code, status: "Active");
@@ -1338,9 +1372,6 @@ namespace ZU.IsoSystem.Api.Services
                 });
             }
 
-            var correlationId = Activity.Current?.Id ?? $"CORR-{Guid.NewGuid():N}"[..17];
-            var sessionId = $"ZU-{audit.Id:N}"[..14] + "-" + Guid.NewGuid().ToString("N")[..8];
-
             var payload = new FastApiAnalyzeAuditRequest
             {
                 SessionId = sessionId,
@@ -1356,11 +1387,6 @@ namespace ZU.IsoSystem.Api.Services
                 Evidences = evidences
             };
 
-            var runId = Guid.NewGuid();
-            var startedAt = DateTime.UtcNow;
-            var sw = Stopwatch.StartNew();
-
-            var auditLock = AuditLocks.GetOrAdd(auditId, _ => new SemaphoreSlim(1, 1));
             var maxExistingRunNum = await _db.AiAnalysisRuns
                 .Where(r => r.AuditId == auditId)
                 .OrderByDescending(r => r.RunNumber)
@@ -1967,37 +1993,6 @@ namespace ZU.IsoSystem.Api.Services
             return false;
         }
 
-        private static bool IsValidSha256Hex(string? sha)
-        {
-            if (string.IsNullOrWhiteSpace(sha))
-            {
-                return false;
-            }
-
-            var trimmed = sha.Trim();
-            if (trimmed.Length != 64)
-            {
-                return false;
-            }
-
-            var allZero = true;
-            foreach (var c in trimmed)
-            {
-                var isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-                if (!isHex)
-                {
-                    return false;
-                }
-
-                if (c != '0')
-                {
-                    allZero = false;
-                }
-            }
-
-            return !allZero;
-        }
-
         private async Task<(List<FastApiEvidencePayload> Payloads, List<AiAnalysisRunEvidenceVersion> Records, List<string> Warnings)>
             BuildEvidencePayloadsAsync(List<EvidenceRequirementMapping> mappings, CancellationToken cancellationToken)
         {
@@ -2012,6 +2007,8 @@ namespace ZU.IsoSystem.Api.Services
 
             foreach (var map in mappings)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var ver = map.EvidenceVersion;
                 if (!seenVersionIds.Add(ver.Id))
                 {
@@ -2019,10 +2016,15 @@ namespace ZU.IsoSystem.Api.Services
                 }
 
                 var doc = ver.EvidenceDocument;
-                var originalFilename = !string.IsNullOrWhiteSpace(ver.StoragePath)
-                    ? Path.GetFileName(ver.StoragePath)
-                    : $"{doc.DocumentCode}.pdf";
-                var ext = Path.GetExtension(originalFilename);
+                var totalSw = Stopwatch.StartNew();
+                var phaseSw = Stopwatch.StartNew();
+                var resolution = EvidenceVersionMetadataResolver.Resolve(ver, doc.DocumentCode);
+                var metadataResolutionMs = phaseSw.Elapsed.TotalMilliseconds;
+
+                var originalFilename = resolution.SanitizedOriginalFileName;
+                var effectiveMime = !string.IsNullOrWhiteSpace(resolution.DetectedMimeType)
+                    ? resolution.DetectedMimeType
+                    : ver.MimeType;
 
                 var metadata = new FastApiEvidenceMetadata
                 {
@@ -2037,22 +2039,36 @@ namespace ZU.IsoSystem.Api.Services
                 string transmissionMode = "MetadataOnly";
                 string? extractionNote = null;
                 string? contentBase64 = null;
+                double storageReadMs = 0.0;
+                double hashVerificationMs = 0.0;
+                double base64EncodingMs = 0.0;
+                long payloadBytes = 0;
 
-                var expectedSha = (ver.Sha256Hash ?? string.Empty).Trim().ToLowerInvariant();
-                var hasValidStoredSha = IsValidSha256Hex(expectedSha);
-
-                if (!hasValidStoredSha)
+                if (!resolution.HasValidSha256)
                 {
                     transmissionMode = "Skipped";
-                    extractionNote = $"تم استبعاد محتوى الملف '{originalFilename}' لعدم وجود بصمة SHA-256 صالحة أو لاستخدام بصمة صفرية/غير مكتملة في السجل.";
-                    warnings.Add(extractionNote);
+                    extractionNote = resolution.FailureReason;
+                    if (!string.IsNullOrWhiteSpace(extractionNote))
+                    {
+                        warnings.Add(extractionNote);
+                    }
                 }
-                else if (!string.IsNullOrWhiteSpace(ver.StoragePath) && ExtractableDocumentExtensions.Contains(ext))
+                else if (!resolution.IsSuitableForExtraction)
+                {
+                    transmissionMode = resolution.RecommendedTransmissionMode;
+                    extractionNote = resolution.FailureReason;
+                    if (!string.IsNullOrWhiteSpace(extractionNote))
+                    {
+                        warnings.Add(extractionNote);
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(ver.StoragePath))
                 {
                     try
                     {
                         if (await _storage.ExistsAsync(ver.StoragePath, cancellationToken))
                         {
+                            phaseSw.Restart();
                             using var stream = await _storage.OpenReadAsync(ver.StoragePath, cancellationToken);
                             using var ms = new MemoryStream();
                             var buffer = new byte[81920];
@@ -2062,6 +2078,7 @@ namespace ZU.IsoSystem.Api.Services
                             int bytesRead;
                             while ((bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken)) > 0)
                             {
+                                cancellationToken.ThrowIfCancellationRequested();
                                 readTotal += bytesRead;
                                 if (readTotal > maxFileBytes || readTotal > remainingBudgetBytes)
                                 {
@@ -2070,6 +2087,7 @@ namespace ZU.IsoSystem.Api.Services
                                 }
                                 ms.Write(buffer, 0, bytesRead);
                             }
+                            storageReadMs = phaseSw.Elapsed.TotalMilliseconds;
 
                             if (exceededLimit)
                             {
@@ -2080,25 +2098,41 @@ namespace ZU.IsoSystem.Api.Services
                             else
                             {
                                 var rawBytes = ms.ToArray();
-                                var computedSha = Convert.ToHexString(SHA256.HashData(rawBytes)).ToLowerInvariant();
+                                payloadBytes = rawBytes.LongLength;
 
-                                if (!string.Equals(expectedSha, computedSha, StringComparison.Ordinal))
+                                phaseSw.Restart();
+                                var computedSha = Convert.ToHexString(SHA256.HashData(rawBytes)).ToLowerInvariant();
+                                var shaMatches = string.Equals(resolution.ExpectedSha256, computedSha, StringComparison.Ordinal);
+                                string? sigError = null;
+                                var sigValid = shaMatches && EvidenceVersionMetadataResolver.HasValidFileSignature(
+                                    rawBytes,
+                                    resolution.OriginalExtension,
+                                    originalFilename,
+                                    out sigError);
+                                hashVerificationMs = phaseSw.Elapsed.TotalMilliseconds;
+
+                                if (!shaMatches)
                                 {
                                     transmissionMode = "Skipped";
                                     extractionNote = $"تم استبعاد محتوى الملف '{originalFilename}' بسبب عدم تطابق بصمة SHA-256 بين السجل والتخزين.";
                                     warnings.Add(extractionNote);
                                 }
-                                else if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase))
+                                else if (!sigValid)
                                 {
-                                    remainingBudgetBytes -= rawBytes.Length;
-                                    contentBase64 = Convert.ToBase64String(rawBytes);
-                                    transmissionMode = "Utf8Text";
+                                    transmissionMode = "MetadataOnly";
+                                    extractionNote = sigError;
+                                    if (!string.IsNullOrWhiteSpace(extractionNote))
+                                    {
+                                        warnings.Add(extractionNote);
+                                    }
                                 }
                                 else
                                 {
                                     remainingBudgetBytes -= rawBytes.Length;
+                                    phaseSw.Restart();
                                     contentBase64 = Convert.ToBase64String(rawBytes);
-                                    transmissionMode = "Base64File";
+                                    base64EncodingMs = phaseSw.Elapsed.TotalMilliseconds;
+                                    transmissionMode = resolution.RecommendedTransmissionMode;
                                 }
                             }
                         }
@@ -2107,19 +2141,38 @@ namespace ZU.IsoSystem.Api.Services
                             extractionNote = "File stream not present in configured storage; sent metadata provenance only.";
                         }
                     }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         extractionNote = $"تعذر قراءة تدفق الملف '{originalFilename}': {ex.Message}";
                         warnings.Add(extractionNote);
                     }
                 }
-                else if (!string.IsNullOrWhiteSpace(ext) && !ExtractableDocumentExtensions.Contains(ext))
+                else
                 {
-                    extractionNote = $"التنسيق '{ext}' غير قابل للاستخراج النصي الآلي؛ أُرسلت البيانات الوصفية فقط.";
+                    extractionNote = "File stream not present in configured storage; sent metadata provenance only.";
                 }
 
+                _logger.LogInformation(
+                    "[AI Payload] Version={VersionId} DocCode={DocumentCode} OriginalFileName={OriginalFileName} Ext={Extension} Mime={MimeType} Mode={TransmissionMode} Bytes={FileSizeBytes} MetaMs={MetadataResolutionMs:F3} ReadMs={StorageReadMs:F3} HashMs={HashVerificationMs:F3} Base64Ms={Base64EncodingMs:F3} TotalMs={TotalMs:F3}",
+                    ver.Id,
+                    doc.DocumentCode,
+                    originalFilename,
+                    resolution.OriginalExtension,
+                    effectiveMime,
+                    transmissionMode,
+                    payloadBytes,
+                    metadataResolutionMs,
+                    storageReadMs,
+                    hashVerificationMs,
+                    base64EncodingMs,
+                    totalSw.Elapsed.TotalMilliseconds);
+
                 metadata.TransmissionMode = transmissionMode;
-                var safeSha = hasValidStoredSha ? expectedSha : string.Empty;
+                var safeSha = resolution.HasValidSha256 ? resolution.ExpectedSha256 : string.Empty;
 
                 records.Add(new AiAnalysisRunEvidenceVersion
                 {
@@ -2142,7 +2195,7 @@ namespace ZU.IsoSystem.Api.Services
                     VersionNumber = ver.VersionNumber,
                     DocumentCode = doc.DocumentCode,
                     OriginalFilename = originalFilename,
-                    MimeType = ver.MimeType,
+                    MimeType = effectiveMime,
                     Sha256Hash = safeSha,
                     PageNumber = 1,
                     ParagraphIndex = evidences.Count + 1,

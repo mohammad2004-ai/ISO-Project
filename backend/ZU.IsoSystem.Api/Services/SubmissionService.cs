@@ -1261,8 +1261,14 @@ namespace ZU.IsoSystem.Api.Services
                     .Select(v => (int?)v.VersionNumber)
                     .MaxAsync(cancellationToken)) ?? 0;
 
+                var resolvedAttachmentName = !string.IsNullOrWhiteSpace(attachment.SanitizedFileName)
+                    ? attachment.SanitizedFileName
+                    : attachment.OriginalFileName;
                 var provenanceJson = JsonSerializer.Serialize(new
                 {
+                    originalFileName = resolvedAttachmentName,
+                    detectedMime = attachment.MimeType,
+                    sha256 = attachment.Sha256Hash,
                     promotedFromSubmissionRequestId = request.Id,
                     submissionRevisionId = attachment.SubmissionRevisionId,
                     revisionNumber = revNumber,
