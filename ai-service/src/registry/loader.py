@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import yaml
 
 from config.logging_config import logger
@@ -135,6 +136,26 @@ class DeclarativeRegistry:
 
     def get_applicability_rules(self) -> List[Dict[str, Any]]:
         return self.applicability_rules
+
+
+def _freeze_registry_value(value: Any) -> Any:
+    """Recursively freezes parsed YAML containers so cached rules cannot be mutated."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: _freeze_registry_value(v) for k, v in value.items()})
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return tuple(_freeze_registry_value(item) for item in value)
+    if isinstance(value, set):
+        return frozenset(_freeze_registry_value(item) for item in value)
+    return value
+
+
+def freeze_applicability_rules(
+    rules: Optional[Sequence[Mapping[str, Any]]],
+) -> Tuple[Mapping[str, Any], ...]:
+    """Builds a read-only nested snapshot of declarative applicability rules."""
+    if not rules:
+        return ()
+    return tuple(_freeze_registry_value(rule) for rule in rules)
 
 
 # Default singleton instance

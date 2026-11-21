@@ -1,6 +1,7 @@
+from contextlib import closing
+from datetime import datetime
 import hashlib
 import json
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union
 import uuid
 
@@ -24,6 +25,252 @@ class AuditRepository:
 
     def __init__(self, manager=None):
         self.db = manager or db_manager
+
+    def _insert_session(self, conn: Any, session: AuditSession) -> None:
+        sql = """
+        INSERT INTO audit_sessions (
+            session_id, entity_id, checklist_id, checklist_version,
+            standard_id, standard_edition, audit_type, audit_date,
+            lead_auditor, audit_team, dossier_manifest_id, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET
+            status=excluded.status,
+            dossier_manifest_id=excluded.dossier_manifest_id;
+        """
+        conn.execute(
+            sql,
+            (
+                session.session_id,
+                session.entity_id,
+                session.checklist_id,
+                session.checklist_version,
+                session.standard_id,
+                session.standard_edition,
+                session.audit_type,
+                session.audit_date.isoformat() if hasattr(session.audit_date, "isoformat") else str(session.audit_date),
+                session.lead_auditor,
+                session.audit_team,
+                session.dossier_manifest_id,
+                session.status,
+                session.created_at.isoformat(),
+            ),
+        )
+
+    def _insert_manifest(
+        self,
+        conn: Any,
+        manifest: DossierManifest,
+        locators: Optional[List[SourceLocator]] = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO dossier_manifests (manifest_id, session_id, manifest_hash_sha256, total_documents, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(manifest_id) DO NOTHING;
+            """,
+            (
+                manifest.manifest_id,
+                manifest.session_id,
+                manifest.manifest_hash_sha256,
+                manifest.total_documents,
+                manifest.created_at.isoformat(),
+            ),
+        )
+
+        for doc in manifest.documents:
+            conn.execute(
+                """
+                INSERT INTO dossier_documents (
+                    document_id, manifest_id, original_filename, file_path, file_hash_sha256,
+                    file_size_bytes, document_role, intake_status, page_count, table_count,
+                    paragraph_count, ocr_status_message, ingested_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(document_id) DO UPDATE SET
+                    intake_status=excluded.intake_status,
+                    ocr_status_message=excluded.ocr_status_message;
+                """,
+                (
+                    doc.document_id,
+                    manifest.manifest_id,
+                    doc.original_filename,
+                    doc.file_path,
+                    doc.file_hash_sha256,
+                    doc.file_size_bytes,
+                    doc.document_role.value if hasattr(doc.document_role, "value") else str(doc.document_role),
+                    doc.intake_status.value if hasattr(doc.intake_status, "value") else str(doc.intake_status),
+                    doc.page_count,
+                    doc.table_count,
+                    doc.paragraph_count,
+                    doc.ocr_status_message,
+                    doc.ingested_at.isoformat(),
+                ),
+            )
+
+        if locators:
+            locator_tuples = [
+                (
+                    loc.document_id,
+                    loc.original_filename,
+                    loc.file_hash_sha256,
+                    loc.page_number,
+                    loc.table_index,
+                    loc.row_index,
+                    loc.cell_index,
+                    loc.paragraph_index,
+                    loc.verbatim_text,
+                    loc.normalized_text,
+                )
+                for loc in locators
+            ]
+            conn.executemany(
+                """
+                INSERT INTO extracted_locators (
+                    document_id, original_filename, file_hash_sha256, page_number,
+                    table_index, row_index, cell_index, paragraph_index, verbatim_text, normalized_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                locator_tuples,
+            )
+
+    def _insert_finding(self, conn: Any, finding: AuditFinding) -> None:
+        conn.execute(
+            """
+            INSERT INTO audit_findings (
+                finding_id, session_id, criterion_id, item_code, criteria_text,
+                clause_reference, conclusion_category, summary_ar, similarity_score,
+                adequacy_status, verification_notes, review_state, auditor_decision_rationale,
+                auditor_username, reviewed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(finding_id) DO UPDATE SET
+                conclusion_category=excluded.conclusion_category,
+                summary_ar=excluded.summary_ar,
+                review_state=excluded.review_state,
+                auditor_decision_rationale=excluded.auditor_decision_rationale,
+                auditor_username=excluded.auditor_username,
+                reviewed_at=excluded.reviewed_at;
+            """,
+            (
+                finding.finding_id,
+                finding.session_id,
+                finding.criterion_id,
+                finding.item_code,
+                finding.criteria_text,
+                finding.clause_reference,
+                finding.conclusion_category.value if hasattr(finding.conclusion_category, "value") else str(finding.conclusion_category),
+                finding.summary_ar,
+                finding.verification_details.candidate_similarity_score if finding.verification_details else 0.0,
+                finding.verification_details.adequacy_status.value if (finding.verification_details and hasattr(finding.verification_details.adequacy_status, "value")) else None,
+                finding.verification_details.verification_notes if finding.verification_details else None,
+                finding.review_state.value if hasattr(finding.review_state, "value") else str(finding.review_state),
+                finding.auditor_decision_rationale,
+                finding.auditor_username,
+                finding.reviewed_at.isoformat() if finding.reviewed_at else None,
+            ),
+        )
+
+        if finding.absence_provenance:
+            conn.execute(
+                """
+                INSERT INTO absence_provenance_records (
+                    absence_record_id, finding_id, session_id, criterion_id,
+                    dossier_manifest_hash, evaluated_hashes_json, queries_json,
+                    max_similarity, explanatory_rationale, evaluated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(absence_record_id) DO NOTHING;
+                """,
+                (
+                    finding.absence_provenance.absence_record_id,
+                    finding.finding_id,
+                    finding.session_id,
+                    finding.criterion_id,
+                    finding.absence_provenance.dossier_manifest_hash,
+                    json.dumps(finding.absence_provenance.evaluated_document_hashes),
+                    json.dumps(finding.absence_provenance.queries_executed),
+                    finding.absence_provenance.max_similarity_observed,
+                    finding.absence_provenance.explanatory_rationale,
+                    finding.absence_provenance.evaluated_at.isoformat(),
+                ),
+            )
+
+        if finding.verification_details and finding.verification_details.matched_locators:
+            for loc in finding.verification_details.matched_locators:
+                row = conn.execute(
+                    """
+                    SELECT locator_id FROM extracted_locators
+                    WHERE document_id = ? AND verbatim_text = ?
+                    LIMIT 1;
+                    """,
+                    (loc.document_id, loc.verbatim_text),
+                ).fetchone()
+                if row:
+                    conn.execute(
+                        """
+                        INSERT INTO finding_evidence_links (finding_id, locator_id)
+                        VALUES (?, ?)
+                        ON CONFLICT DO NOTHING;
+                        """,
+                        (finding.finding_id, row["locator_id"]),
+                    )
+
+    def _insert_traces(self, conn: Any, traces: List[Any]) -> None:
+        if not traces:
+            return
+        sql = """
+        INSERT INTO agent_execution_traces (
+            trace_id, session_id, criterion_id, agent_role, status,
+            model_name, execution_time_ms, input_summary, output_summary,
+            critic_verdict, critic_notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(trace_id) DO NOTHING;
+        """
+        for t in traces:
+            trace_dict = t.model_dump() if hasattr(t, "model_dump") else t
+            role_val = trace_dict.get("agent_role")
+            role_str = role_val.value if hasattr(role_val, "value") else str(role_val).replace("AgentRole.", "")
+            status_val = trace_dict.get("status")
+            status_str = status_val.value if hasattr(status_val, "value") else str(status_val).replace("AgentStatus.", "")
+            verdict_val = trace_dict.get("critic_verdict")
+            if hasattr(verdict_val, "value"):
+                verdict_str = verdict_val.value
+            elif verdict_val:
+                verdict_str = str(verdict_val).replace("CriticVerdict.", "")
+            else:
+                verdict_str = None
+
+            conn.execute(
+                sql,
+                (
+                    trace_dict.get("trace_id"),
+                    trace_dict.get("session_id"),
+                    trace_dict.get("criterion_id"),
+                    role_str,
+                    status_str,
+                    trace_dict.get("model_name"),
+                    trace_dict.get("execution_time_ms", 0.0),
+                    trace_dict.get("input_summary", ""),
+                    trace_dict.get("output_summary", ""),
+                    verdict_str,
+                    trace_dict.get("critic_notes"),
+                    trace_dict.get("created_at").isoformat() if hasattr(trace_dict.get("created_at"), "isoformat") else str(trace_dict.get("created_at")),
+                ),
+            )
+
+    def save_completed_session_bundle(
+        self,
+        session: AuditSession,
+        manifest: DossierManifest,
+        locators: Optional[List[SourceLocator]],
+        findings: List[AuditFinding],
+        traces: List[Any],
+    ) -> None:
+        """Atomically persists all 8 analysis tables in a single SQLite transaction and closes the connection."""
+        with closing(self.db.get_connection()) as conn:
+            with conn:
+                self._insert_session(conn, session)
+                self._insert_manifest(conn, manifest, locators)
+                for finding in findings:
+                    self._insert_finding(conn, finding)
+                self._insert_traces(conn, traces)
 
     # 1. Audit Session Management
     def save_audit_session(self, session: AuditSession) -> None:

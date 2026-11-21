@@ -39,7 +39,11 @@ class VerificationCriticAgent(BaseAgent):
       6. Feedback Continuity: Detects malformed/contradictory feedback or repeated identical rejections.
     """
 
-    def __init__(self, inference_engine: Optional[LocalInferenceEngine] = None):
+    def __init__(
+        self,
+        inference_engine: Optional[LocalInferenceEngine] = None,
+        cancellation: Optional[Any] = None,
+    ):
         super().__init__(
             role=AgentRole.VERIFICATION_CRITIC,
             inference_engine=inference_engine,
@@ -49,6 +53,11 @@ class VerificationCriticAgent(BaseAgent):
                 "enforce_non_negotiables",
             ],
         )
+        self.cancellation = cancellation
+
+    def _check_cancelled(self) -> None:
+        if self.cancellation is not None:
+            self.cancellation.raise_if_cancelled()
 
     def evaluate_proposal(
         self,
@@ -62,6 +71,7 @@ class VerificationCriticAgent(BaseAgent):
         ocr_pending_docs: Optional[List[str]] = None,
     ) -> Tuple[CriticFeedback, List[AgentTraceEntry]]:
         """Scrutinizes the proposal and yields an approval or actionable rejection with feedback."""
+        self._check_cancelled()
         start_time = time.perf_counter()
         traces: List[AgentTraceEntry] = []
         safe_iteration = max(1, int(iteration) if isinstance(iteration, int) else 1)
@@ -154,6 +164,7 @@ class VerificationCriticAgent(BaseAgent):
         }
 
         for cit in proposal.citations:
+            self._check_cancelled()
             if not cit.verbatim_quote or not cit.verbatim_quote.strip():
                 feedback = CriticFeedback(
                     verdict=CriticVerdict.REJECTED_UNGROUNDED_CITATION,
@@ -342,7 +353,10 @@ class VerificationCriticAgent(BaseAgent):
             if c.document_role in (DocumentRole.AUDIT_EVIDENCE, DocumentRole.INSTRUCTION_MANUAL)
         ]
         if direct_cits and proposal.conclusion_category == AuditConclusionCategory.CONFORMING:
-            signals = [assess_citation_signals(c.verbatim_quote, c.document_role) for c in direct_cits]
+            signals = []
+            for c in direct_cits:
+                self._check_cancelled()
+                signals.append(assess_citation_signals(c.verbatim_quote, c.document_role))
             if all(s.blocks_auto_conforming for s in signals):
                 notes = "؛ ".join(s.summary_notes_ar for s in signals if s.summary_notes_ar)
                 feedback = CriticFeedback(

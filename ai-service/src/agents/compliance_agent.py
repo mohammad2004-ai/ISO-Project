@@ -2,6 +2,7 @@ import time
 from typing import List, Optional, Tuple
 
 from config.logging_config import logger
+from src.core.cancellation import AnalysisCancelledError
 from src.agents.base_agent import BaseAgent
 from src.agents.evidence_signals import assess_citation_signals, detect_conflicting_citations
 from src.agents.inference.local_engine import EngineUnavailableError, LocalInferenceEngine
@@ -404,6 +405,8 @@ class ComplianceGapAnalysisAgent(BaseAgent):
                 status = AgentStatus.DEGRADED_NO_LLM
                 error_note = "Local LLM unavailable; deterministic rule guard applied."
                 logger.warning(f"[ComplianceAgent] LLM unavailable for {criterion.item_code}, falling back to rule guard.")
+            except AnalysisCancelledError:
+                raise
             except Exception as exc:
                 status = AgentStatus.ERROR
                 error_note = f"Compliance LLM agent failure: {exc}"
