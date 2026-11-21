@@ -43,5 +43,8 @@ include = ["config*", "src*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
-addopts = "-v"
+addopts = ["-v", "-m", "not external_fixtures"]
+markers = [
+    "external_fixtures: Opt-in integration tests requiring external institutional reference or calibration files (set ZU_EXTERNAL_FIXTURES_ENABLED=true and ZU_REFERENCE_DIR / ZU_CALIBRATION_DIR).",
+]
 

@@ -45,6 +45,6 @@ def test_it_college_populated_checklist_docx(reference_dir):
 def test_ignore_office_lock_file(reference_dir):
     """Asserts that MS Office lock files starting with ~$ are recognized and ignored cleanly."""
     lock_file = reference_dir / "~$وذج فحص التدقيق الداخلي كليات جديد.docx"
-    if lock_file.exists():
-        with pytest.raises(OfficeLockFileIgnoredError):
-            parse_docx_file(lock_file)
+    assert lock_file.is_file(), f"Synthetic Office lock file missing: {lock_file}"
+    with pytest.raises(OfficeLockFileIgnoredError):
+        parse_docx_file(lock_file)
