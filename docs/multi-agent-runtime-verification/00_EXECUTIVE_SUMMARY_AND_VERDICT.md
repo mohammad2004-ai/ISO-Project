@@ -1,5 +1,9 @@
 # ZU-ISO-System Multi-Agent Runtime, Integration & Reliability Verification — Executive Summary
 
+> [!NOTE]
+> **2026-11-21 Post-Remediation 07 Update:**
+> At baseline commit `9b75db5d5d8b28fa5a780c5825c2a92eaa753023`, uploaded physical evidence files were stored with opaque `.bin` extensions and classified as `MetadataOnly` by `AiAdvisoryService`, so Playwright `09` relied on `SupplementalEvidenceText`. **Remediation 07** resolved `.bin` metadata resolution via `EvidenceVersionMetadataResolver` and verified live 4-tier extraction of uploaded physical PDF and DOCX files with empty `SupplementalEvidenceText`. See `docs/physical-evidence-ai-ingestion-verification/00_EXECUTIVE_SUMMARY_AND_VERDICT.md`.
+
 **Verification Date:** 2026-11-21  
 **Repository:** `mohammad2004-ai/ISO-Project` (`main` @ `55c9444ac7e7bc13f029e90783d0fba42dd08338` + local verification fixes, uncommitted)  
 **Overall Verdict:** **`PASS — VERIFIED END-TO-END (MULTI-AGENT, FULL-STACK 4-TIER LIVE AI, AND PRODUCTION-EQUIVALENT RELEASE)`**  

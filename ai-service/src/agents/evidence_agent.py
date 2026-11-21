@@ -197,6 +197,8 @@ class EvidenceAnalysisCitationAgent(BaseAgent):
                 loc.page_number,
                 loc.paragraph_index,
                 loc.table_index,
+                loc.row_index,
+                getattr(loc, "cell_index", None),
                 extracted_quote,
             )
             if dedup_key in seen_citation_keys:
