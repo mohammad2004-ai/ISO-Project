@@ -1979,15 +1979,19 @@ def create_app(
             else MemorySaver()
         )
         # Graph-level repository writes are disabled; server.py owns the final atomic bundle commit.
-        return LeadOrchestratorAgent(
-            repository=None,
-            inference_engine=engine,
-            checkpointer=checkpointer,
-            max_retries=active_config.MAX_CRITIC_RETRIES,
-            persist_traces=False,
-            cancellation=cancellation,
-            applicability_rules=applicability_rules,
-        )
+        try:
+            return LeadOrchestratorAgent(
+                repository=None,
+                inference_engine=engine,
+                checkpointer=checkpointer,
+                max_retries=active_config.MAX_CRITIC_RETRIES,
+                persist_traces=False,
+                cancellation=cancellation,
+                applicability_rules=applicability_rules,
+            )
+        except BaseException:
+            close_checkpointer(checkpointer)
+            raise
 
     @contextmanager
     def _orchestrator_scope(

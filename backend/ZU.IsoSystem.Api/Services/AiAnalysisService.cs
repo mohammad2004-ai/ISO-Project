@@ -1075,7 +1075,7 @@ namespace ZU.IsoSystem.Api.Services
 
         private static readonly HashSet<string> ExtractableDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".pdf", ".docx", ".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log"
+            ".pdf", ".docx", ".txt"
         };
 
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -2088,10 +2088,7 @@ namespace ZU.IsoSystem.Api.Services
                                     extractionNote = $"تم استبعاد محتوى الملف '{originalFilename}' بسبب عدم تطابق بصمة SHA-256 بين السجل والتخزين.";
                                     warnings.Add(extractionNote);
                                 }
-                                else if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
-                                         ext.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                                         ext.Equals(".csv", StringComparison.OrdinalIgnoreCase) ||
-                                         ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
+                                else if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase))
                                 {
                                     remainingBudgetBytes -= rawBytes.Length;
                                     contentBase64 = Convert.ToBase64String(rawBytes);

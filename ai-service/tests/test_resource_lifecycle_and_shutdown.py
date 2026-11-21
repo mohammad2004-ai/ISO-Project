@@ -3,6 +3,7 @@ import asyncio
 import concurrent.futures
 import hashlib
 from pathlib import Path
+import sqlite3
 from types import MappingProxyType, SimpleNamespace
 import threading
 import time
@@ -1163,4 +1164,106 @@ def test_route_shutdown_lease_denial_and_queued_waiter_rejection_for_item_and_au
             await adm_pre.shutdown()
 
     asyncio.run(_run())
+
+
+def test_orchestrator_construction_failure_closes_sqlite_checkpointer_without_masking_and_success_closes_once(
+    tmp_path,
+    monkeypatch,
+):
+    defs_dir = _make_defs_dir(tmp_path / "cp_guard", rule_id="RULE-CP")
+    cp_path = tmp_path / "cp_guard_checkpoints.db"
+    repo = AuditRepository(manager=DatabaseManager(db_path=str(tmp_path / "cp_guard_repo.db")))
+    cfg = _make_config(defs_dir)
+    app = create_app(
+        repository=repo,
+        checkpoint_db_path=str(cp_path),
+        config=cfg,
+        service_token=TEST_TOKEN,
+    )
+
+    import src.agents.orchestrator as orchestrator_mod
+    import src.api.server as server_mod
+
+    created_checkpointers: List[Any] = []
+    closed_checkpointers: List[Any] = []
+    orig_create_cp = server_mod.create_sqlite_checkpointer
+    orig_close_cp = server_mod.close_checkpointer
+
+    def _spied_create_cp(*args, **kwargs):
+        cp = orig_create_cp(*args, **kwargs)
+        created_checkpointers.append(cp)
+        return cp
+
+    def _spied_close_cp(cp):
+        closed_checkpointers.append(cp)
+        return orig_close_cp(cp)
+
+    monkeypatch.setattr(server_mod, "create_sqlite_checkpointer", _spied_create_cp)
+    monkeypatch.setattr(server_mod, "close_checkpointer", _spied_close_cp)
+    monkeypatch.setattr(orchestrator_mod, "close_checkpointer", _spied_close_cp)
+
+    # 1. Failure during LeadOrchestratorAgent.__init__ after real SQLite checkpointer creation
+    orig_orch_init = LeadOrchestratorAgent.__init__
+
+    def _failing_orch_init(self, *args, **kwargs):
+        raise RuntimeError("simulated orchestrator init failure")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(LeadOrchestratorAgent, "__init__", _failing_orch_init)
+        with pytest.raises(RuntimeError, match="simulated orchestrator init failure"):
+            with TestClient(app, headers=AUTH_HEADERS, raise_server_exceptions=True) as client:
+                payload = _sample_item_payload("SESS-CP-FAIL")
+                payload["persist_session"] = True
+                client.post("/api/v1/analyze-item", json=payload)
+
+    assert len(created_checkpointers) == 1
+    failed_cp = created_checkpointers[0]
+    assert closed_checkpointers == [failed_cp]
+    with pytest.raises(sqlite3.ProgrammingError):
+        failed_cp.conn.execute("SELECT 1;")
+    assert cp_path.exists()
+    cp_path.unlink()
+    assert not cp_path.exists()
+
+    # 2. Successful construction: open during orchestrator execution, closed exactly once at scope exit
+    created_checkpointers.clear()
+    closed_checkpointers.clear()
+    conn_open_inside_work: List[int] = []
+    mem_savers_seen: List[bool] = []
+
+    def _ok_orchestrate_item(self, session_id, criterion, dossier_manifest, all_locators, thread_id=None):
+        if hasattr(self.checkpointer, "conn"):
+            row = self.checkpointer.conn.execute("SELECT 1;").fetchone()
+            conn_open_inside_work.append(row[0])
+            assert len(closed_checkpointers) == 0
+        else:
+            mem_savers_seen.append(True)
+        return _fake_finding(session_id, criterion), []
+
+    monkeypatch.setattr(LeadOrchestratorAgent, "__init__", orig_orch_init)
+    monkeypatch.setattr(LeadOrchestratorAgent, "orchestrate_item", _ok_orchestrate_item)
+
+    with TestClient(app, headers=AUTH_HEADERS, raise_server_exceptions=True) as client:
+        ok_payload = _sample_item_payload("SESS-CP-OK")
+        ok_payload["persist_session"] = True
+        resp = client.post("/api/v1/analyze-item", json=ok_payload)
+        assert resp.status_code == 200
+
+        # Non-persistent request preserves MemorySaver without SQLite checkpointer creation
+        mem_payload = _sample_item_payload("SESS-MEM-OK")
+        mem_payload["persist_session"] = False
+        mem_resp = client.post("/api/v1/analyze-item", json=mem_payload)
+        assert mem_resp.status_code == 200
+
+    assert conn_open_inside_work == [1]
+    assert mem_savers_seen == [True]
+    assert len(created_checkpointers) == 1
+    ok_cp = created_checkpointers[0]
+    assert len(closed_checkpointers) == 2  # [ok_cp (SQLite), MemorySaver (no-op from non-persistent call)]
+    assert closed_checkpointers[0] is ok_cp
+    with pytest.raises(sqlite3.ProgrammingError):
+        ok_cp.conn.execute("SELECT 1;")
+    cp_path.unlink()
+    assert not cp_path.exists()
+
 
