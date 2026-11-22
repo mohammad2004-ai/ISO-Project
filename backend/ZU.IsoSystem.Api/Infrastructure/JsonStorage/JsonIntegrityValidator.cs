@@ -2559,6 +2559,202 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         $"Audit '{oldAudit.Id}' scope/identity metadata is immutable after finalization/closure.");
                 }
             }
+
+            // Remediation B: WorkflowTransitions freeze for finalized and closed audits
+            var prevTransitionById = SafeToMap(prev.WorkflowTransitions, t => t.Id);
+            var nextTransitionById = SafeToMap(next.WorkflowTransitions, t => t.Id);
+            foreach (var oldTransition in prev.WorkflowTransitions)
+            {
+                if (!finalizedAuditIds.Contains(oldTransition.AuditId) && !closedAuditIds.Contains(oldTransition.AuditId)) continue;
+                var code = closedAuditIds.Contains(oldTransition.AuditId)
+                    ? "AUDIT_CLOSED_CHECKLIST_IMMUTABLE"
+                    : "POST_FINALIZATION_CHECKLIST_IMMUTABLE";
+                if (!nextTransitionById.TryGetValue(oldTransition.Id, out var curTransition))
+                {
+                    throw new JsonStorageConstraintException("23514", code,
+                        $"WorkflowTransition '{oldTransition.Id}' cannot be deleted after audit finalization/closure.");
+                }
+                if (oldTransition.AuditId != curTransition.AuditId ||
+                    oldTransition.FromStatus != curTransition.FromStatus ||
+                    oldTransition.ToStatus != curTransition.ToStatus ||
+                    oldTransition.TriggeredByUserId != curTransition.TriggeredByUserId ||
+                    oldTransition.TransitionedAtUtc != curTransition.TransitionedAtUtc ||
+                    oldTransition.Reason != curTransition.Reason ||
+                    oldTransition.IdempotencyKey != curTransition.IdempotencyKey ||
+                    oldTransition.Metadata != curTransition.Metadata)
+                {
+                    throw new JsonStorageConstraintException("23514", code,
+                        $"WorkflowTransition '{oldTransition.Id}' is immutable after audit finalization/closure.");
+                }
+            }
+
+            var closureTransitionCountByAudit = new Dictionary<Guid, int>();
+            foreach (var curTransition in next.WorkflowTransitions)
+            {
+                if (!finalizedAuditIds.Contains(curTransition.AuditId) && !closedAuditIds.Contains(curTransition.AuditId)) continue;
+                if (prevTransitionById.TryGetValue(curTransition.Id, out var prevMatch) && prevMatch.AuditId == curTransition.AuditId) continue;
+
+                var isNew = !prevTransitionById.ContainsKey(curTransition.Id);
+                if (isNew && !prevAuditMap.ContainsKey(curTransition.AuditId))
+                {
+                    continue;
+                }
+                var isLegitimateClosureTransition =
+                    isNew &&
+                    prevAuditMap.TryGetValue(curTransition.AuditId, out var prevAudit) &&
+                    nextAuditById.TryGetValue(curTransition.AuditId, out var nextAudit) &&
+                    prevAudit.CurrentStatus == "ReadyForClosure" &&
+                    nextAudit.CurrentStatus == "Closed" &&
+                    curTransition.FromStatus == "ReadyForClosure" &&
+                    curTransition.ToStatus == "Closed";
+
+                if (isLegitimateClosureTransition)
+                {
+                    closureTransitionCountByAudit.TryGetValue(curTransition.AuditId, out var count);
+                    count++;
+                    if (count == 1)
+                    {
+                        closureTransitionCountByAudit[curTransition.AuditId] = count;
+                        continue;
+                    }
+                }
+
+                var code = closedAuditIds.Contains(curTransition.AuditId)
+                    ? "AUDIT_CLOSED_CHECKLIST_IMMUTABLE"
+                    : "POST_FINALIZATION_CHECKLIST_IMMUTABLE";
+                throw new JsonStorageConstraintException("23514", code,
+                    $"Cannot insert or reassign WorkflowTransition '{curTransition.Id}' into finalized/closed Audit '{curTransition.AuditId}'.");
+            }
+
+            // Remediation C: EvidenceDocuments metadata freeze when referenced by finalized or closed audits
+            var protectedDocIds = new HashSet<Guid>();
+            var closedDocIds = new HashSet<Guid>();
+            var evidenceDocByVersionId = new Dictionary<Guid, Guid>();
+
+            foreach (var ev in prev.EvidenceVersions)
+            {
+                evidenceDocByVersionId[ev.Id] = ev.EvidenceDocumentId;
+                if (ev.AuditId.HasValue)
+                {
+                    if (closedAuditIds.Contains(ev.AuditId.Value))
+                    {
+                        protectedDocIds.Add(ev.EvidenceDocumentId);
+                        closedDocIds.Add(ev.EvidenceDocumentId);
+                    }
+                    else if (finalizedAuditIds.Contains(ev.AuditId.Value))
+                    {
+                        protectedDocIds.Add(ev.EvidenceDocumentId);
+                    }
+                }
+            }
+            foreach (var ev in next.EvidenceVersions)
+            {
+                evidenceDocByVersionId[ev.Id] = ev.EvidenceDocumentId;
+                if (ev.AuditId.HasValue)
+                {
+                    if (closedAuditIds.Contains(ev.AuditId.Value))
+                    {
+                        protectedDocIds.Add(ev.EvidenceDocumentId);
+                        closedDocIds.Add(ev.EvidenceDocumentId);
+                    }
+                    else if (finalizedAuditIds.Contains(ev.AuditId.Value))
+                    {
+                        protectedDocIds.Add(ev.EvidenceDocumentId);
+                    }
+                }
+            }
+            foreach (var link in prev.AuditChecklistEvidenceLinks)
+            {
+                if (closedAuditIds.Contains(link.AuditId))
+                {
+                    protectedDocIds.Add(link.EvidenceDocumentId);
+                    closedDocIds.Add(link.EvidenceDocumentId);
+                }
+                else if (finalizedAuditIds.Contains(link.AuditId))
+                {
+                    protectedDocIds.Add(link.EvidenceDocumentId);
+                }
+            }
+            foreach (var link in next.AuditChecklistEvidenceLinks)
+            {
+                if (closedAuditIds.Contains(link.AuditId))
+                {
+                    protectedDocIds.Add(link.EvidenceDocumentId);
+                    closedDocIds.Add(link.EvidenceDocumentId);
+                }
+                else if (finalizedAuditIds.Contains(link.AuditId))
+                {
+                    protectedDocIds.Add(link.EvidenceDocumentId);
+                }
+            }
+            foreach (var mapping in prev.EvidenceRequirementMappings)
+            {
+                if (evidenceDocByVersionId.TryGetValue(mapping.EvidenceVersionId, out var docId))
+                {
+                    if (closedAuditIds.Contains(mapping.AuditId))
+                    {
+                        protectedDocIds.Add(docId);
+                        closedDocIds.Add(docId);
+                    }
+                    else if (finalizedAuditIds.Contains(mapping.AuditId))
+                    {
+                        protectedDocIds.Add(docId);
+                    }
+                }
+            }
+            foreach (var mapping in next.EvidenceRequirementMappings)
+            {
+                if (evidenceDocByVersionId.TryGetValue(mapping.EvidenceVersionId, out var docId))
+                {
+                    if (closedAuditIds.Contains(mapping.AuditId))
+                    {
+                        protectedDocIds.Add(docId);
+                        closedDocIds.Add(docId);
+                    }
+                    else if (finalizedAuditIds.Contains(mapping.AuditId))
+                    {
+                        protectedDocIds.Add(docId);
+                    }
+                }
+            }
+
+            var nextDocById = SafeToMap(next.EvidenceDocuments, d => d.Id);
+            foreach (var oldDoc in prev.EvidenceDocuments)
+            {
+                if (!protectedDocIds.Contains(oldDoc.Id)) continue;
+                var code = closedDocIds.Contains(oldDoc.Id)
+                    ? "AUDIT_CLOSED_CHECKLIST_IMMUTABLE"
+                    : "POST_FINALIZATION_CHECKLIST_IMMUTABLE";
+                if (!nextDocById.TryGetValue(oldDoc.Id, out var curDoc))
+                {
+                    throw new JsonStorageConstraintException("23514", code,
+                        $"EvidenceDocument '{oldDoc.Id}' is referenced by a finalized/closed audit and cannot be deleted.");
+                }
+                if (oldDoc.OrganizationalUnitId != curDoc.OrganizationalUnitId ||
+                    oldDoc.DocumentCode != curDoc.DocumentCode ||
+                    oldDoc.Title != curDoc.Title ||
+                    oldDoc.Category != curDoc.Category ||
+                    oldDoc.IsActive != curDoc.IsActive ||
+                    oldDoc.CreatedAtUtc != curDoc.CreatedAtUtc)
+                {
+                    throw new JsonStorageConstraintException("23514", code,
+                        $"EvidenceDocument '{oldDoc.Id}' metadata is immutable while referenced by a finalized/closed audit.");
+                }
+            }
+
+            // Remediation D: Prevent new or reassigned AiDraftReviewDecisions into finalized or closed audits
+            var prevDecisionById = SafeToMap(prev.AiDraftReviewDecisions, d => d.Id);
+            foreach (var curDecision in next.AiDraftReviewDecisions)
+            {
+                if (!finalizedAuditIds.Contains(curDecision.AuditId) && !closedAuditIds.Contains(curDecision.AuditId)) continue;
+                if (prevDecisionById.TryGetValue(curDecision.Id, out var prevMatch) && prevMatch.AuditId == curDecision.AuditId) continue;
+
+                var code = closedAuditIds.Contains(curDecision.AuditId)
+                    ? "AUDIT_CLOSED_CHECKLIST_IMMUTABLE"
+                    : "POST_FINALIZATION_CHECKLIST_IMMUTABLE";
+                throw new JsonStorageConstraintException("23514", code,
+                    $"Cannot append or reassign AiDraftReviewDecision '{curDecision.Id}' into finalized/closed Audit '{curDecision.AuditId}'.");
+            }
         }
 
         private static void FreezeAuditScopedCollection<T>(

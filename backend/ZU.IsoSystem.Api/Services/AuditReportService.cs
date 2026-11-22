@@ -1053,41 +1053,136 @@ namespace ZU.IsoSystem.Api.Services
 
             using (doc)
             {
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
                 {
                     throw new TransitionValidationException(
                         "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
                         "لقطة التقرير الرسمي المعتمد غير صالحة بنيوياً.");
                 }
 
-                string[] requiredProps =
+                static string RequireNonEmptyString(JsonElement parent, string propName, string context)
                 {
-                    "reportNumber",
-                    "audit",
-                    "sectionsCatalog",
-                    "section1GeneralInfo",
-                    "section2AuditScope",
-                    "section3Methodology",
-                    "section4Strengths",
-                    "section5NonConformities",
-                    "section6OpportunitiesForImprovement",
-                    "section7Recommendations",
-                    "section8OverallAssessment",
-                    "section9Conclusion",
-                    "section10Approvals"
-                };
-
-                foreach (var prop in requiredProps)
-                {
-                    if (!TryGetJsonPropertyIgnoreCase(doc.RootElement, prop, out _))
+                    if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) ||
+                        el.ValueKind != JsonValueKind.String ||
+                        string.IsNullOrWhiteSpace(el.GetString()))
                     {
                         throw new TransitionValidationException(
                             "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
-                            $"لقطة التقرير الرسمي المعتمد ناقصة وتفتقد القسم '{prop}'.");
+                            $"لقطة التقرير الرسمي المعتمد تفتقد نصاً إلزامياً '{context}.{propName}'.");
+                    }
+                    return el.GetString()!;
+                }
+
+                static JsonElement RequireKind(JsonElement parent, string propName, JsonValueKind kind, string context)
+                {
+                    if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) || el.ValueKind != kind)
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تفتقد أو تخالف نوع الحقل '{context}.{propName}'.");
+                    }
+                    return el;
+                }
+
+                var rootReportNo = RequireNonEmptyString(root, "reportNumber", "root");
+                var rootStatus = RequireNonEmptyString(root, "reportStatus", "root");
+                if (!string.Equals(rootStatus, "Finalized", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        $"حالة التقرير في اللقطة المحفوظة ('{rootStatus}') لا تطابق Finalized.");
+                }
+
+                // Required top-level arrays
+                var catalogEl = RequireKind(root, "sectionsCatalog", JsonValueKind.Array, "root");
+                if (catalogEl.GetArrayLength() == 0)
+                {
+                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "فهرس أقسام اللقطة فارغ.");
+                }
+                RequireKind(root, "section4Strengths", JsonValueKind.Array, "root");
+                RequireKind(root, "section5NonConformities", JsonValueKind.Array, "root");
+                RequireKind(root, "section6OpportunitiesForImprovement", JsonValueKind.Array, "root");
+                RequireKind(root, "section7Recommendations", JsonValueKind.Array, "root");
+                RequireKind(root, "applicablePolicies", JsonValueKind.Array, "root");
+                RequireKind(root, "officialFindings", JsonValueKind.Array, "root");
+                RequireKind(root, "reviewedAiDrafts", JsonValueKind.Array, "root");
+
+                // Required nested Audit object
+                var auditEl = RequireKind(root, "audit", JsonValueKind.Object, "root");
+                var snapAuditIdStr = RequireNonEmptyString(auditEl, "id", "audit");
+                if (!Guid.TryParse(snapAuditIdStr, out var snapAuditId) || snapAuditId == Guid.Empty)
+                {
+                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "معرف التدقيق داخل اللقطة غير صالح.");
+                }
+                if (snapAuditId != auditId || snapAuditId != persistedReport.AuditId)
+                {
+                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "معرف التدقيق في اللقطة لا يطابق عملية التدقيق.");
+                }
+                RequireNonEmptyString(auditEl, "organizationalUnitCode", "audit");
+                RequireNonEmptyString(auditEl, "currentStatus", "audit");
+
+                // Section 1
+                var s1El = RequireKind(root, "section1GeneralInfo", JsonValueKind.Object, "root");
+                RequireNonEmptyString(s1El, "auditedEntityCode", "section1GeneralInfo");
+                var s1ReportNo = RequireNonEmptyString(s1El, "reportNumber", "section1GeneralInfo");
+                RequireKind(s1El, "referenceStandardAr", JsonValueKind.String, "section1GeneralInfo");
+                RequireKind(s1El, "currentAuditStatus", JsonValueKind.String, "section1GeneralInfo");
+                RequireKind(s1El, "authorizationGateStatus", JsonValueKind.String, "section1GeneralInfo");
+
+                if (string.IsNullOrWhiteSpace(persistedReport.ReportNumber) ||
+                    !string.Equals(rootReportNo, persistedReport.ReportNumber, StringComparison.Ordinal) ||
+                    !string.Equals(s1ReportNo, persistedReport.ReportNumber, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "رقم التقرير في السجل المحفوظ أو الجذر أو القسم الأول غير متطابق.");
+                }
+
+                // Section 2
+                var s2El = RequireKind(root, "section2AuditScope", JsonValueKind.Object, "root");
+                RequireKind(s2El, "scopeNarrativeAr", JsonValueKind.String, "section2AuditScope");
+                RequireKind(s2El, "requirements", JsonValueKind.Array, "section2AuditScope");
+                RequireKind(s2El, "linkedPolicies", JsonValueKind.Array, "section2AuditScope");
+
+                // Section 3
+                var s3El = RequireKind(root, "section3Methodology", JsonValueKind.Object, "root");
+                RequireNonEmptyString(s3El, "standardMethodologyAr", "section3Methodology");
+                RequireKind(s3El, "workflowHistory", JsonValueKind.Array, "section3Methodology");
+                RequireKind(s3El, "evidenceDocumentsCount", JsonValueKind.Number, "section3Methodology");
+
+                // Section 8
+                var s8El = RequireKind(root, "section8OverallAssessment", JsonValueKind.Object, "root");
+                RequireNonEmptyString(s8El, "complianceLevelAr", "section8OverallAssessment");
+                RequireKind(s8El, "institutionalRatingAr", JsonValueKind.String, "section8OverallAssessment");
+                RequireKind(s8El, "riskLevelAr", JsonValueKind.String, "section8OverallAssessment");
+
+                // Section 9
+                var s9El = RequireKind(root, "section9Conclusion", JsonValueKind.Object, "root");
+                RequireNonEmptyString(s9El, "conclusionAr", "section9Conclusion");
+
+                // Section 10
+                var s10El = RequireKind(root, "section10Approvals", JsonValueKind.Object, "root");
+                var sigsEl = RequireKind(s10El, "signatures", JsonValueKind.Array, "section10Approvals");
+                if (sigsEl.GetArrayLength() == 0)
+                {
+                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "قسم التوقيعات في اللقطة المعتمد فارغ.");
+                }
+                if (TryGetJsonPropertyIgnoreCase(s10El, "contentSha256", out var snapShaEl) &&
+                    snapShaEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (snapShaEl.ValueKind != JsonValueKind.String ||
+                        (!string.IsNullOrWhiteSpace(persistedReport.ContentSha256) &&
+                         !string.Equals(snapShaEl.GetString(), persistedReport.ContentSha256, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_METADATA_MISMATCH",
+                            "توقيع المحتوى ContentSha256 في اللقطة لا يطابق التقرير المعتمد.");
                     }
                 }
 
-                if (TryGetJsonPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appendixEl) &&
+                // ChecklistAppendix
+                if (TryGetJsonPropertyIgnoreCase(root, "checklistAppendix", out var appendixEl) &&
                     appendixEl.ValueKind != JsonValueKind.Null)
                 {
                     if (appendixEl.ValueKind != JsonValueKind.Object ||
@@ -1109,7 +1204,9 @@ namespace ZU.IsoSystem.Api.Services
             OfficialAuditReportDto? frozen;
             try
             {
-                frozen = JsonSerializer.Deserialize<OfficialAuditReportDto>(persistedReport.SnapshotPayloadJson);
+                frozen = JsonSerializer.Deserialize<OfficialAuditReportDto>(
+                    persistedReport.SnapshotPayloadJson,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             }
             catch (JsonException)
             {
@@ -1118,28 +1215,11 @@ namespace ZU.IsoSystem.Api.Services
                     "تعذر فك تسلسل لقطة التقرير الرسمي المعتمد.");
             }
 
-            if (frozen == null ||
-                string.IsNullOrWhiteSpace(frozen.ReportNumber) ||
-                frozen.Audit == null ||
-                frozen.Audit.Id != auditId ||
-                frozen.SectionsCatalog == null || frozen.SectionsCatalog.Length == 0 ||
-                frozen.Section1GeneralInfo == null || string.IsNullOrWhiteSpace(frozen.Section1GeneralInfo.AuditedEntityCode) ||
-                frozen.Section2AuditScope == null || frozen.Section2AuditScope.Requirements == null || frozen.Section2AuditScope.LinkedPolicies == null ||
-                frozen.Section3Methodology == null || string.IsNullOrWhiteSpace(frozen.Section3Methodology.StandardMethodologyAr) || frozen.Section3Methodology.WorkflowHistory == null ||
-                frozen.Section4Strengths == null ||
-                frozen.Section5NonConformities == null ||
-                frozen.Section6OpportunitiesForImprovement == null ||
-                frozen.Section7Recommendations == null ||
-                frozen.Section8OverallAssessment == null || string.IsNullOrWhiteSpace(frozen.Section8OverallAssessment.ComplianceLevelAr) ||
-                frozen.Section9Conclusion == null || string.IsNullOrWhiteSpace(frozen.Section9Conclusion.ConclusionAr) ||
-                frozen.Section10Approvals == null || frozen.Section10Approvals.Signatures == null || frozen.Section10Approvals.Signatures.Count == 0 ||
-                frozen.ApplicablePolicies == null ||
-                frozen.OfficialFindings == null ||
-                frozen.ReviewedAiDrafts == null)
+            if (frozen == null)
             {
                 throw new TransitionValidationException(
                     "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
-                    "لقطة التقرير الرسمي المعتمد تفتقد حقولاً إلزامية أو أقساماً أساسية.");
+                    "تعذر فك تسلسل لقطة التقرير الرسمي المعتمد.");
             }
 
             if (persistedReport.ChecklistId.HasValue)
