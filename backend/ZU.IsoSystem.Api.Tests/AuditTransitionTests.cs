@@ -50,8 +50,12 @@ namespace ZU.IsoSystem.Api.Tests
             var start = startDate ?? DateTime.UtcNow.AddDays(7);
             var end = endDate ?? DateTime.UtcNow.AddDays(14);
 
+            var isInitialAllowed = string.Equals(status, "Draft", StringComparison.Ordinal) ||
+                                   string.Equals(status, "Ready", StringComparison.Ordinal);
             var isClosingSeed = string.Equals(status, "Closed", StringComparison.Ordinal);
-            var initialStatus = isClosingSeed ? "ReadyForClosure" : status;
+            var initialStatus = isInitialAllowed
+                ? status
+                : (leadAuditorId.HasValue ? "Ready" : "Draft");
 
             var audit = new Audit
             {
@@ -80,8 +84,25 @@ namespace ZU.IsoSystem.Api.Tests
             };
 
             db.WorkflowTransitions.Add(initTransition);
+            await db.SaveChangesAsync();
 
-            if (isClosingSeed)
+            if (!isInitialAllowed && !isClosingSeed)
+            {
+                audit.CurrentStatus = status;
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    FromStatus = initialStatus,
+                    ToStatus = status,
+                    TriggeredByUserId = QmUserId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "تهيئة حالة التدقيق لأغراض الاختبار",
+                    IdempotencyKey = $"SEED_{audit.Id}"
+                });
+                await db.SaveChangesAsync();
+            }
+            else if (isClosingSeed)
             {
                 db.AuditAuthorizationGates.Add(new AuditAuthorizationGate
                 {
@@ -106,6 +127,18 @@ namespace ZU.IsoSystem.Api.Tests
                     RevisionNumber = 1,
                     UpdatedAtUtc = DateTime.UtcNow
                 });
+                audit.CurrentStatus = "ReadyForClosure";
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    FromStatus = initialStatus,
+                    ToStatus = "ReadyForClosure",
+                    TriggeredByUserId = QmUserId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "تهيئة جاهزية الإغلاق لأغراض الاختبار",
+                    IdempotencyKey = $"READY_CLOSE_{audit.Id}"
+                });
                 await db.SaveChangesAsync();
 
                 audit.CurrentStatus = "Closed";
@@ -120,9 +153,8 @@ namespace ZU.IsoSystem.Api.Tests
                     Reason = "إغلاق سجل التدقيق لأغراض الاختبار",
                     IdempotencyKey = $"CLOSE_{audit.Id}"
                 });
+                await db.SaveChangesAsync();
             }
-
-            await db.SaveChangesAsync();
 
             return audit;
         }

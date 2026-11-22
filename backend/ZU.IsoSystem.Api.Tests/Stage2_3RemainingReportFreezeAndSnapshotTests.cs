@@ -172,30 +172,38 @@ namespace ZU.IsoSystem.Api.Tests
                 Status = "Approved",
                 IsActive = true
             });
-            db.Audits.Add(new Audit
+            var audit = new Audit
             {
                 Id = auditId,
                 OrganizationalUnitId = unitId,
                 IsoStandardId = stdId,
                 InstitutionalChecklistId = bindChecklist ? chkId : null,
-                CurrentStatus = status,
+                CurrentStatus = "Ready",
                 StartDate = DateTime.UtcNow.AddDays(-2),
                 EndDate = DateTime.UtcNow,
                 LeadAuditorUserId = userId
-            });
+            };
+            db.Audits.Add(audit);
             db.AuditAuthorizationGates.Add(MakeAuthorizedGate(auditId, userId));
             db.WorkflowTransitions.Add(new WorkflowTransition
             {
                 Id = transitionId,
                 AuditId = auditId,
-                FromStatus = "Draft",
-                ToStatus = status,
+                FromStatus = "None",
+                ToStatus = "Ready",
                 TriggeredByUserId = userId,
                 TransitionedAtUtc = new DateTime(2026, 2, 12, 0, 0, 0, DateTimeKind.Utc),
                 Reason = "Initial transition",
                 IdempotencyKey = $"init-{auditId:N}",
                 Metadata = "{\"step\":1}"
             });
+            await db.SaveChangesAsync();
+
+            if (!string.Equals(status, "Ready", StringComparison.Ordinal))
+            {
+                audit.CurrentStatus = status;
+                await db.SaveChangesAsync();
+            }
 
             if (includeFinalizedReport)
             {
@@ -377,27 +385,30 @@ namespace ZU.IsoSystem.Api.Tests
                 var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
                 openAuditId = Guid.NewGuid();
                 openTransitionId = Guid.NewGuid();
-                db.Audits.Add(new Audit
+                var openA = new Audit
                 {
                     Id = openAuditId,
                     OrganizationalUnitId = unitId,
                     IsoStandardId = stdId,
                     InstitutionalChecklistId = chkId,
-                    CurrentStatus = "InProgress",
+                    CurrentStatus = "Ready",
                     StartDate = DateTime.UtcNow.AddDays(-1),
                     EndDate = DateTime.UtcNow,
                     LeadAuditorUserId = userId
-                });
+                };
+                db.Audits.Add(openA);
                 db.WorkflowTransitions.Add(new WorkflowTransition
                 {
                     Id = openTransitionId,
                     AuditId = openAuditId,
-                    FromStatus = "Draft",
-                    ToStatus = "InProgress",
+                    FromStatus = "None",
+                    ToStatus = "Ready",
                     TriggeredByUserId = userId,
                     TransitionedAtUtc = DateTime.UtcNow,
                     Reason = "Open transition"
                 });
+                await db.SaveChangesAsync();
+                openA.CurrentStatus = "InProgress";
                 await db.SaveChangesAsync();
             }
 
@@ -583,17 +594,18 @@ namespace ZU.IsoSystem.Api.Tests
                 {
                     var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
                     openAuditId = Guid.NewGuid();
-                    db.Audits.Add(new Audit
+                    var openA2 = new Audit
                     {
                         Id = openAuditId,
                         OrganizationalUnitId = unitId,
                         IsoStandardId = stdId,
                         InstitutionalChecklistId = chkId,
-                        CurrentStatus = "InProgress",
+                        CurrentStatus = "Ready",
                         StartDate = DateTime.UtcNow.AddDays(-1),
                         EndDate = DateTime.UtcNow,
                         LeadAuditorUserId = userId
-                    });
+                    };
+                    db.Audits.Add(openA2);
 
                     protectedDocId = Guid.NewGuid();
                     sharedDocId = Guid.NewGuid();
@@ -714,30 +726,29 @@ namespace ZU.IsoSystem.Api.Tests
                 closedAuditId = Guid.NewGuid();
                 openAuditId = Guid.NewGuid();
 
-                db.Audits.AddRange(
-                    new Audit
+                    var clsA = new Audit
                     {
                         Id = closedAuditId,
                         OrganizationalUnitId = unitId,
                         IsoStandardId = stdId,
                         InstitutionalChecklistId = chkId,
-                        CurrentStatus = "InProgress",
+                        CurrentStatus = "Ready",
                         StartDate = DateTime.UtcNow.AddDays(-5),
                         EndDate = DateTime.UtcNow.AddDays(-3),
                         LeadAuditorUserId = userId
-                    },
-                    new Audit
+                    };
+                    var openA3 = new Audit
                     {
                         Id = openAuditId,
                         OrganizationalUnitId = unitId,
                         IsoStandardId = stdId,
                         InstitutionalChecklistId = chkId,
-                        CurrentStatus = "InProgress",
+                        CurrentStatus = "Ready",
                         StartDate = DateTime.UtcNow.AddDays(-1),
                         EndDate = DateTime.UtcNow,
                         LeadAuditorUserId = userId
-                    }
-                );
+                    };
+                    db.Audits.AddRange(clsA, openA3);
                 db.AuditAuthorizationGates.Add(MakeAuthorizedGate(closedAuditId, userId));
 
                 openRunId = Guid.NewGuid();
@@ -773,11 +784,13 @@ namespace ZU.IsoSystem.Api.Tests
 
                 await db.SaveChangesAsync();
 
-                // Now finalize finalizedAuditId and close closedAuditId
+                // Now transition openAuditId/finalizedAuditId and close closedAuditId
                 var finAudit = await db.Audits.SingleAsync(a => a.Id == finalizedAuditId);
                 finAudit.CurrentStatus = "ReadyForClosure";
                 var clsAudit = await db.Audits.SingleAsync(a => a.Id == closedAuditId);
                 clsAudit.CurrentStatus = "Closed";
+                var openAudit3 = await db.Audits.SingleAsync(a => a.Id == openAuditId);
+                openAudit3.CurrentStatus = "InProgress";
                 var sha = new string('c', 64);
                 db.OfficialAuditReports.Add(new OfficialAuditReport
                 {
