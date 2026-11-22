@@ -90,7 +90,17 @@ Record separate fields/metadata for:
 
 The reviewed PDF pages do not visibly show a separate ratification reference, approval signature, or effective date. Do not claim these have been verified. If the university later provides a separate approval record, attach it to the catalogue version.
 
-## 8. Import procedure
+## 8. Structured transcription artifact
+
+The initial machine-readable transcription is available at:
+
+`docs/v2/source-data/zu_university_internal_audit_catalogue_iso21001_2025.json`
+
+It parses successfully and its validated totals match the source inventory: 39 unique domains, 72 questions, and 83 evidence items. It records source page numbers 3–6, preserves the repeated Library labels as an anomaly, leaves English translations blank because they are not supplied by the source, and contains no inferred ISO clause hints.
+
+The JSON remains a reviewable source transcription, not a production/runtime seed. Complete source-to-data review before loading it into the application.
+
+## 9. Import procedure
 
 1. Preserve the source PDF and verify its SHA-256 before every import.
 2. Transcribe/parse page 3 common domains and pages 4–6 entity checklists.
@@ -106,7 +116,7 @@ The reviewed PDF pages do not visibly show a separate ratification reference, ap
 12. Run API, UI, audit-snapshot, and regression tests in an isolated V2 test environment.
 13. Retain the source-to-record import manifest and validation report.
 
-## 9. Acceptance criteria
+## 10. Acceptance criteria
 
 The import is complete only when:
 - Every record traces to a PDF page/table row.
