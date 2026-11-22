@@ -1357,12 +1357,58 @@ namespace ZU.IsoSystem.Api.Services
                     RequireDateTime(el, "createdAtUtc", ctx);
                 });
 
+                // Required nested Audit object (validated before reviewedAiDrafts so snapAuditId is authoritative)
+                var auditEl = RequireKind(root, "audit", JsonValueKind.Object, "root");
+                var snapAuditId = RequireGuid(auditEl, "id", "audit");
+                if (snapAuditId != auditId || snapAuditId != persistedReport.AuditId)
+                {
+                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "معرف التدقيق في اللقطة لا يطابق عملية التدقيق.");
+                }
+                var auditUnitCode = RequireNonEmptyString(auditEl, "organizationalUnitCode", "audit");
+                var auditStatus = RequireNonEmptyString(auditEl, "currentStatus", "audit");
+
+                // Section 1 & Cross-Field Identity Consistency
+                var s1El = RequireKind(root, "section1GeneralInfo", JsonValueKind.Object, "root");
+                var s1EntityCode = RequireNonEmptyString(s1El, "auditedEntityCode", "section1GeneralInfo");
+                var s1ReportNo = RequireNonEmptyString(s1El, "reportNumber", "section1GeneralInfo");
+                RequireKind(s1El, "referenceStandardAr", JsonValueKind.String, "section1GeneralInfo");
+                var s1AuditStatus = RequireNonEmptyString(s1El, "currentAuditStatus", "section1GeneralInfo");
+                RequireKind(s1El, "authorizationGateStatus", JsonValueKind.String, "section1GeneralInfo");
+
+                if (!string.Equals(s1EntityCode, auditUnitCode, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                        "رمز الوحدة التنظيمية في القسم الأول لا يطابق رمز الوحدة في بيانات التدقيق.");
+                }
+                if (!string.Equals(s1AuditStatus, auditStatus, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                        "حالة التدقيق في القسم الأول لا تطابق الحالة في بيانات التدقيق.");
+                }
+
+                if (string.IsNullOrWhiteSpace(persistedReport.ReportNumber) ||
+                    !string.Equals(rootReportNo, persistedReport.ReportNumber, StringComparison.Ordinal) ||
+                    !string.Equals(s1ReportNo, persistedReport.ReportNumber, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "رقم التقرير في السجل المحفوظ أو الجذر أو القسم الأول غير متطابق.");
+                }
+
                 var aiDraftsEl = RequireKind(root, "reviewedAiDrafts", JsonValueKind.Array, "root");
                 ValidateObjectArray(aiDraftsEl, "reviewedAiDrafts", (el, ctx) =>
                 {
                     RequireString(el, "draftId", ctx);
                     RequireGuid(el, "runId", ctx);
-                    RequireGuid(el, "auditId", ctx);
+                    var draftAuditId = RequireGuid(el, "auditId", ctx);
+                    if (draftAuditId != snapAuditId)
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"مسودة الذكاء الاصطناعي '{ctx}' تعود إلى تدقيق مختلف عن التدقيق المعتمد في اللقطة.");
+                    }
                     RequireString(el, "sessionId", ctx);
                     RequireString(el, "criterionId", ctx);
                     RequireOptionalGuid(el, "isoRequirementId", ctx);
@@ -1438,37 +1484,6 @@ namespace ZU.IsoSystem.Api.Services
                         RequireDateTime(dec, "decidedAtUtc", dCtx);
                     });
                 });
-
-                // Required nested Audit object
-                var auditEl = RequireKind(root, "audit", JsonValueKind.Object, "root");
-                var snapAuditId = RequireGuid(auditEl, "id", "audit");
-                if (snapAuditId == Guid.Empty)
-                {
-                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "معرف التدقيق داخل اللقطة غير صالح.");
-                }
-                if (snapAuditId != auditId || snapAuditId != persistedReport.AuditId)
-                {
-                    throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "معرف التدقيق في اللقطة لا يطابق عملية التدقيق.");
-                }
-                RequireNonEmptyString(auditEl, "organizationalUnitCode", "audit");
-                RequireNonEmptyString(auditEl, "currentStatus", "audit");
-
-                // Section 1
-                var s1El = RequireKind(root, "section1GeneralInfo", JsonValueKind.Object, "root");
-                RequireNonEmptyString(s1El, "auditedEntityCode", "section1GeneralInfo");
-                var s1ReportNo = RequireNonEmptyString(s1El, "reportNumber", "section1GeneralInfo");
-                RequireKind(s1El, "referenceStandardAr", JsonValueKind.String, "section1GeneralInfo");
-                RequireKind(s1El, "currentAuditStatus", JsonValueKind.String, "section1GeneralInfo");
-                RequireKind(s1El, "authorizationGateStatus", JsonValueKind.String, "section1GeneralInfo");
-
-                if (string.IsNullOrWhiteSpace(persistedReport.ReportNumber) ||
-                    !string.Equals(rootReportNo, persistedReport.ReportNumber, StringComparison.Ordinal) ||
-                    !string.Equals(s1ReportNo, persistedReport.ReportNumber, StringComparison.Ordinal))
-                {
-                    throw new TransitionValidationException(
-                        "FINALIZED_REPORT_METADATA_MISMATCH",
-                        "رقم التقرير في السجل المحفوظ أو الجذر أو القسم الأول غير متطابق.");
-                }
 
                 // Section 2
                 var s2El = RequireKind(root, "section2AuditScope", JsonValueKind.Object, "root");
