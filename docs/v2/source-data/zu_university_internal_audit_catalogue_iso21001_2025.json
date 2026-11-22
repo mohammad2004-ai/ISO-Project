@@ -1,0 +1,1493 @@
+{
+  "catalogue_id": "ZU_INTERNAL_AUDIT_CATALOGUE_ISO21001_2025",
+  "catalogue_type": "UNIVERSITY_INSTITUTIONAL_AUDIT_CHECKLIST",
+  "reference_standard_declared_by_source": "ISO 21001:2025",
+  "source": {
+    "file_name": "كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf",
+    "cover_title": "كتاب تعليمات التدقيق الداخلي وفق ISO 21001:2025",
+    "cover_status_ar": "نسخة رسمية للاعتماد",
+    "pdf_page_count": 10,
+    "file_size_bytes": 396258,
+    "sha256": "b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3",
+    "selected_by_project_owner_on": "2026-11-22",
+    "source_selection_status": "PROJECT_OWNER_SELECTED",
+    "institutional_ratification_reference": null,
+    "caveat": "This guide provides institutional checklist domains, questions, and required evidence; it is not the full normative ISO 21001:2025 clause/requirement text."
+  },
+  "import_rules": {
+    "source_language": "ar",
+    "english_translation_status": "NOT_PROVIDED_BY_SOURCE",
+    "normative_iso_clause_mapping": "NOT_INCLUDED",
+    "common_domain_scope": "APPLIES_TO_SUPPORTED_ENTITIES",
+    "question_evidence_relationship": "EVIDENCE_BUNDLE_AT_DOMAIN_LEVEL; per-question expansion requires validation",
+    "preserve_source_wording": true,
+    "do_not_infer_clause_numbers": true
+  },
+  "common_domains": [
+    {
+      "code": "COM-01",
+      "name_ar": "الهيكل التنظيمي",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-01-Q01",
+          "text_ar": "هل يوجد هيكل تنظيمي معتمد ومحدث؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-01-Q02",
+          "text_ar": "هل يوضح خطوط السلطة والمسؤوليات؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-01-Q03",
+          "text_ar": "هل يتم مراجعته وتعميمه دورياً؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-01-E01",
+          "name_ar": "نسخة الهيكل المعتمد",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-01-E02",
+          "name_ar": "قرار الاعتماد",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-01-E03",
+          "name_ar": "سجل التحديثات",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-01-E04",
+          "name_ar": "تعميم داخلي",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-02",
+      "name_ar": "الوصف الوظيفي",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-02-Q01",
+          "text_ar": "هل يوجد وصف وظيفي لكل موظف؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-02-Q02",
+          "text_ar": "هل يتوافق مع المهام الفعلية؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-02-Q03",
+          "text_ar": "هل يتم تحديثه بشكل دوري؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-02-E01",
+          "name_ar": "بطاقات الوصف الوظيفي",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-02-E02",
+          "name_ar": "تواقيع الموظفين",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-02-E03",
+          "name_ar": "سجل التحديث",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-03",
+      "name_ar": "ضبط الوثائق والسجلات",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-03-Q01",
+          "text_ar": "هل يتم تطبيق إجراء ضبط الوثائق؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-03-Q02",
+          "text_ar": "هل يتم التحكم بالإصدارات؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-03-Q03",
+          "text_ar": "هل يتم أرشفة الوثائق وإتاحتها؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-03-E01",
+          "name_ar": "سجل الوثائق",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-03-E02",
+          "name_ar": "سجل الإصدارات",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-03-E03",
+          "name_ar": "طلبات تعديل الوثائق",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-03-E04",
+          "name_ar": "نظام الأرشفة",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-04",
+      "name_ar": "الخطة الاستراتيجية",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-04-Q01",
+          "text_ar": "هل توجد خطة استراتيجية معتمدة؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-04-Q02",
+          "text_ar": "هل تتماشى مع رؤية الجامعة؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-04-Q03",
+          "text_ar": "هل يتم تتبع تنفيذها؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-04-E01",
+          "name_ar": "وثيقة الخطة",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-04-E02",
+          "name_ar": "تقارير متابعة",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-04-E03",
+          "name_ar": "مؤشرات الأداء",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-05",
+      "name_ar": "مؤشرات الأداء",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-05-Q01",
+          "text_ar": "هل توجد مؤشرات أداء واضحة؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-05-Q02",
+          "text_ar": "هل يتم قياسها وتحليلها دورياً؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-05-Q03",
+          "text_ar": "هل تُتخذ إجراءات بناءً على النتائج؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-05-E01",
+          "name_ar": "تقارير KPI",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-05-E02",
+          "name_ar": "تحليل الأداء",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-05-E03",
+          "name_ar": "خطط التحسين",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-06",
+      "name_ar": "تحليل SWOT",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-06-Q01",
+          "text_ar": "هل تم إعداد تحليل SWOT؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-06-Q02",
+          "text_ar": "هل يتم تحديثه واستخدامه في التخطيط؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-06-E01",
+          "name_ar": "تقرير SWOT",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-06-E02",
+          "name_ar": "محاضر الاجتماعات",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-07",
+      "name_ar": "إدارة المخاطر",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-07-Q01",
+          "text_ar": "هل تم تحديد وتقييم المخاطر؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-07-Q02",
+          "text_ar": "هل توجد خطط معالجة ومراجعة دورية؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-07-E01",
+          "name_ar": "سجل المخاطر",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-07-E02",
+          "name_ar": "خطة المعالجة",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-07-E03",
+          "name_ar": "تقارير المراجعة",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-08",
+      "name_ar": "التدريب والكفاءة",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-08-Q01",
+          "text_ar": "هل توجد خطة تدريب سنوية؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-08-Q02",
+          "text_ar": "هل يتم تنفيذها وتقييم أثرها؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-08-E01",
+          "name_ar": "خطة تدريب",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-08-E02",
+          "name_ar": "سجلات حضور",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-08-E03",
+          "name_ar": "تقارير التقييم",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    },
+    {
+      "code": "COM-09",
+      "name_ar": "الشكاوى ورضا المستفيدين",
+      "source_page_pdf": 3,
+      "questions": [
+        {
+          "code": "COM-09-Q01",
+          "text_ar": "هل توجد آلية فعّالة للشكاوى؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-09-Q02",
+          "text_ar": "هل يتم تحليل الشكاوى وقياس رضا المستفيدين؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-09-Q03",
+          "text_ar": "هل تُنفذ تحسينات؟",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ],
+      "evidence_items": [
+        {
+          "code": "COM-09-E01",
+          "name_ar": "نماذج الشكاوى",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-09-E02",
+          "name_ar": "تقارير التحليل",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        },
+        {
+          "code": "COM-09-E03",
+          "name_ar": "استبانات الرضا",
+          "translation_en": null,
+          "translation_status": "NOT_PROVIDED_BY_SOURCE"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "unit_code": "COLLEGES",
+      "name_ar": "الكليات",
+      "source_page_pdf": 4,
+      "ui_status": "DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "COL-01",
+          "name_ar": "تصميم البرامج الدراسية",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "COL-01-Q01",
+              "text_ar": "هل توجد آلية لتصميم البرامج؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-01-Q02",
+              "text_ar": "هل يتم اعتماد وتحديث الخطط الدراسية؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "COL-01-E01",
+              "name_ar": "ملفات البرامج",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-01-E02",
+              "name_ar": "خطط دراسية معتمدة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "COL-02",
+          "name_ar": "الامتحانات والتقييم",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "COL-02-Q01",
+              "text_ar": "هل تُعد الامتحانات وفق معايير؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-02-Q02",
+              "text_ar": "هل يتم تحليل النتائج؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "COL-02-E01",
+              "name_ar": "نماذج الامتحانات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-02-E02",
+              "name_ar": "تقارير تحليل النتائج",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "COL-03",
+          "name_ar": "التعليم الإلكتروني",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "COL-03-Q01",
+              "text_ar": "هل يوجد نظام تعليم إلكتروني فعال؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-03-Q02",
+              "text_ar": "هل يتم قياس استخدامه؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "COL-03-E01",
+              "name_ar": "تقارير LMS",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-03-E02",
+              "name_ar": "سجلات الاستخدام",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "COL-04",
+          "name_ar": "متابعة الخريجين",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "COL-04-Q01",
+              "text_ar": "هل يتم متابعة الخريجين؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-04-Q02",
+              "text_ar": "هل تُستخدم النتائج للتحسين؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "COL-04-E01",
+              "name_ar": "تقارير متابعة الخريجين",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "COL-04-E02",
+              "name_ar": "استبانات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "LIBRARY",
+      "name_ar": "المكتبة",
+      "source_page_pdf": 4,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "LIB-01",
+          "name_ar": "نظام إدارة المكتبة",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "LIB-01-Q01",
+              "text_ar": "هل يوجد نظام مكتبة فعال؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "LIB-01-Q02",
+              "text_ar": "هل يتم تحديثه وصيانته؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "LIB-01-E01",
+              "name_ar": "نظام المكتبة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "LIB-01-E02",
+              "name_ar": "تقارير الاستخدام",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "LIB-02",
+          "name_ar": "الإعارة",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "LIB-02-Q01",
+              "text_ar": "هل توجد إجراءات إعارة واضحة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "LIB-02-Q02",
+              "text_ar": "هل يتم توثيق العمليات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "LIB-02-E01",
+              "name_ar": "سجلات الإعارة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "LIB-03",
+          "name_ar": "المصادر الإلكترونية",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "LIB-03-Q01",
+              "text_ar": "هل يتم تحديث الاشتراكات وقواعد البيانات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "LIB-03-E01",
+              "name_ar": "اشتراكات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "LIB-03-E02",
+              "name_ar": "تقارير التحديث",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "LIB-04",
+          "name_ar": "رضا المستفيدين",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "LIB-04-Q01",
+              "text_ar": "هل يتم قياس رضا المستفيدين؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "LIB-04-Q02",
+              "text_ar": "هل تُحل الشكاوى؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "LIB-04-E01",
+              "name_ar": "اشتراكات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE",
+              "source_note": "تتكرر تسميتا الدليل هنا كما تظهران تحت المصادر الإلكترونية في المصدر؛ يلزم مراجعة مالك الكتالوج قبل أي تصحيح."
+            },
+            {
+              "code": "LIB-04-E02",
+              "name_ar": "تقارير التحديث",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE",
+              "source_note": "تتكرر تسمية الدليل كما تظهر تحت المصادر الإلكترونية في المصدر؛ يلزم مراجعة مالك الكتالوج قبل أي تصحيح."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "COMPUTER_CENTER",
+      "name_ar": "مركز الحاسوب",
+      "source_page_pdf": 4,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "IT-01",
+          "name_ar": "سياسات تقنية المعلومات",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "IT-01-Q01",
+              "text_ar": "هل توجد سياسات IT معتمدة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "IT-01-Q02",
+              "text_ar": "هل يتم تطبيقها؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "IT-01-E01",
+              "name_ar": "سياسات IT",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "IT-01-E02",
+              "name_ar": "تقارير الامتثال",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "IT-02",
+          "name_ar": "أمن المعلومات",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "IT-02-Q01",
+              "text_ar": "هل تُطبق ضوابط أمن المعلومات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "IT-02-Q02",
+              "text_ar": "هل تُراجع دورياً؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "IT-02-E01",
+              "name_ar": "تقارير الأمن",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "IT-02-E02",
+              "name_ar": "سجلات الدخول",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "IT-03",
+          "name_ar": "الدعم الفني",
+          "source_page_pdf": 4,
+          "questions": [
+            {
+              "code": "IT-03-Q01",
+              "text_ar": "هل يوجد نظام دعم فعال؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "IT-03-Q02",
+              "text_ar": "هل يتم قياس زمن الاستجابة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "IT-03-E01",
+              "name_ar": "سجل الطلبات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "IT-03-E02",
+              "name_ar": "تقارير SLA (وثائق رسمية تقيس أداء مزود الخدمة مقابل معايير محددة مسبقاً مثل وقت التشغيل، سرعة الاستجابة، ووقت الحل مع العميل)",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "HEALTH_CENTER",
+      "name_ar": "المركز الصحي",
+      "source_page_pdf": 5,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "HC-01",
+          "name_ar": "السلامة الصحية",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "HC-01-Q01",
+              "text_ar": "هل تُطبق سياسات السلامة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-01-Q02",
+              "text_ar": "هل تُراجع دورياً؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "HC-01-E01",
+              "name_ar": "سياسات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-01-E02",
+              "name_ar": "تقارير التفتيش",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "HC-02",
+          "name_ar": "مكافحة العدوى",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "HC-02-Q01",
+              "text_ar": "هل تُطبق إجراءات مكافحة العدوى؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-02-Q02",
+              "text_ar": "هل يتم تدريب الكادر؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "HC-02-E01",
+              "name_ar": "سجلات التعقيم",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-02-E02",
+              "name_ar": "سجلات التدريب",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "HC-03",
+          "name_ar": "الطوارئ",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "HC-03-Q01",
+              "text_ar": "هل توجد خطة طوارئ؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-03-Q02",
+              "text_ar": "هل تُنفذ تدريبات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "HC-03-E01",
+              "name_ar": "خطة الطوارئ",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-03-E02",
+              "name_ar": "سجلات التدريب",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "HC-04",
+          "name_ar": "إدارة النفايات الطبية",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "HC-04-Q01",
+              "text_ar": "هل تُدار النفايات وفق المعايير؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "HC-04-E01",
+              "name_ar": "سجلات التخلص",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "HC-04-E02",
+              "name_ar": "تقارير التفتيش",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "ADMISSIONS_REGISTRATION",
+      "name_ar": "القبول والتسجيل",
+      "source_page_pdf": 5,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "AR-01",
+          "name_ar": "إجراءات القبول",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "AR-01-Q01",
+              "text_ar": "هل تتم وفق نماذج معتمدة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "AR-01-Q02",
+              "text_ar": "هل يتم تدقيق الطلبات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "AR-01-E01",
+              "name_ar": "نماذج القبول",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "AR-01-E02",
+              "name_ar": "ملفات الطلبة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "AR-02",
+          "name_ar": "حفظ السجلات",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "AR-02-Q01",
+              "text_ar": "هل تُحفظ الملفات بشكل آمن؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "AR-02-Q02",
+              "text_ar": "هل توجد نسخ احتياطية؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "AR-02-E01",
+              "name_ar": "ملفات الطلبة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "AR-02-E02",
+              "name_ar": "سجلات الأرشفة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "AR-03",
+          "name_ar": "حماية البيانات",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "AR-03-Q01",
+              "text_ar": "هل تُطبق سياسات حماية البيانات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "AR-03-E01",
+              "name_ar": "سياسات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "AR-03-E02",
+              "name_ar": "سجلات الصلاحيات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "AR-04",
+          "name_ar": "إصدار الوثائق",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "AR-04-Q01",
+              "text_ar": "هل يتم الإصدار وفق إجراءات معتمدة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "AR-04-E01",
+              "name_ar": "نماذج الإصدار",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "AR-04-E02",
+              "name_ar": "سجلات الطلبات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "PROCUREMENT",
+      "name_ar": "المشتريات",
+      "source_page_pdf": 5,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "PR-01",
+          "name_ar": "سياسة المشتريات",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "PR-01-Q01",
+              "text_ar": "هل توجد سياسة مشتريات معتمدة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PR-01-Q02",
+              "text_ar": "هل يتم الالتزام بها؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PR-01-E01",
+              "name_ar": "وثيقة السياسة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PR-01-E02",
+              "name_ar": "تقارير الامتثال",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "PR-02",
+          "name_ar": "العطاءات",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "PR-02-Q01",
+              "text_ar": "هل تتم بشفافية؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PR-02-Q02",
+              "text_ar": "هل يتم التوثيق الكامل؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PR-02-E01",
+              "name_ar": "ملفات العطاءات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PR-02-E02",
+              "name_ar": "إعلانات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "PR-03",
+          "name_ar": "تقييم الموردين",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "PR-03-Q01",
+              "text_ar": "هل يتم تقييم الموردين دورياً؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PR-03-E01",
+              "name_ar": "نماذج التقييم",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PR-03-E02",
+              "name_ar": "تقارير",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "PR-04",
+          "name_ar": "الاستلام والفحص",
+          "source_page_pdf": 5,
+          "questions": [
+            {
+              "code": "PR-04-Q01",
+              "text_ar": "هل يتم فحص المواد المستلمة؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PR-04-E01",
+              "name_ar": "سجلات الاستلام",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PR-04-E02",
+              "name_ar": "تقارير الفحص",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "SCIENTIFIC_RESEARCH",
+      "name_ar": "البحث العلمي",
+      "source_page_pdf": 6,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "SR-01",
+          "name_ar": "سياسات البحث",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "SR-01-Q01",
+              "text_ar": "هل توجد سياسات بحث علمي؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "SR-01-E01",
+              "name_ar": "وثائق السياسات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "SR-02",
+          "name_ar": "دعم الباحثين",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "SR-02-Q01",
+              "text_ar": "هل يتم تقديم دعم وتمويل؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "SR-02-E01",
+              "name_ar": "سجلات التمويل",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "SR-02-E02",
+              "name_ar": "خطط الدعم",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "SR-03",
+          "name_ar": "أخلاقيات البحث",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "SR-03-Q01",
+              "text_ar": "هل توجد لجنة أخلاقيات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "SR-03-Q02",
+              "text_ar": "هل يتم اعتماد الدراسات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "SR-03-E01",
+              "name_ar": "موافقات أخلاقية",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "SR-04",
+          "name_ar": "النشر العلمي",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "SR-04-Q01",
+              "text_ar": "هل تتم متابعة النشر؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "SR-04-E01",
+              "name_ar": "تقارير النشر",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "SR-04-E02",
+              "name_ar": "قواعد بيانات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "unit_code": "PRESIDENCY_DIWAN",
+      "name_ar": "ديوان الرئاسة",
+      "source_page_pdf": 6,
+      "ui_status": "PLANNED_V2_ENTITY",
+      "inherits_common_domain_codes": [
+        "COM-01",
+        "COM-02",
+        "COM-03",
+        "COM-04",
+        "COM-05",
+        "COM-06",
+        "COM-07",
+        "COM-08",
+        "COM-09"
+      ],
+      "domains": [
+        {
+          "code": "PD-01",
+          "name_ar": "المراسلات",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "PD-01-Q01",
+              "text_ar": "هل يتم ضبط الصادر والوارد؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PD-01-E01",
+              "name_ar": "سجل المراسلات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "PD-02",
+          "name_ar": "الأرشفة",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "PD-02-Q01",
+              "text_ar": "هل يوجد نظام أرشفة فعال؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PD-02-E01",
+              "name_ar": "نظام الأرشفة",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        },
+        {
+          "code": "PD-03",
+          "name_ar": "أمن المعلومات",
+          "source_page_pdf": 6,
+          "questions": [
+            {
+              "code": "PD-03-Q01",
+              "text_ar": "هل يتم حماية المعلومات؟",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ],
+          "evidence_items": [
+            {
+              "code": "PD-03-E01",
+              "name_ar": "سياسات",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            },
+            {
+              "code": "PD-03-E02",
+              "name_ar": "تقارير الأمن",
+              "translation_en": null,
+              "translation_status": "NOT_PROVIDED_BY_SOURCE"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "reported_anomalies": [
+    {
+      "entity_code": "LIBRARY",
+      "domain_code": "LIB-04",
+      "type": "REPEATED_EVIDENCE_LABELS",
+      "details_ar": "تتكرر تسميتا «اشتراكات» و«تقارير التحديث» تحت رضا المستفيدين كما تظهران تحت المصادر الإلكترونية.",
+      "action": "PRESERVE_AND_REQUEST_CATALOGUE_OWNER_REVIEW"
+    }
+  ],
+  "report_sections_from_source": [
+    "نقاط القوة",
+    "حالات عدم المطابقة",
+    "فرص التحسين",
+    "التوصيات"
+  ],
+  "inventory_summary": {
+    "common_domain_count": 9,
+    "common_question_count": 24,
+    "common_evidence_item_count": 28,
+    "entity_profile_count": 8,
+    "entity_specific_domain_count": 30,
+    "entity_specific_question_count": 48,
+    "entity_specific_evidence_item_count": 55,
+    "unique_domain_count": 39,
+    "unique_question_count": 72,
+    "unique_evidence_item_count": 83,
+    "note": "Counts are transcribed from pages 3-6. College catalogue data is retained but its interface/operational rollout remains deferred."
+  }
+}
