@@ -15,6 +15,7 @@ This directory contains the V2 planning baseline. These documents define project
 | [V2 Architecture Decision Register](V2_ARCHITECTURE_DECISION_REGISTER.md) | Confirmed decisions, recommendations, and university-owned services |
 | [Entity-Specific Experience Architecture](V2_ENTITY_SPECIFIC_EXPERIENCE_ARCHITECTURE.md) | Distinct experience, questions, evidence, and workflows per supported entity |
 | [University Catalogue Source Register](V2_CATALOGUE_SOURCE_REGISTER.md) | Selected 10-page source, SHA-256, common/entity checklist inventory, counts and source caveats |
+| [Structured Catalogue Data](source-data/zu_university_internal_audit_catalogue_iso21001_2025.json) | Machine-readable transcription of the selected guide; validated counts; pending source-to-data review before runtime import |
 | [University Catalogue Import Plan](V2_ISO21001_CATALOGUE_IMPORT_PLAN.md) | Authorized import process, source requirements, traceability and validation |
 | [Implementation Roadmap](V2_IMPLEMENTATION_ROADMAP.md) | Project delivery phases and entry/exit criteria |
 | [Application Acceptance & Handover Gates](V2_PRODUCTION_ACCEPTANCE_GATES.md) | Application testing and release handover acceptance; university post-handover work is separate |
