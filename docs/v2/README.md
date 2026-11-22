@@ -14,15 +14,17 @@ This directory contains the V2 planning baseline. These documents define project
 | [V1 Deferred Backlog](V1_DEFERRED_BACKLOG.md) | Project-owned V1 deferrals separated from university-owned responsibilities |
 | [V2 Architecture Decision Register](V2_ARCHITECTURE_DECISION_REGISTER.md) | Confirmed decisions, recommendations, and university-owned services |
 | [Entity-Specific Experience Architecture](V2_ENTITY_SPECIFIC_EXPERIENCE_ARCHITECTURE.md) | Distinct experience, questions, evidence, and workflows per supported entity |
+| [ISO 21001:2025 Catalogue Import Plan](V2_ISO21001_CATALOGUE_IMPORT_PLAN.md) | Authorized import process, source requirements, traceability and validation |
 | [Implementation Roadmap](V2_IMPLEMENTATION_ROADMAP.md) | Project delivery phases and entry/exit criteria |
 | [Application Acceptance & Handover Gates](V2_PRODUCTION_ACCEPTANCE_GATES.md) | Application testing and release handover acceptance; university post-handover work is separate |
+| [Responsibility Boundaries](V2_RESPONSIBILITY_BOUNDARIES.md) | Clear split between project-team and university-owned work |
 
 ## Confirmed boundaries
 
-1. ISO 21001:2025 catalogue import is authorized, but requires the actual approved source file; no content is invented or substituted from the 2018 edition.
+1. ISO 21001:2025 catalogue import is authorized; import only from the actual approved source. No content is invented or substituted from the 2018 edition.
 2. Each supported non-college entity gets its own designed experience.
 3. College/faculty UI remains deferred pending the project owner's university consultation.
 4. Project does not implement university IAM/SSO, university security-scanner integration, live university server deployment, or PostgreSQL 18 conversion.
 5. University owns production database platform adaptation, production hosting, external services, and live operational verification.
-6. The project team still tests the complete application and release package in isolated development/test and production-equivalent environments before handover.
+6. The project team tests the complete application and release package in isolated development/test and production-equivalent environments before handover.
 7. No synthetic identities, fake institutional approvals, invented catalogue items, or fabricated scan results enter production.
