@@ -1,161 +1,132 @@
-# V2 Production Acceptance Gates — ZU-ISO-System
+# V2 Application Acceptance & Handover Gates — ZU-ISO-System
 
-- **Status:** Mandatory release policy draft.
+- **Status:** Mandatory project release policy.
 - **Planning branch:** `v2/planning`
 - **Prepared:** 2026-11-22
 
-## 1. Release rule
+## 1. Responsibility boundary
 
-V2 is not ready for university handover until every mandatory gate is passed with retained evidence. A local build, unit-test result, screenshot, or production-equivalent run alone is insufficient.
+The project team is accountable for delivering a correctly functioning, tested application and release package. The university is accountable for configuring IAM/SSO, operating its external security scanner, selecting/adapting the production database platform, deploying the application to the actual university server, and conducting live production operations.
 
-The project owner must not represent the live university environment as tested until the university's actual authorized production host has been deployed and verified.
+The project team must not claim to have deployed or tested the university's live production host or live university services when it has not.
 
-No known Critical or High defects may remain open at release. All mandatory tests must pass; skipped tests must be either made runnable or explicitly classified as non-mandatory with approval and risk acceptance. No failure may be hidden by disabling a test, weakening an assertion, or changing the test environment to avoid the defect.
+PostgreSQL 18 conversion is outside project scope. No project release task may add this conversion without an explicit reopening by the project owner.
 
-## 2. Gate 0 — External prerequisites and authority
+## 2. Release rule
 
-Before live deployment testing:
-- University-approved production/staging host and access path are available.
-- DNS/FQDN, TLS, proxy, firewall, allowed hosts, and network routing are documented.
-- Secrets are injected through an approved secret-management mechanism, never committed to Git.
-- Database/storage, evidence volume, ownership, permissions, capacity, and backup targets are provisioned.
-- University identity integration contract and authorized test identities are available.
-- Security-scanner integration contract and service trust material are available.
-- Approved organizational-unit registry and entity checklist/evidence sources are available.
-- Formal audit authorization documentation is available for every real audit that is to be initiated or closed.
-- Recovery objectives and operational support ownership are agreed with university IT.
+V2 cannot be handed over until every mandatory application gate below is passed with retained evidence. A local build or a few happy-path screenshots alone are insufficient.
 
-A missing external prerequisite is a documented blocker, not a reason to fake a successful integration.
+No known Critical or High application defects may remain open. All mandatory tests must pass. Skipped tests must be explained and explicitly accepted; a test must never be weakened or disabled just to obtain a green result.
 
-## 3. Gate 1 — Source and build integrity
+## 3. Gate 0 — Approved requirements and source integrity
+
+Verify:
+- V2 scope and entity list are approved.
+- Every entity's questions/evidence/workflow has an authoritative source and owner.
+- ISO 21001:2025 catalogue is imported from the approved 2025 source, not the 2018 edition or a working draft.
+- Catalogue source hash, edition, page/section locators, language, approval metadata, and import version are recorded.
+- Normative standard clauses are separate from institutional question/evidence catalogues and applicability.
+- No fabricated requirements, identities, official approvals, or evidence have been introduced.
+
+## 4. Gate 1 — Source, build, and package integrity
 
 Required evidence:
-- Release commit and tag are traceable to a reviewed pull request.
-- Protected release process and required status checks are enabled.
+- Release commit is traceable to reviewed source changes.
 - Clean checkout builds reproducibly.
-- Backend, frontend, AI service, and deployment artifacts are versioned and checksummed.
-- Dependency and software-composition/security checks complete.
+- Backend, frontend, and AI artefacts are versioned and checksummed.
+- Dependency/security checks complete.
 - No secrets, private backups, scratch files, or local environment artefacts are packaged.
-- Configuration is validated under production settings; fail-closed defaults remain intact.
-- Startup and readiness checks correctly fail when mandatory dependencies are missing.
+- Production-like configuration starts fail-closed when required configuration is absent.
+- Release manifest lists commit SHA, artifact hashes, dependency versions, and configuration keys without secret values.
 
-## 4. Gate 2 — Automated functional and integration tests
+## 5. Gate 2 — Functional and integration tests
 
 Required suites:
-- Backend unit and integration tests.
+- Backend unit/integration tests.
 - Frontend unit/component tests.
-- AI service tests, including offline/degraded mode and advisory-only contract.
-- API-to-database and API-to-file-storage integration tests.
-- Security-scanner contract tests (mocked only for isolated automation; live contract is tested later).
-- Browser end-to-end flows for every supported entity and user role.
-- Arabic RTL, English LTR, responsive layout, and accessibility tests.
-- Report generation and export validation.
-- Persistence across process restart.
-- Migration, rollback, idempotency, data reconciliation, and recovery tests.
+- AI service tests, including offline/degraded and advisory-only behavior.
+- API-to-application-storage and file-storage integration tests for the project-supported runtime.
+- Clearly labelled contract tests for university-managed IAM/scanner interfaces; mocks do not count as live integration.
+- Browser E2E tests for every supported entity and approved role.
+- Arabic RTL, English LTR, responsive, and accessibility tests.
+- Report/export validation.
+- Persistence across service restart.
+- Application upgrade/rollback and isolated test-store restore rehearsal.
 
 Acceptance:
 - Zero failed mandatory tests.
-- No test is deleted or weakened only to make the release green.
-- Every intentionally skipped test has a written reason, owner, impact, and approval.
-- Python/AI tests must be rerun for the V2 release candidate; V1's previously recorded results cannot substitute.
+- Python/AI suites are rerun for the V2 release candidate.
+- Intentionally skipped tests have an owner, reason, impact, and approval.
+- No test was deleted or weakened only to make the release green.
 
-## 5. Gate 3 — Security and governance verification
+## 6. Gate 3 — Security and governance verification
 
-Verify at minimum:
-- Every route and API endpoint has server-side authorization.
-- Every role is tested for allowed and denied actions.
-- Cross-unit reads and writes are denied unless explicitly authorized.
-- Revoked/disabled identities lose access immediately according to the approved policy.
-- Separation of duties and auditor independence rules are enforced.
-- No technical administrator can make quality-governance decisions unless a separately approved policy says otherwise.
-- Upload validation checks extension, MIME, magic bytes, size, integrity, quarantine, and authoritative scan state.
-- Untrusted or failed scan results cannot promote evidence.
-- Evidence history and formal records cannot be silently edited or physically removed.
-- Audit transitions, approval decisions, and catalogue versions have complete actor/time/reason traceability.
-- Secret handling, TLS/proxy trust, CORS, security headers, and logging are reviewed.
-- Security assessment and penetration testing complete in an authorized non-production environment.
+Verify:
+- Server-side authorization on every protected API.
+- Allow/deny behavior for every role and organizational scope.
+- Cross-entity access denied unless explicitly authorized.
+- Separation of duties and conflict-of-interest rules.
+- Evidence validation checks extension, MIME, magic bytes, size, hash, quarantine, and scan-state semantics.
+- Missing/untrusted/failed scan states are never treated as passed.
+- No fake scanner result is used outside isolated tests.
+- Evidence versions, approvals, audit transitions, and formal reports preserve actor/time/reason traceability.
+- Secret handling, secure configuration, logging, and error sanitization are reviewed.
+- Security assessment is performed against project-controlled test environments.
 
-## 6. Gate 4 — Database, concurrency, performance, and resilience
+The live university scanning service and IAM/SSO are university-owned and are not represented as integrated by this project.
 
-Required evidence:
-- The approved V2 database strategy is implemented and its data constraints match domain invariants.
-- Migration and rollback rehearsals pass on disposable environments.
-- Representative concurrent writes produce no duplicate active assignment, lost update, invalid audit transition, or corrupted evidence history.
-- Load and performance tests use a workload agreed with the university.
-- P95/P99 latency, concurrent sessions, upload throughput, storage growth, and report generation are measured and accepted.
-- Backup integrity is verified and full restoration is demonstrated.
-- Process restart, abrupt termination, dependency outage, disk-full, and failed transaction recovery are tested.
-- RPO/RTO targets are measured during restore exercises and signed off by the university.
-
-Do not invent performance thresholds. Record the approved workload and thresholds before running the final benchmark.
-
-## 7. Gate 5 — Production-equivalent deployment rehearsal
-
-Deploy the exact release artifacts to a staging environment matching production in:
-- OS/runtime versions.
-- Reverse proxy and TLS termination.
-- Identity integration.
-- Database/storage provider and version.
-- File-scanning service.
-- Filesystem/object-storage permissions.
-- Secrets and network restrictions.
-- Monitoring, logging, and backup agents.
-
-Run the documented installation, migration, rollback, restore, service-restart, and smoke-test runbooks. The package used for rehearsal must be byte-for-byte the package proposed for production.
-
-## 8. Gate 6 — Actual university production verification
-
-This gate occurs only after the university authorizes deployment and provides the actual environment.
-
-### Non-destructive live checks
-
-- Resolve the production hostname and verify the certificate chain and TLS policy.
-- Verify reverse-proxy forwarding and trusted-proxy configuration.
-- Confirm application readiness, database/storage connectivity, and dependency health.
-- Confirm logs and monitoring report expected service state without exposing sensitive information.
-- Verify login through the approved university identity provider.
-- Verify account, role, unit, and scope restrictions with authorized test identities.
-- Verify dashboards and critical read paths return correct data.
-- Verify scanner service health and trust, without bypassing the quarantine gate.
-- Confirm backup schedule, storage capacity, alerts, and operational owner.
-
-### Controlled write checks
-
-No synthetic names, fake audit evidence, or invented institutional records may be written into live university business data.
-
-If end-to-end production write verification is required, the university must explicitly provide an isolated production verification scope, authorized test identities, and a documented cleanup/retention policy compatible with append-only audit history. Otherwise, all write, upload, scan, and full audit workflow testing remains in production-equivalent staging, and production receives only safe non-destructive smoke checks.
-
-Do not run destructive load tests or penetration tests against production.
-
-## 9. Gate 7 — User acceptance and handover
+## 7. Gate 4 — Application data integrity, concurrency, performance, and resilience
 
 Required evidence:
-- University representatives verify each supported entity's own interface, questions, evidence catalogue, and workflows.
-- Role-based UAT covers normal, denied, failure, recovery, and cross-unit cases.
-- No unresolved Critical/High defects or mandatory acceptance failures.
-- Known low-severity issues are documented with impact, workaround, owner, and approval.
-- Administrator, operator, user, backup/restore, and troubleshooting guides are complete.
-- Source release, build artifacts, configuration catalogue, migration package, backup policy, monitoring, and support contacts are handed over.
-- Formal acceptance and production go-live approval are recorded by authorized university stakeholders.
+- Application storage invariants and constraints match the approved domain model.
+- Supported concurrent operations do not cause duplicate active appointments, lost updates, invalid audit transitions, or corrupted histories.
+- Performance/load tests use documented project-controlled workload targets.
+- File upload, retrieval, hashing, report generation, and storage growth are measured.
+- Application persistence, restart, crash recovery, backup, and restore are rehearsed in isolated environments.
+- Any limitation of the existing Native JSON single-process writer is documented accurately.
 
-## 10. Required release evidence bundle
+The university owns production database technology, production DB conversion/migration, database backup/DR, and production database operations. Project tests do not prove the university's database platform is configured correctly.
 
-The final handover must contain:
-1. Release manifest: commit SHA, tag, artifact hashes, dependency versions.
-2. Build and automated test reports with counts, failures, skips, and durations.
-3. Security assessment and remediation evidence.
-4. Performance/concurrency benchmark report.
-5. Migration, rollback, backup, and restore reports.
-6. Production deployment and smoke-test report.
-7. Entity-by-entity UAT reports.
-8. External integration verification (identity, scanner, storage, monitoring).
-9. Known issue and risk register.
-10. Final university acceptance record.
+## 8. Gate 5 — Production-equivalent release rehearsal
 
-## 11. Final decision states
+Test the exact release artefacts in an isolated environment that approximates expected runtime configuration:
+- Runtime versions and application configuration.
+- Reverse-proxy/TLS behavior where reproducible in the project environment.
+- File-system permissions and storage layout used by the application test runtime.
+- Startup/readiness behavior when external services are disabled or unavailable.
+- Contract stubs for university-managed IAM/scanner services, labelled as stubs.
+- Upgrade/rollback of the application package using disposable test data.
 
-- **BLOCKED:** any mandatory prerequisite or gate is missing, failed, or unverified.
-- **CONDITIONALLY APPROVED:** only when the remaining conditions are explicitly listed, owned, and prohibited from affecting go-live.
-- **APPROVED FOR HANDOVER:** all mandatory gates passed and university acceptance is recorded.
+The project must not use university production secrets or modify university production data.
 
-A production-equivalent pass must never be labelled as an actual production pass.
+## 9. Gate 6 — Handover readiness
+
+Required evidence:
+- All supported entity experiences pass their own end-to-end acceptance suites.
+- No unresolved Critical/High application defects.
+- No failed mandatory acceptance tests.
+- Known low-severity issues have impact, workaround, owner, and approval.
+- Application install/configuration notes distinguish project-owned settings from university-owned settings.
+- IAM/SSO, security-scanner, production database, hosting/deployment, backup/DR, and live operations are explicitly transferred to university IT.
+- The handover package contains a clear external-responsibility checklist.
+- University stakeholders review and accept the delivered application package.
+
+## 10. University-owned post-handover checks (not project completion gates)
+
+The university performs these in its environment:
+- Configure and verify its IAM/SSO integration.
+- Configure and verify its security-scanning service.
+- Choose and adapt the production database platform, perform production migrations, and validate database backup/restore.
+- Deploy to the production host, configure DNS/TLS/proxy/firewall/secrets/monitoring.
+- Run live production smoke tests and controlled operational checks.
+- Approve production go-live.
+
+The project may supply accurate technical documentation but does not own or claim completion of these activities.
+
+## 11. Final decision states for project handover
+
+- **BLOCKED:** Any mandatory application test, catalogue/source gate, or release-package requirement is missing or failed.
+- **READY FOR HANDOVER:** All project-owned application gates pass and the university-owned responsibilities are accurately documented and transferred.
+- **UNIVERSITY PRODUCTION GO-LIVE:** A separate university decision after its own deployment and environment checks. This is not a project-team claim.
+
+Engineering target is zero known release-blocking defects and strong reproducible evidence; no process can guarantee that no defect will ever occur after handover.
