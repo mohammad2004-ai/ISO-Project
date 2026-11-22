@@ -19,6 +19,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
         private readonly JsonStorageOptions _options;
         private readonly IJsonConcurrencyManager _concurrency;
         private readonly IJsonRecoveryService _recovery;
+        private readonly IJsonIntegrityValidator _validator;
         private readonly ILogger<FileSystemJsonStore> _logger;
         private readonly string? _contentRootPath;
         private readonly SemaphoreSlim _initSemaphore = new(1, 1);
@@ -36,13 +37,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             IJsonConcurrencyManager concurrency,
             IJsonRecoveryService recovery,
             ILogger<FileSystemJsonStore> logger,
-            IHostEnvironment? hostEnv = null)
+            IHostEnvironment? hostEnv = null,
+            IJsonIntegrityValidator? validator = null)
         {
             _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
             _concurrency = concurrency ?? throw new ArgumentNullException(nameof(concurrency));
             _recovery = recovery ?? throw new ArgumentNullException(nameof(recovery));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _contentRootPath = hostEnv?.ContentRootPath;
+            _validator = validator ?? new JsonIntegrityValidator();
 
             StorageRootPath = _options.ResolveEffectiveRootPath(_contentRootPath);
             StateDirectoryPath = Path.Combine(StorageRootPath, "state");
@@ -165,13 +168,21 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     committed.InstitutionalAuditDomains.Count == 0)
                 {
                     SeedInstitutionalCatalogInto(committed);
-                    SeedInstitutionalCatalogInto(working);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalChecklists)) missingCollections.Add(JsonCollectionNames.InstitutionalChecklists);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalAuditDomains)) missingCollections.Add(JsonCollectionNames.InstitutionalAuditDomains);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalChecklistQuestions)) missingCollections.Add(JsonCollectionNames.InstitutionalChecklistQuestions);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalRequiredEvidenceItems)) missingCollections.Add(JsonCollectionNames.InstitutionalRequiredEvidenceItems);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalQuestionRequiredEvidences)) missingCollections.Add(JsonCollectionNames.InstitutionalQuestionRequiredEvidences);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalHistoricalRecords)) missingCollections.Add(JsonCollectionNames.InstitutionalHistoricalRecords);
+                    var seededCols = new[]
+                    {
+                        JsonCollectionNames.InstitutionalChecklists,
+                        JsonCollectionNames.InstitutionalAuditDomains,
+                        JsonCollectionNames.InstitutionalChecklistQuestions,
+                        JsonCollectionNames.InstitutionalRequiredEvidenceItems,
+                        JsonCollectionNames.InstitutionalQuestionRequiredEvidences,
+                        JsonCollectionNames.InstitutionalHistoricalRecords
+                    };
+                    foreach (var col in seededCols)
+                    {
+                        var seededJson = Encoding.UTF8.GetString(committed.SerializeCollectionEnvelope(col, _options.SchemaVersion));
+                        working.LoadCollectionEnvelopeFromJson(col, seededJson, col, _options.SchemaVersion);
+                        if (!missingCollections.Contains(col)) missingCollections.Add(col);
+                    }
                 }
 
                 if (_options.AutoSeedInstitutionalCatalog && committed.InstitutionalCycleConfigs.Count == 0)
@@ -218,6 +229,17 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     if (!missingCollections.Contains(JsonCollectionNames.TrustedSecurityScannerIdentities)) missingCollections.Add(JsonCollectionNames.TrustedSecurityScannerIdentities);
                 }
 
+                committed.FixupNavigations();
+                working.FixupNavigations();
+
+                // Authoritative startup integrity check after bootstrap/AutoSeed and navigation fixup,
+                // before writing missing collection files, publishing state/manifest, or marking initialized.
+                var finalIntegrity = _validator.InspectIntegrity(committed);
+                if (!finalIntegrity.IsValid)
+                {
+                    throw new JsonStartupIntegrityException(finalIntegrity.Errors);
+                }
+
                 // Materialize any missing collection files atomically
                 foreach (var colName in missingCollections.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
@@ -243,11 +265,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     };
                 }
 
-                committed.FixupNavigations();
-                working.FixupNavigations();
-
                 loadedManifest.LastUpdatedAtUtc = now;
-                loadedManifest.IntegrityVerificationStatus = recoveryOutcome.IntegrityReport?.IsValid ?? true ? "Verified" : "Warning";
+                loadedManifest.IntegrityVerificationStatus = "Verified";
                 loadedManifest.LastIntegrityVerifiedAtUtc = now;
 
                 CommittedState = committed;

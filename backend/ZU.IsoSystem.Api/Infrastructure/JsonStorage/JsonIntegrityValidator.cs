@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using ZU.IsoSystem.Api.Common;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -423,6 +424,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     ReportOrThrow("23503", "FK_VIOLATION", $"Audit '{a.Id}' references missing OrganizationalUnit '{a.OrganizationalUnitId}'.");
                 if (!standardsById.ContainsKey(a.IsoStandardId))
                     ReportOrThrow("23503", "FK_VIOLATION", $"Audit '{a.Id}' references missing IsoStandard '{a.IsoStandardId}'.");
+                if (a.InstitutionalChecklistId.HasValue && !checklistsById.ContainsKey(a.InstitutionalChecklistId.Value))
+                    ReportOrThrow("23503", "AUDIT_CHECKLIST_FK_MISSING", $"Audit '{a.Id}' references missing InstitutionalChecklist '{a.InstitutionalChecklistId}'.");
                 if (a.AuditCycleId.HasValue && !cyclesById.ContainsKey(a.AuditCycleId.Value))
                     ReportOrThrow("23503", "FK_VIOLATION", $"Audit '{a.Id}' references missing AuditCycle '{a.AuditCycleId}'.");
                 if (a.LeadAuditorUserId.HasValue && !usersById.ContainsKey(a.LeadAuditorUserId.Value))
@@ -777,6 +780,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     ReportOrThrow("23505", "DUPLICATE_OFFICIAL_REPORT", $"Duplicate OfficialAuditReport for audit '{rpt.AuditId}'.");
                 if (!string.IsNullOrWhiteSpace(rpt.ReportNumber) && !reportNumbers.Add(rpt.ReportNumber.Trim()))
                     ReportOrThrow("23505", "DUPLICATE_REPORT_NUMBER", $"Duplicate ReportNumber '{rpt.ReportNumber}'.");
+                if (rpt.ChecklistId.HasValue && !checklistsById.ContainsKey(rpt.ChecklistId.Value))
+                    ReportOrThrow("23503", "AUDIT_CHECKLIST_FK_MISSING", $"OfficialAuditReport '{rpt.Id}' references missing InstitutionalChecklist '{rpt.ChecklistId}'.");
 
                 if (string.Equals(rpt.ReportStatus, "Finalized", StringComparison.Ordinal))
                 {
@@ -786,6 +791,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         ReportOrThrow("23514", "DEV08_FINALIZATION_REQUIRES_AUTHORIZED_GATE",
                             $"Cannot finalize OfficialAuditReport for audit '{rpt.AuditId}' while authorization gate is not AuthorizedByReference.");
                     }
+
+                    ValidateFinalizedReportSnapshot(rpt, checklistsById, ReportOrThrow, out _, out _);
                 }
             }
 
@@ -908,53 +915,19 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 }
             }
 
-            // Checklist catalog / links structural check
-            foreach (var d in state.InstitutionalAuditDomains)
-            {
-                if (!checklistsById.ContainsKey(d.ChecklistId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"InstitutionalAuditDomain '{d.Id}' references missing Checklist '{d.ChecklistId}'.");
-            }
-            foreach (var q in state.InstitutionalChecklistQuestions)
-            {
-                if (!domainsById.ContainsKey(q.DomainId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"InstitutionalChecklistQuestion '{q.Id}' references missing Domain '{q.DomainId}'.");
-            }
-            foreach (var e in state.InstitutionalRequiredEvidenceItems)
-            {
-                if (!domainsById.ContainsKey(e.DomainId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"InstitutionalRequiredEvidenceItem '{e.Id}' references missing Domain '{e.DomainId}'.");
-            }
-            foreach (var l in state.InstitutionalQuestionRequiredEvidences)
-            {
-                if (!questionsById.ContainsKey(l.QuestionId) || !instEvItemsById.ContainsKey(l.RequiredEvidenceItemId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"InstitutionalQuestionRequiredEvidence '{l.Id}' has invalid FK.");
-            }
-            foreach (var a in state.AuditChecklistAssessments)
-            {
-                if (!auditsById.ContainsKey(a.AuditId) || !checklistsById.ContainsKey(a.ChecklistId) || !questionsById.ContainsKey(a.QuestionId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistAssessment '{a.Id}' has invalid FK.");
-            }
-            foreach (var o in state.AuditChecklistEvidenceSlotObservations)
-            {
-                if (!auditsById.ContainsKey(o.AuditId) || !instEvItemsById.ContainsKey(o.RequiredEvidenceItemId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistEvidenceSlotObservation '{o.Id}' has invalid FK.");
-            }
-            foreach (var l in state.AuditChecklistEvidenceLinks)
-            {
-                if (!auditsById.ContainsKey(l.AuditId) || !instEvItemsById.ContainsKey(l.RequiredEvidenceItemId) ||
-                    !docsById.ContainsKey(l.EvidenceDocumentId) || !versById.ContainsKey(l.EvidenceVersionId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistEvidenceLink '{l.Id}' has invalid FK.");
-            }
-            foreach (var fl in state.AuditChecklistFindingLinks)
-            {
-                if (!auditsById.ContainsKey(fl.AuditId) || !questionsById.ContainsKey(fl.QuestionId) || !findingsById.ContainsKey(fl.AuditFindingId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistFindingLink '{fl.Id}' has invalid FK.");
-            }
-            foreach (var rec in state.OfficialAuditReportRecommendations)
-            {
-                if (!auditsById.ContainsKey(rec.AuditId) || !usersById.ContainsKey(rec.CreatedByUserId))
-                    ReportOrThrow("23503", "FK_VIOLATION", $"OfficialAuditReportRecommendation '{rec.Id}' has invalid FK.");
-            }
+            // Checklist catalog / links / ownership / composite uniqueness / unified closure
+            ValidateInstitutionalChecklistStructure(
+                state,
+                auditsById,
+                usersById,
+                docsById,
+                versById,
+                findingsById,
+                checklistsById,
+                domainsById,
+                questionsById,
+                instEvItemsById,
+                ReportOrThrow);
             ValidateAiAdvisoryStructure(
                 state,
                 auditsById,
@@ -1300,22 +1273,29 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 }
             }
 
-            // 3. OfficialAuditReport Finalized immutability + Audit unit lock after report finalization
-            var prevRptMap = prev.OfficialAuditReports.ToDictionary(x => x.AuditId);
-            var nextAuditMap = next.Audits.ToDictionary(x => x.Id);
-            var prevAuditMap = prev.Audits.ToDictionary(x => x.Id);
+            // 3. OfficialAuditReport Finalized immutability + Audit unit/binding lock after finalization
+            var prevRptMap = SafeToMap(prev.OfficialAuditReports, x => x.AuditId);
+            var nextAuditMap = SafeToMap(next.Audits, x => x.Id);
+            var prevAuditMap = SafeToMap(prev.Audits, x => x.Id);
+
+            // Audit.InstitutionalChecklistId write-once immutability
+            foreach (var curAudit in next.Audits)
+            {
+                if (prevAuditMap.TryGetValue(curAudit.Id, out var oldAudit) &&
+                    oldAudit.InstitutionalChecklistId.HasValue &&
+                    curAudit.InstitutionalChecklistId != oldAudit.InstitutionalChecklistId)
+                {
+                    throw new JsonStorageConstraintException("23514", "AUDIT_CHECKLIST_BINDING_IMMUTABLE",
+                        $"Audit '{curAudit.Id}' InstitutionalChecklistId is immutable once bound ('{oldAudit.InstitutionalChecklistId}').");
+                }
+            }
 
             foreach (var curRpt in next.OfficialAuditReports)
             {
                 if (!prevRptMap.TryGetValue(curRpt.AuditId, out var oldRpt)) continue;
                 if (string.Equals(oldRpt.ReportStatus, "Finalized", StringComparison.Ordinal))
                 {
-                    if (!string.Equals(oldRpt.ReportStatus, curRpt.ReportStatus, StringComparison.Ordinal) ||
-                        !string.Equals(oldRpt.ContentSha256, curRpt.ContentSha256, StringComparison.Ordinal) ||
-                        !string.Equals(oldRpt.SnapshotPayloadJson, curRpt.SnapshotPayloadJson, StringComparison.Ordinal) ||
-                        !string.Equals(oldRpt.ConclusionSummaryEn, curRpt.ConclusionSummaryEn, StringComparison.Ordinal) ||
-                        !string.Equals(oldRpt.ConclusionSummaryAr, curRpt.ConclusionSummaryAr, StringComparison.Ordinal) ||
-                        !string.Equals(oldRpt.AuthorizationRefSnapshot, curRpt.AuthorizationRefSnapshot, StringComparison.Ordinal))
+                    if (!AreFinalizedReportsEqual(oldRpt, curRpt))
                     {
                         throw new JsonStorageConstraintException("23514", "P2A_FINALIZED_REPORT_IMMUTABLE",
                             $"Finalized OfficialAuditReport '{curRpt.ReportNumber}' is strictly immutable and cannot be altered or downgraded.");
@@ -1545,6 +1525,782 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 {
                     throw new JsonStorageConstraintException("23514", "P2B_HC_REP_ROLE_DELETE_FORBIDDEN",
                         "ROLE_HEALTH_CENTER_REP assignment history must be revoked via RevokedAtUtc, never deleted.");
+                }
+            }
+
+            // 6. Stage 2 V2-02: Institutional Catalogue Immutability, Supersession, Finalized-Input Freeze & Closed-Audit Freeze
+            ValidateCatalogueImmutability(prev, next);
+            ValidateFinalizedAndClosedAuditFreeze(prev, next, prevRptMap, prevAuditMap);
+        }
+
+        private static Dictionary<TKey, T> SafeToMap<T, TKey>(IReadOnlyList<T> items, Func<T, TKey> keySelector)
+            where TKey : notnull
+        {
+            var map = new Dictionary<TKey, T>(items.Count);
+            foreach (var item in items)
+            {
+                map.TryAdd(keySelector(item), item);
+            }
+            return map;
+        }
+
+        private static bool AreFinalizedReportsEqual(OfficialAuditReport a, OfficialAuditReport b)
+        {
+            return string.Equals(a.ReportStatus, b.ReportStatus, StringComparison.Ordinal) &&
+                   string.Equals(a.ReportNumber, b.ReportNumber, StringComparison.Ordinal) &&
+                   string.Equals(a.AuditType, b.AuditType, StringComparison.Ordinal) &&
+                   string.Equals(a.ComplianceLevelAr, b.ComplianceLevelAr, StringComparison.Ordinal) &&
+                   string.Equals(a.ComplianceLevelEn, b.ComplianceLevelEn, StringComparison.Ordinal) &&
+                   string.Equals(a.InstitutionalRatingAr, b.InstitutionalRatingAr, StringComparison.Ordinal) &&
+                   string.Equals(a.InstitutionalRatingEn, b.InstitutionalRatingEn, StringComparison.Ordinal) &&
+                   a.ChecklistId == b.ChecklistId &&
+                   string.Equals(a.ChecklistVersion, b.ChecklistVersion, StringComparison.Ordinal) &&
+                   a.CompliancePercentage == b.CompliancePercentage &&
+                   string.Equals(a.RiskLevelAr, b.RiskLevelAr, StringComparison.Ordinal) &&
+                   string.Equals(a.RiskLevelEn, b.RiskLevelEn, StringComparison.Ordinal) &&
+                   string.Equals(a.ConclusionSummaryAr, b.ConclusionSummaryAr, StringComparison.Ordinal) &&
+                   string.Equals(a.ConclusionSummaryEn, b.ConclusionSummaryEn, StringComparison.Ordinal) &&
+                   string.Equals(a.AuditorSignOffName, b.AuditorSignOffName, StringComparison.Ordinal) &&
+                   string.Equals(a.TeamLeadSignOffName, b.TeamLeadSignOffName, StringComparison.Ordinal) &&
+                   string.Equals(a.EntityRepresentativeSignOffName, b.EntityRepresentativeSignOffName, StringComparison.Ordinal) &&
+                   a.FinalizedByUserId == b.FinalizedByUserId &&
+                   a.FinalizedAtUtc == b.FinalizedAtUtc &&
+                   string.Equals(a.ContentSha256, b.ContentSha256, StringComparison.Ordinal) &&
+                   string.Equals(a.SnapshotPayloadJson, b.SnapshotPayloadJson, StringComparison.Ordinal) &&
+                   a.AuthorizationGateId == b.AuthorizationGateId &&
+                   string.Equals(a.AuthorizationStatusSnapshot, b.AuthorizationStatusSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationProvenanceSnapshot, b.AuthorizationProvenanceSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationRefSnapshot, b.AuthorizationRefSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationCycleSnapshot, b.AuthorizationCycleSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationUnitSnapshot, b.AuthorizationUnitSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationIssuingAuthoritySnapshot, b.AuthorizationIssuingAuthoritySnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationDocTitleSnapshot, b.AuthorizationDocTitleSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationSourceDocIdSnapshot, b.AuthorizationSourceDocIdSnapshot, StringComparison.Ordinal) &&
+                   string.Equals(a.AuthorizationSourceSha256Snapshot, b.AuthorizationSourceSha256Snapshot, StringComparison.Ordinal) &&
+                   a.AuthorizationAttestedAtSnapshot == b.AuthorizationAttestedAtSnapshot;
+        }
+
+        private static void ValidateFinalizedReportSnapshot(
+            OfficialAuditReport rpt,
+            IReadOnlyDictionary<Guid, InstitutionalChecklist> checklistsById,
+            Action<string, string, string, string?> reportOrThrow,
+            out Guid? snapshotChecklistId,
+            out string? snapshotChecklistVersion)
+        {
+            snapshotChecklistId = null;
+            snapshotChecklistVersion = null;
+
+            if (string.IsNullOrWhiteSpace(rpt.SnapshotPayloadJson))
+            {
+                reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_MISSING",
+                    $"Finalized OfficialAuditReport '{rpt.Id}' is missing SnapshotPayloadJson.", null);
+                return;
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(rpt.SnapshotPayloadJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                        $"Finalized OfficialAuditReport '{rpt.Id}' SnapshotPayloadJson must be a JSON object.", null);
+                    return;
+                }
+
+                if (TryGetPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appendixEl) &&
+                    appendixEl.ValueKind == JsonValueKind.Object)
+                {
+                    if (TryGetPropertyIgnoreCase(appendixEl, "checklistId", out var idEl) &&
+                        idEl.ValueKind == JsonValueKind.String &&
+                        Guid.TryParse(idEl.GetString(), out var parsedId))
+                    {
+                        snapshotChecklistId = parsedId;
+                    }
+                    if (TryGetPropertyIgnoreCase(appendixEl, "checklistVersion", out var verEl) &&
+                        verEl.ValueKind == JsonValueKind.String)
+                    {
+                        snapshotChecklistVersion = verEl.GetString();
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                    $"Finalized OfficialAuditReport '{rpt.Id}' contains malformed SnapshotPayloadJson.", null);
+                return;
+            }
+
+            if (rpt.ChecklistId != snapshotChecklistId ||
+                !string.Equals(rpt.ChecklistVersion, snapshotChecklistVersion, StringComparison.Ordinal))
+            {
+                reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
+                    $"Finalized OfficialAuditReport '{rpt.Id}' checklist metadata ({rpt.ChecklistId}, '{rpt.ChecklistVersion}') disagrees with SnapshotPayloadJson ({snapshotChecklistId}, '{snapshotChecklistVersion}').", null);
+            }
+
+            if (rpt.ChecklistId.HasValue &&
+                checklistsById.TryGetValue(rpt.ChecklistId.Value, out var chk) &&
+                !string.Equals(rpt.ChecklistVersion, chk.Version, StringComparison.Ordinal))
+            {
+                reportOrThrow("23514", "CHECKLIST_VERSION_MISMATCH",
+                    $"OfficialAuditReport '{rpt.Id}' ChecklistVersion '{rpt.ChecklistVersion}' disagrees with InstitutionalChecklist '{chk.Id}' Version '{chk.Version}'.", null);
+            }
+        }
+
+        private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+        {
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = prop.Value;
+                    return true;
+                }
+            }
+            value = default;
+            return false;
+        }
+
+        private static void ValidateInstitutionalChecklistStructure(
+            JsonIsoStateSnapshot state,
+            IReadOnlyDictionary<Guid, Audit> auditsById,
+            IReadOnlyDictionary<Guid, User> usersById,
+            IReadOnlyDictionary<Guid, EvidenceDocument> docsById,
+            IReadOnlyDictionary<Guid, EvidenceVersion> versById,
+            IReadOnlyDictionary<Guid, AuditFinding> findingsById,
+            IReadOnlyDictionary<Guid, InstitutionalChecklist> checklistsById,
+            IReadOnlyDictionary<Guid, InstitutionalAuditDomain> domainsById,
+            IReadOnlyDictionary<Guid, InstitutionalChecklistQuestion> questionsById,
+            IReadOnlyDictionary<Guid, InstitutionalRequiredEvidenceItem> instEvItemsById,
+            Action<string, string, string, string?> reportOrThrow)
+        {
+            if (state.InstitutionalChecklists.Count(c => c.IsActive) > 1)
+            {
+                reportOrThrow("23514", "MULTIPLE_ACTIVE_CHECKLISTS",
+                    "At most one InstitutionalChecklist may have IsActive == true.", null);
+            }
+
+            // Composite Uniqueness (9 adopted semantic invariants)
+            var chkCodeVer = new HashSet<(string, string)>();
+            foreach (var c in state.InstitutionalChecklists)
+            {
+                if (!chkCodeVer.Add((c.ChecklistCode, c.Version)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate InstitutionalChecklist (ChecklistCode='{c.ChecklistCode}', Version='{c.Version}').", "uq_institutional_checklists_code_version");
+            }
+
+            var domCodeKeys = new HashSet<(Guid, string)>();
+            foreach (var d in state.InstitutionalAuditDomains)
+            {
+                if (!checklistsById.ContainsKey(d.ChecklistId))
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"InstitutionalAuditDomain '{d.Id}' references missing InstitutionalChecklist '{d.ChecklistId}'.", null);
+                if (!domCodeKeys.Add((d.ChecklistId, d.DomainCode)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate InstitutionalAuditDomain (ChecklistId='{d.ChecklistId}', DomainCode='{d.DomainCode}').", "uq_institutional_domains_checklist_code");
+            }
+
+            var qCodeKeys = new HashSet<(Guid, string)>();
+            foreach (var q in state.InstitutionalChecklistQuestions)
+            {
+                if (!domainsById.ContainsKey(q.DomainId))
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"InstitutionalChecklistQuestion '{q.Id}' references missing InstitutionalAuditDomain '{q.DomainId}'.", null);
+                if (!qCodeKeys.Add((q.DomainId, q.QuestionCode)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate InstitutionalChecklistQuestion (DomainId='{q.DomainId}', QuestionCode='{q.QuestionCode}').", "uq_institutional_questions_domain_code");
+            }
+
+            var evCodeKeys = new HashSet<(Guid, string)>();
+            foreach (var e in state.InstitutionalRequiredEvidenceItems)
+            {
+                if (!domainsById.ContainsKey(e.DomainId))
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"InstitutionalRequiredEvidenceItem '{e.Id}' references missing InstitutionalAuditDomain '{e.DomainId}'.", null);
+                if (!evCodeKeys.Add((e.DomainId, e.EvidenceCode)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate InstitutionalRequiredEvidenceItem (DomainId='{e.DomainId}', EvidenceCode='{e.EvidenceCode}').", "uq_institutional_evidence_domain_code");
+            }
+
+            var qEvPairKeys = new HashSet<(Guid, Guid)>();
+            foreach (var l in state.InstitutionalQuestionRequiredEvidences)
+            {
+                if (!qEvPairKeys.Add((l.QuestionId, l.RequiredEvidenceItemId)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate InstitutionalQuestionRequiredEvidence (QuestionId='{l.QuestionId}', RequiredEvidenceItemId='{l.RequiredEvidenceItemId}').", "uq_institutional_q_ev_pair");
+
+                if (!questionsById.TryGetValue(l.QuestionId, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var qDom) ||
+                    !instEvItemsById.TryGetValue(l.RequiredEvidenceItemId, out var ev) ||
+                    !domainsById.TryGetValue(ev.DomainId, out var evDom))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"InstitutionalQuestionRequiredEvidence '{l.Id}' references missing question, evidence item, or domain.", null);
+                    continue;
+                }
+
+                if (qDom.ChecklistId != evDom.ChecklistId)
+                {
+                    reportOrThrow("23514", "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                        $"InstitutionalQuestionRequiredEvidence '{l.Id}' links question from checklist '{qDom.ChecklistId}' to evidence item from checklist '{evDom.ChecklistId}'.", null);
+                }
+            }
+
+            // Unified per-audit checklist closure tracking
+            var auditBoundChecklist = new Dictionary<Guid, Guid>();
+            void RecordAuditChecklist(Guid auditId, Guid checklistId, string source)
+            {
+                if (!auditBoundChecklist.TryGetValue(auditId, out var existing))
+                {
+                    auditBoundChecklist[auditId] = checklistId;
+                }
+                else if (existing != checklistId)
+                {
+                    reportOrThrow("23514", "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                        $"Audit '{auditId}' has conflicting checklist binding '{existing}' vs '{checklistId}' from {source}.", null);
+                }
+            }
+
+            foreach (var a in state.Audits)
+            {
+                if (a.InstitutionalChecklistId.HasValue)
+                {
+                    RecordAuditChecklist(a.Id, a.InstitutionalChecklistId.Value, "Audit.InstitutionalChecklistId");
+                }
+            }
+
+            foreach (var rpt in state.OfficialAuditReports)
+            {
+                if (string.Equals(rpt.ReportStatus, "Finalized", StringComparison.Ordinal))
+                {
+                    if (rpt.ChecklistId.HasValue)
+                    {
+                        RecordAuditChecklist(rpt.AuditId, rpt.ChecklistId.Value, "Finalized OfficialAuditReport.ChecklistId");
+                    }
+                    ValidateFinalizedReportSnapshot(rpt, checklistsById, (_, _, _, _) => { }, out var snapId, out _);
+                    if (snapId.HasValue)
+                    {
+                        RecordAuditChecklist(rpt.AuditId, snapId.Value, "Finalized SnapshotPayloadJson.ChecklistAppendix");
+                    }
+                }
+            }
+
+            var assessKeys = new HashSet<(Guid, Guid)>();
+            foreach (var a in state.AuditChecklistAssessments)
+            {
+                if (!auditsById.ContainsKey(a.AuditId))
+                    reportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistAssessment '{a.Id}' references missing Audit '{a.AuditId}'.", null);
+                if (!assessKeys.Add((a.AuditId, a.QuestionId)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate AuditChecklistAssessment (AuditId='{a.AuditId}', QuestionId='{a.QuestionId}').", "uq_audit_checklist_assessments_audit_question");
+
+                if (!checklistsById.TryGetValue(a.ChecklistId, out var chk) ||
+                    !questionsById.TryGetValue(a.QuestionId, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var dom))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"AuditChecklistAssessment '{a.Id}' references missing checklist, question, or domain.", null);
+                    continue;
+                }
+
+                if (!string.Equals(a.ChecklistVersion, chk.Version, StringComparison.Ordinal))
+                {
+                    reportOrThrow("23514", "CHECKLIST_VERSION_MISMATCH",
+                        $"AuditChecklistAssessment '{a.Id}' ChecklistVersion '{a.ChecklistVersion}' does not match Checklist '{chk.Id}' Version '{chk.Version}'.", null);
+                }
+
+                if (dom.ChecklistId != a.ChecklistId)
+                {
+                    reportOrThrow("23514", "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                        $"AuditChecklistAssessment '{a.Id}' ChecklistId '{a.ChecklistId}' disagrees with Question '{q.Id}' Domain ChecklistId '{dom.ChecklistId}'.", null);
+                }
+
+                RecordAuditChecklist(a.AuditId, a.ChecklistId, "AuditChecklistAssessment");
+            }
+
+            var obsKeys = new HashSet<(Guid, Guid)>();
+            foreach (var o in state.AuditChecklistEvidenceSlotObservations)
+            {
+                if (!auditsById.ContainsKey(o.AuditId))
+                    reportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistEvidenceSlotObservation '{o.Id}' references missing Audit '{o.AuditId}'.", null);
+                if (!obsKeys.Add((o.AuditId, o.RequiredEvidenceItemId)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate AuditChecklistEvidenceSlotObservation (AuditId='{o.AuditId}', RequiredEvidenceItemId='{o.RequiredEvidenceItemId}').", "uq_audit_evidence_slot_obs_audit_item");
+
+                if (!instEvItemsById.TryGetValue(o.RequiredEvidenceItemId, out var ev) ||
+                    !domainsById.TryGetValue(ev.DomainId, out var dom))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"AuditChecklistEvidenceSlotObservation '{o.Id}' references missing RequiredEvidenceItem or Domain.", null);
+                    continue;
+                }
+
+                RecordAuditChecklist(o.AuditId, dom.ChecklistId, "AuditChecklistEvidenceSlotObservation");
+            }
+
+            var activeEvLinkKeys = new HashSet<(Guid, Guid, Guid)>();
+            foreach (var l in state.AuditChecklistEvidenceLinks)
+            {
+                if (!auditsById.ContainsKey(l.AuditId) || !docsById.ContainsKey(l.EvidenceDocumentId) || !versById.ContainsKey(l.EvidenceVersionId))
+                    reportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistEvidenceLink '{l.Id}' references missing Audit, Document, or Version.", null);
+
+                if (l.IsActive && !activeEvLinkKeys.Add((l.AuditId, l.RequiredEvidenceItemId, l.EvidenceVersionId)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate active AuditChecklistEvidenceLink (AuditId='{l.AuditId}', ItemId='{l.RequiredEvidenceItemId}', VersionId='{l.EvidenceVersionId}').", "uq_audit_evidence_links_active");
+
+                if (!instEvItemsById.TryGetValue(l.RequiredEvidenceItemId, out var ev) ||
+                    !domainsById.TryGetValue(ev.DomainId, out var dom))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"AuditChecklistEvidenceLink '{l.Id}' references missing RequiredEvidenceItem or Domain.", null);
+                    continue;
+                }
+
+                RecordAuditChecklist(l.AuditId, dom.ChecklistId, "AuditChecklistEvidenceLink");
+            }
+
+            var findingLinkKeys = new HashSet<(Guid, Guid, Guid)>();
+            foreach (var fl in state.AuditChecklistFindingLinks)
+            {
+                if (!auditsById.ContainsKey(fl.AuditId))
+                    reportOrThrow("23503", "FK_VIOLATION", $"AuditChecklistFindingLink '{fl.Id}' references missing Audit '{fl.AuditId}'.", null);
+                if (!findingLinkKeys.Add((fl.AuditId, fl.QuestionId, fl.AuditFindingId)))
+                    reportOrThrow("23505", "DUPLICATE_COMPOSITE_KEY", $"Duplicate AuditChecklistFindingLink (AuditId='{fl.AuditId}', QuestionId='{fl.QuestionId}', FindingId='{fl.AuditFindingId}').", "uq_audit_finding_links_triple");
+
+                if (!findingsById.TryGetValue(fl.AuditFindingId, out var finding))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"AuditChecklistFindingLink '{fl.Id}' references missing AuditFinding '{fl.AuditFindingId}'.", null);
+                    continue;
+                }
+
+                if (finding.AuditId != fl.AuditId)
+                {
+                    reportOrThrow("23514", "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                        $"AuditChecklistFindingLink '{fl.Id}' AuditId '{fl.AuditId}' differs from AuditFinding.AuditId '{finding.AuditId}'.", null);
+                }
+
+                if (!questionsById.TryGetValue(fl.QuestionId, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var dom))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"AuditChecklistFindingLink '{fl.Id}' references missing Question or Domain.", null);
+                    continue;
+                }
+
+                RecordAuditChecklist(fl.AuditId, dom.ChecklistId, "AuditChecklistFindingLink");
+            }
+
+            foreach (var f in state.AuditFindings)
+            {
+                if (!f.ChecklistQuestionId.HasValue) continue;
+                if (!questionsById.TryGetValue(f.ChecklistQuestionId.Value, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var dom))
+                {
+                    reportOrThrow("23503", "CHECKLIST_CHILD_MISSING", $"AuditFinding '{f.Id}' ChecklistQuestionId '{f.ChecklistQuestionId}' references missing Question or Domain.", null);
+                    continue;
+                }
+
+                RecordAuditChecklist(f.AuditId, dom.ChecklistId, "AuditFinding.ChecklistQuestionId");
+            }
+
+            foreach (var rec in state.OfficialAuditReportRecommendations)
+            {
+                if (!auditsById.ContainsKey(rec.AuditId) || !usersById.ContainsKey(rec.CreatedByUserId))
+                    reportOrThrow("23503", "FK_VIOLATION", $"OfficialAuditReportRecommendation '{rec.Id}' has invalid FK.", null);
+            }
+        }
+
+        private static void ValidateCatalogueImmutability(JsonIsoStateSnapshot prev, JsonIsoStateSnapshot next)
+        {
+            var prevDomainsById = SafeToMap(prev.InstitutionalAuditDomains, d => d.Id);
+            var prevQuestionsById = SafeToMap(prev.InstitutionalChecklistQuestions, q => q.Id);
+            var prevEvItemsById = SafeToMap(prev.InstitutionalRequiredEvidenceItems, e => e.Id);
+
+            // Identify all protected checklists in prev (Approved OR referenced by audits/artifacts/finalized reports)
+            var protectedChecklistIds = new HashSet<Guid>(
+                prev.InstitutionalChecklists
+                    .Where(c => string.Equals(c.Status, "Approved", StringComparison.Ordinal))
+                    .Select(c => c.Id));
+
+            foreach (var a in prev.Audits)
+            {
+                if (a.InstitutionalChecklistId.HasValue) protectedChecklistIds.Add(a.InstitutionalChecklistId.Value);
+            }
+            foreach (var a in prev.AuditChecklistAssessments) protectedChecklistIds.Add(a.ChecklistId);
+            foreach (var o in prev.AuditChecklistEvidenceSlotObservations)
+            {
+                if (prevEvItemsById.TryGetValue(o.RequiredEvidenceItemId, out var ev) && prevDomainsById.TryGetValue(ev.DomainId, out var d))
+                    protectedChecklistIds.Add(d.ChecklistId);
+            }
+            foreach (var l in prev.AuditChecklistEvidenceLinks)
+            {
+                if (prevEvItemsById.TryGetValue(l.RequiredEvidenceItemId, out var ev) && prevDomainsById.TryGetValue(ev.DomainId, out var d))
+                    protectedChecklistIds.Add(d.ChecklistId);
+            }
+            foreach (var fl in prev.AuditChecklistFindingLinks)
+            {
+                if (prevQuestionsById.TryGetValue(fl.QuestionId, out var q) && prevDomainsById.TryGetValue(q.DomainId, out var d))
+                    protectedChecklistIds.Add(d.ChecklistId);
+            }
+            foreach (var f in prev.AuditFindings)
+            {
+                if (f.ChecklistQuestionId.HasValue && prevQuestionsById.TryGetValue(f.ChecklistQuestionId.Value, out var q) && prevDomainsById.TryGetValue(q.DomainId, out var d))
+                    protectedChecklistIds.Add(d.ChecklistId);
+            }
+            foreach (var rpt in prev.OfficialAuditReports)
+            {
+                if (string.Equals(rpt.ReportStatus, "Finalized", StringComparison.Ordinal) && rpt.ChecklistId.HasValue)
+                    protectedChecklistIds.Add(rpt.ChecklistId.Value);
+            }
+
+            if (protectedChecklistIds.Count == 0 && prev.InstitutionalChecklists.Count == 0)
+            {
+                return;
+            }
+
+            var prevChecklistMap = SafeToMap(prev.InstitutionalChecklists, c => c.Id);
+            var nextChecklistMap = SafeToMap(next.InstitutionalChecklists, c => c.Id);
+
+            foreach (var oldChk in prev.InstitutionalChecklists)
+            {
+                if (!protectedChecklistIds.Contains(oldChk.Id)) continue;
+
+                if (!nextChecklistMap.TryGetValue(oldChk.Id, out var curChk))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"Protected InstitutionalChecklist '{oldChk.Id}' ({oldChk.ChecklistCode} v{oldChk.Version}) cannot be deleted.");
+                }
+
+                bool contentChanged =
+                    !string.Equals(oldChk.ChecklistCode, curChk.ChecklistCode, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.Version, curChk.Version, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.TitleAr, curChk.TitleAr, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.TitleEn, curChk.TitleEn, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.SourceDocumentName, curChk.SourceDocumentName, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.SourceFormCode, curChk.SourceFormCode, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.SourceSha256, curChk.SourceSha256, StringComparison.Ordinal) ||
+                    !string.Equals(oldChk.Status, curChk.Status, StringComparison.Ordinal) ||
+                    oldChk.PublishedAtUtc != curChk.PublishedAtUtc ||
+                    oldChk.CreatedAtUtc != curChk.CreatedAtUtc;
+
+                if (contentChanged)
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"Protected InstitutionalChecklist '{oldChk.Id}' metadata/content is immutable.");
+                }
+
+                if (oldChk.IsActive != curChk.IsActive)
+                {
+                    if (!oldChk.IsActive && curChk.IsActive)
+                    {
+                        throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                            $"Protected InstitutionalChecklist '{oldChk.Id}' cannot be reactivated directly.");
+                    }
+
+                    // IsActive: true -> false only allowed as atomic supersession by a new Approved active checklist of same ChecklistCode
+                    var replacement = next.InstitutionalChecklists.FirstOrDefault(c =>
+                        c.Id != oldChk.Id &&
+                        c.IsActive &&
+                        string.Equals(c.Status, "Approved", StringComparison.Ordinal) &&
+                        string.Equals(c.ChecklistCode, oldChk.ChecklistCode, StringComparison.Ordinal) &&
+                        (!prevChecklistMap.TryGetValue(c.Id, out var prevRepl) || !prevRepl.IsActive));
+
+                    if (replacement == null || next.InstitutionalChecklists.Count(c => c.IsActive) > 1)
+                    {
+                        throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                            $"Protected InstitutionalChecklist '{oldChk.Id}' can only be deactivated as part of an atomic supersession to a new Approved active version.");
+                    }
+                }
+            }
+
+            // Protect existing child domains, questions, evidence items, and question-evidence links + block adding new children under protected checklists
+            var nextDomainsById = SafeToMap(next.InstitutionalAuditDomains, d => d.Id);
+            foreach (var oldDom in prev.InstitutionalAuditDomains)
+            {
+                if (!protectedChecklistIds.Contains(oldDom.ChecklistId)) continue;
+                if (!nextDomainsById.TryGetValue(oldDom.Id, out var curDom) ||
+                    curDom.ChecklistId != oldDom.ChecklistId ||
+                    !string.Equals(curDom.DomainCode, oldDom.DomainCode, StringComparison.Ordinal) ||
+                    !string.Equals(curDom.DomainScope, oldDom.DomainScope, StringComparison.Ordinal) ||
+                    !string.Equals(curDom.ApplicableUnitCode, oldDom.ApplicableUnitCode, StringComparison.Ordinal) ||
+                    curDom.SequenceOrder != oldDom.SequenceOrder ||
+                    !string.Equals(curDom.TitleAr, oldDom.TitleAr, StringComparison.Ordinal) ||
+                    !string.Equals(curDom.TitleEn, oldDom.TitleEn, StringComparison.Ordinal) ||
+                    !string.Equals(curDom.OfficialSourceSection, oldDom.OfficialSourceSection, StringComparison.Ordinal))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"InstitutionalAuditDomain '{oldDom.Id}' belongs to a protected checklist and is immutable.");
+                }
+            }
+            foreach (var curDom in next.InstitutionalAuditDomains)
+            {
+                if (!prevDomainsById.ContainsKey(curDom.Id) && protectedChecklistIds.Contains(curDom.ChecklistId))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"Cannot add new InstitutionalAuditDomain '{curDom.Id}' under protected checklist '{curDom.ChecklistId}'.");
+                }
+            }
+
+            var nextQuestionsById = SafeToMap(next.InstitutionalChecklistQuestions, q => q.Id);
+            foreach (var oldQ in prev.InstitutionalChecklistQuestions)
+            {
+                if (!prevDomainsById.TryGetValue(oldQ.DomainId, out var oldDom) || !protectedChecklistIds.Contains(oldDom.ChecklistId)) continue;
+                if (!nextQuestionsById.TryGetValue(oldQ.Id, out var curQ) ||
+                    curQ.DomainId != oldQ.DomainId ||
+                    !string.Equals(curQ.QuestionCode, oldQ.QuestionCode, StringComparison.Ordinal) ||
+                    curQ.SequenceInDomain != oldQ.SequenceInDomain ||
+                    curQ.SequenceGlobal != oldQ.SequenceGlobal ||
+                    !string.Equals(curQ.QuestionTextAr, oldQ.QuestionTextAr, StringComparison.Ordinal) ||
+                    !string.Equals(curQ.QuestionTextEn, oldQ.QuestionTextEn, StringComparison.Ordinal) ||
+                    !string.Equals(curQ.IsoClauseHint, oldQ.IsoClauseHint, StringComparison.Ordinal) ||
+                    curQ.IsMandatory != oldQ.IsMandatory)
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"InstitutionalChecklistQuestion '{oldQ.Id}' belongs to a protected checklist and is immutable.");
+                }
+            }
+            foreach (var curQ in next.InstitutionalChecklistQuestions)
+            {
+                if (!prevQuestionsById.ContainsKey(curQ.Id) &&
+                    nextDomainsById.TryGetValue(curQ.DomainId, out var curDom) &&
+                    protectedChecklistIds.Contains(curDom.ChecklistId))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"Cannot add new InstitutionalChecklistQuestion '{curQ.Id}' under protected checklist '{curDom.ChecklistId}'.");
+                }
+            }
+
+            var nextEvItemsById = SafeToMap(next.InstitutionalRequiredEvidenceItems, e => e.Id);
+            foreach (var oldEv in prev.InstitutionalRequiredEvidenceItems)
+            {
+                if (!prevDomainsById.TryGetValue(oldEv.DomainId, out var oldDom) || !protectedChecklistIds.Contains(oldDom.ChecklistId)) continue;
+                if (!nextEvItemsById.TryGetValue(oldEv.Id, out var curEv) ||
+                    curEv.DomainId != oldEv.DomainId ||
+                    !string.Equals(curEv.EvidenceCode, oldEv.EvidenceCode, StringComparison.Ordinal) ||
+                    curEv.SequenceInDomain != oldEv.SequenceInDomain ||
+                    !string.Equals(curEv.EvidenceNameAr, oldEv.EvidenceNameAr, StringComparison.Ordinal) ||
+                    !string.Equals(curEv.EvidenceNameEn, oldEv.EvidenceNameEn, StringComparison.Ordinal) ||
+                    !string.Equals(curEv.IsoClauseHint, oldEv.IsoClauseHint, StringComparison.Ordinal))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"InstitutionalRequiredEvidenceItem '{oldEv.Id}' belongs to a protected checklist and is immutable.");
+                }
+            }
+            foreach (var curEv in next.InstitutionalRequiredEvidenceItems)
+            {
+                if (!prevEvItemsById.ContainsKey(curEv.Id) &&
+                    nextDomainsById.TryGetValue(curEv.DomainId, out var curDom) &&
+                    protectedChecklistIds.Contains(curDom.ChecklistId))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"Cannot add new InstitutionalRequiredEvidenceItem '{curEv.Id}' under protected checklist '{curDom.ChecklistId}'.");
+                }
+            }
+
+            var prevLinksById = SafeToMap(prev.InstitutionalQuestionRequiredEvidences, l => l.Id);
+            var nextLinksById = SafeToMap(next.InstitutionalQuestionRequiredEvidences, l => l.Id);
+            foreach (var oldLink in prev.InstitutionalQuestionRequiredEvidences)
+            {
+                if (!prevQuestionsById.TryGetValue(oldLink.QuestionId, out var oldQ) ||
+                    !prevDomainsById.TryGetValue(oldQ.DomainId, out var oldDom) ||
+                    !protectedChecklistIds.Contains(oldDom.ChecklistId))
+                    continue;
+
+                if (!nextLinksById.TryGetValue(oldLink.Id, out var curLink) ||
+                    curLink.QuestionId != oldLink.QuestionId ||
+                    curLink.RequiredEvidenceItemId != oldLink.RequiredEvidenceItemId ||
+                    curLink.DisplayOrder != oldLink.DisplayOrder)
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"InstitutionalQuestionRequiredEvidence '{oldLink.Id}' belongs to a protected checklist and is immutable.");
+                }
+            }
+            foreach (var curLink in next.InstitutionalQuestionRequiredEvidences)
+            {
+                if (!prevLinksById.ContainsKey(curLink.Id) &&
+                    nextQuestionsById.TryGetValue(curLink.QuestionId, out var curQ) &&
+                    nextDomainsById.TryGetValue(curQ.DomainId, out var curDom) &&
+                    protectedChecklistIds.Contains(curDom.ChecklistId))
+                {
+                    throw new JsonStorageConstraintException("23514", "CATALOGUE_IMMUTABLE_OR_REFERENCED",
+                        $"Cannot add new InstitutionalQuestionRequiredEvidence '{curLink.Id}' under protected checklist '{curDom.ChecklistId}'.");
+                }
+            }
+        }
+
+        private static void ValidateFinalizedAndClosedAuditFreeze(
+            JsonIsoStateSnapshot prev,
+            JsonIsoStateSnapshot next,
+            IReadOnlyDictionary<Guid, OfficialAuditReport> prevRptMap,
+            IReadOnlyDictionary<Guid, Audit> prevAuditMap)
+        {
+            var finalizedAuditIds = new HashSet<Guid>(
+                prevRptMap.Values
+                    .Where(r => string.Equals(r.ReportStatus, "Finalized", StringComparison.Ordinal))
+                    .Select(r => r.AuditId));
+
+            var closedAuditIds = new HashSet<Guid>(
+                prevAuditMap.Values
+                    .Where(a => string.Equals(a.CurrentStatus, "Closed", StringComparison.Ordinal))
+                    .Select(a => a.Id));
+
+            foreach (var curAudit in next.Audits)
+            {
+                if (string.Equals(curAudit.CurrentStatus, "Closed", StringComparison.Ordinal))
+                {
+                    closedAuditIds.Add(curAudit.Id);
+                }
+            }
+
+            if (finalizedAuditIds.Count == 0 && closedAuditIds.Count == 0)
+            {
+                return;
+            }
+
+            FreezeAuditScopedCollection(
+                prev.AuditChecklistAssessments,
+                next.AuditChecklistAssessments,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.ChecklistId == b.ChecklistId &&
+                          string.Equals(a.ChecklistVersion, b.ChecklistVersion, StringComparison.Ordinal) &&
+                          a.QuestionId == b.QuestionId &&
+                          string.Equals(a.AssessmentStatus, b.AssessmentStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.AuditorObservation, b.AuditorObservation, StringComparison.Ordinal) &&
+                          a.AssessedByUserId == b.AssessedByUserId &&
+                          a.AssessedAtUtc == b.AssessedAtUtc &&
+                          string.Equals(a.HumanVerificationStatus, b.HumanVerificationStatus, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditChecklistAssessments);
+
+            FreezeAuditScopedCollection(
+                prev.AuditChecklistEvidenceSlotObservations,
+                next.AuditChecklistEvidenceSlotObservations,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.RequiredEvidenceItemId == b.RequiredEvidenceItemId &&
+                          string.Equals(a.SlotCondition, b.SlotCondition, StringComparison.Ordinal) &&
+                          string.Equals(a.ObservationNote, b.ObservationNote, StringComparison.Ordinal) &&
+                          a.UpdatedByUserId == b.UpdatedByUserId,
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditChecklistEvidenceSlotObservations);
+
+            FreezeAuditScopedCollection(
+                prev.AuditChecklistEvidenceLinks,
+                next.AuditChecklistEvidenceLinks,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.RequiredEvidenceItemId == b.RequiredEvidenceItemId &&
+                          a.EvidenceDocumentId == b.EvidenceDocumentId &&
+                          a.EvidenceVersionId == b.EvidenceVersionId &&
+                          string.Equals(a.ObservationNote, b.ObservationNote, StringComparison.Ordinal) &&
+                          a.IsActive == b.IsActive,
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditChecklistEvidenceLinks);
+
+            FreezeAuditScopedCollection(
+                prev.AuditChecklistFindingLinks,
+                next.AuditChecklistFindingLinks,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.QuestionId == b.QuestionId &&
+                          a.AuditFindingId == b.AuditFindingId &&
+                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditChecklistFindingLinks);
+
+            FreezeAuditScopedCollection(
+                prev.AuditFindings,
+                next.AuditFindings,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.IsoRequirementId == b.IsoRequirementId &&
+                          a.ChecklistQuestionId == b.ChecklistQuestionId &&
+                          string.Equals(a.FindingType, b.FindingType, StringComparison.Ordinal) &&
+                          string.Equals(a.Description, b.Description, StringComparison.Ordinal) &&
+                          string.Equals(a.Status, b.Status, StringComparison.Ordinal) &&
+                          string.Equals(a.CorrectiveActionResponse, b.CorrectiveActionResponse, StringComparison.Ordinal) &&
+                          a.ResponseSubmittedBy == b.ResponseSubmittedBy,
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditFindings);
+
+            FreezeAuditScopedCollection(
+                prev.OfficialAuditReportRecommendations,
+                next.OfficialAuditReportRecommendations,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.ChecklistQuestionId == b.ChecklistQuestionId &&
+                          string.Equals(a.RecommendationAr, b.RecommendationAr, StringComparison.Ordinal) &&
+                          string.Equals(a.RecommendationEn, b.RecommendationEn, StringComparison.Ordinal) &&
+                          string.Equals(a.ActionTypeAr, b.ActionTypeAr, StringComparison.Ordinal) &&
+                          string.Equals(a.ActionTypeEn, b.ActionTypeEn, StringComparison.Ordinal) &&
+                          string.Equals(a.ResponsibleAr, b.ResponsibleAr, StringComparison.Ordinal) &&
+                          string.Equals(a.ResponsibleEn, b.ResponsibleEn, StringComparison.Ordinal) &&
+                          string.Equals(a.Timeline, b.Timeline, StringComparison.Ordinal) &&
+                          string.Equals(a.Provenance, b.Provenance, StringComparison.Ordinal) &&
+                          a.IsActive == b.IsActive,
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.OfficialAuditReportRecommendations);
+
+            // Also freeze AuditAuthorizationGate for Closed audits (Finalized gate freeze is already enforced in section 4)
+            FreezeAuditScopedCollection(
+                prev.AuditAuthorizationGates,
+                next.AuditAuthorizationGates,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          string.Equals(a.AuthorizationStatus, b.AuthorizationStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.ProvenanceStatus, b.ProvenanceStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.ProgrammeReferenceCode, b.ProgrammeReferenceCode, StringComparison.Ordinal) &&
+                          string.Equals(a.CycleLabel, b.CycleLabel, StringComparison.Ordinal) &&
+                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal),
+                new HashSet<Guid>(),
+                closedAuditIds,
+                JsonCollectionNames.AuditAuthorizationGates);
+        }
+
+        private static void FreezeAuditScopedCollection<T>(
+            IReadOnlyList<T> oldItems,
+            IReadOnlyList<T> newItems,
+            Func<T, Guid> auditIdSelector,
+            Func<T, Guid> idSelector,
+            Func<T, T, bool> equalsPredicate,
+            IReadOnlySet<Guid> finalizedAuditIds,
+            IReadOnlySet<Guid> closedAuditIds,
+            string collectionName)
+        {
+            string ResolveFreezeCode(Guid auditId) =>
+                finalizedAuditIds.Contains(auditId)
+                    ? "POST_FINALIZATION_CHECKLIST_IMMUTABLE"
+                    : "AUDIT_CLOSED_CHECKLIST_IMMUTABLE";
+
+            var oldMap = SafeToMap(oldItems, idSelector);
+            var newMap = SafeToMap(newItems, idSelector);
+
+            foreach (var oldItem in oldItems)
+            {
+                var auditId = auditIdSelector(oldItem);
+                if (!finalizedAuditIds.Contains(auditId) && !closedAuditIds.Contains(auditId)) continue;
+
+                var id = idSelector(oldItem);
+                if (!newMap.TryGetValue(id, out var curItem))
+                {
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(auditId),
+                        $"Cannot delete '{collectionName}' record '{id}' for finalized/closed audit '{auditId}'.");
+                }
+
+                if (!equalsPredicate(oldItem, curItem))
+                {
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(auditId),
+                        $"Cannot modify '{collectionName}' record '{id}' for finalized/closed audit '{auditId}'.");
+                }
+            }
+
+            foreach (var curItem in newItems)
+            {
+                var auditId = auditIdSelector(curItem);
+                if (!finalizedAuditIds.Contains(auditId) && !closedAuditIds.Contains(auditId)) continue;
+
+                var id = idSelector(curItem);
+                if (!oldMap.ContainsKey(id))
+                {
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(auditId),
+                        $"Cannot insert '{collectionName}' record '{id}' for finalized/closed audit '{auditId}'.");
                 }
             }
         }

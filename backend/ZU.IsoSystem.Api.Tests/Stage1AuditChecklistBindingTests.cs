@@ -340,7 +340,12 @@ namespace ZU.IsoSystem.Api.Tests
                 Status = "Approved",
                 IsActive = true
             });
-            db.InstitutionalChecklists.Add(new InstitutionalChecklist
+            await db.SaveChangesAsync();
+
+            // Inject second active checklist into WorkingState to test AuditService's defense-in-depth guard
+            // even though Stage 2 JsonIntegrityValidator blocks committing two active checklists via SaveChangesAsync.
+            var store = sp.GetRequiredService<IJsonStore>();
+            store.WorkingState.InstitutionalChecklists.Add(new InstitutionalChecklist
             {
                 Id = Guid.NewGuid(),
                 ChecklistCode = "ZU_BOOK_B",
@@ -350,7 +355,6 @@ namespace ZU.IsoSystem.Api.Tests
                 Status = "Approved",
                 IsActive = true
             });
-            await db.SaveChangesAsync();
 
             var auditService = new AuditService(db);
             var ex = await Assert.ThrowsAsync<TransitionValidationException>(() =>
