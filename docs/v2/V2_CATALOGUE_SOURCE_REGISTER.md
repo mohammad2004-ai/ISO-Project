@@ -58,13 +58,13 @@ Counts below are manually derived from the visible table groups. They must be ve
 | Entity as named in the guide | Domains | Questions | Evidence items |
 |---|---:|---:|---:|
 | Colleges | 4 | 8 | 8 |
-| Library | 4 | 7 | 8 |
+| Library | 4 | 7 | 7 |
 | Computer Center | 3 | 6 | 6 |
 | Health Center | 4 | 7 | 8 |
 | Admissions and Registration | 4 | 6 | 8 |
 | Procurement | 4 | 6 | 8 |
 | Scientific Research | 4 | 5 | 6 |
-| Presidency Diwan | 3 | 3 | 3 |
+| Presidency Diwan | 3 | 3 | 4 |
 | **Entity-specific subtotal** | **30** | **48** | **55** |
 
 ### 3.3 Unique catalogue totals
@@ -91,11 +91,13 @@ The page 3 and Health Center sections of the selected PDF have the same group st
 
 The PDF groups evidence items under a domain containing one or more questions; it does not explicitly print a separate per-question mapping matrix.
 
-Current V1 code links every evidence item in a domain to every question in that domain. Extending this existing rule across the full catalogue would produce a derived estimate of **166 question/evidence links**. This number is a design-derived result, not a count printed in the PDF. The import implementation must document and test the chosen mapping rule and avoid silently presenting the derived link count as source data.
+Current V1 code links every evidence item in a domain to every question in that domain. Extending this existing rule across the full catalogue would produce a derived estimate of **165 question/evidence links**. This number is a design-derived result, not a count printed in the PDF. The import implementation must document and test the chosen mapping rule and avoid silently presenting the derived link count as source data.
 
-## 6. Approval and provenance caveat
+## 6. Source anomalies and approval/provenance caveat
 
 The project owner has selected this PDF as the catalogue source for V2. The cover wording says `نسخة رسمية للاعتماد`; the reviewed pages do not visibly show a separate approval decree/reference, approving authority signature, or effective date for the catalogue itself.
+
+The Library satisfaction row appears to repeat the evidence labels shown under Electronic Resources (`اشتراكات` and `تقارير التحديث`). Preserve this source wording and flag the repeated grouping for catalogue-owner review; do not silently replace or deduplicate it.
 
 Therefore the application/source registry should record:
 - `source_selection_status = PROJECT_OWNER_SELECTED`
