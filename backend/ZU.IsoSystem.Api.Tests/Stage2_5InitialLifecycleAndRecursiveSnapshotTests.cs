@@ -182,7 +182,7 @@ namespace ZU.IsoSystem.Api.Tests
                 GeneratedAtUtc = new DateTime(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc),
                 Audit = new AuditDetailDto { Id = auditId, OrganizationalUnitCode = "HEALTH_CENTER", CurrentStatus = "ReadyForClosure" },
                 SectionsCatalog = new[] { new ReportSectionDescriptor { SectionNumber = 1, Key = "s1", TitleAr = "معلومات", TitleEn = "Info" } },
-                Section1GeneralInfo = new ReportSection1GeneralInfoDto { ReportNumber = "ZU-HC-2026-001", AuditedEntityCode = "HEALTH_CENTER", AuditedEntityAr = "المركز", AuditedEntityEn = "HC" },
+                Section1GeneralInfo = new ReportSection1GeneralInfoDto { ReportNumber = "ZU-HC-2026-001", AuditedEntityCode = "HEALTH_CENTER", AuditedEntityAr = "المركز", AuditedEntityEn = "HC", CurrentAuditStatus = "ReadyForClosure" },
                 Section2AuditScope = new ReportSection2AuditScopeDto { ScopeNarrativeAr = "نطاق", ScopeNarrativeEn = "Scope" },
                 Section3Methodology = new ReportSection3MethodologyDto { ExecutionTraceSummaryAr = "منهجية", ExecutionTraceSummaryEn = "Methodology" },
                 ApplicablePolicies = includePolicy ? new List<PolicyDto> { MakeValidPolicy() } : new List<PolicyDto>(),
@@ -559,6 +559,100 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Empty(dto.ReviewedAiDrafts[0].ModelNames);
                 Assert.Empty(dto.ReviewedAiDrafts[0].DecisionHistory);
                 Assert.Empty(dto.ApplicablePolicies);
+            }
+        }
+
+        // =====================================================================
+        // Stage 2.5.1: Cross-Field Identity Consistency
+        // =====================================================================
+
+        [Fact]
+        public async Task Stage2_5_1_CrossFieldIdentityMismatches_RejectsBuildPdfAndDocxBeforeExport()
+        {
+            var mismatches = new Action<JsonObject>[]
+            {
+                // 1. AI draft has a valid non-empty auditId belonging to another audit
+                obj => obj["reviewedAiDrafts"]![0]!["auditId"] = Guid.NewGuid().ToString(),
+                // 2. Section 1 auditedEntityCode differs from root audit organizationalUnitCode
+                obj => obj["section1GeneralInfo"]!["auditedEntityCode"] = "OTHER_UNIT",
+                // 3. Section 1 currentAuditStatus differs from root audit currentStatus
+                obj => obj["section1GeneralInfo"]!["currentAuditStatus"] = "Closed"
+            };
+
+            foreach (var mutate in mismatches)
+            {
+                var root = CreateTempRoot();
+                Guid userId, chkId, auditId;
+                using (var sp1 = BuildProvider(root))
+                {
+                    (userId, chkId, auditId) = await SeedFinalizedAuditAsync(sp1);
+                }
+
+                var mutated = MutateSnapshotJson(BuildCompleteReportSnapshotJson(auditId, chkId), mutate);
+                await RewriteReportSnapshotOnDiskAsync(root, auditId, mutated);
+
+                using var sp2 = BuildProvider(root);
+                using var scope = sp2.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var svc = BuildReportService(db);
+
+                var buildEx = await Assert.ThrowsAsync<TransitionValidationException>(() => svc.BuildOfficialReportAsync(auditId, userId));
+                Assert.Equal("FINALIZED_REPORT_SNAPSHOT_CORRUPT", buildEx.ErrorCode);
+
+                var pdfEx = await Assert.ThrowsAsync<TransitionValidationException>(() =>
+                    svc.ExportOfficialReportAsync(auditId, "pdf", ReportExportLanguage.Ar, userId));
+                Assert.Equal("FINALIZED_REPORT_SNAPSHOT_CORRUPT", pdfEx.ErrorCode);
+
+                var docxEx = await Assert.ThrowsAsync<TransitionValidationException>(() =>
+                    svc.ExportOfficialReportAsync(auditId, "docx", ReportExportLanguage.En, userId));
+                Assert.Equal("FINALIZED_REPORT_SNAPSHOT_CORRUPT", docxEx.ErrorCode);
+            }
+        }
+
+        [Fact]
+        public async Task Stage2_5_1_CrossFieldIdentityConsistent_RemainsValidAfterSubsequentAuditClosure()
+        {
+            var root = CreateTempRoot();
+            Guid userId, auditId;
+            using (var sp1 = BuildProvider(root))
+            {
+                (userId, _, auditId) = await SeedFinalizedAuditAsync(sp1);
+
+                // Transition live audit ReadyForClosure -> Closed after report finalization
+                using var scope = sp1.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var audit = await db.Audits.SingleAsync(a => a.Id == auditId);
+                audit.CurrentStatus = "Closed";
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = auditId,
+                    FromStatus = "ReadyForClosure",
+                    ToStatus = "Closed",
+                    TriggeredByUserId = userId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "Legitimate closure after finalization"
+                });
+                await db.SaveChangesAsync();
+            }
+
+            // Fresh provider verifies frozen snapshot (ReadyForClosure == ReadyForClosure) remains valid even though live audit is Closed
+            using (var sp2 = BuildProvider(root))
+            using (var scope = sp2.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var svc = BuildReportService(db);
+                var dto = await svc.BuildOfficialReportAsync(auditId, userId);
+                Assert.Equal(auditId, dto.ReviewedAiDrafts[0].AuditId);
+                Assert.Equal("HEALTH_CENTER", dto.Audit.OrganizationalUnitCode);
+                Assert.Equal("HEALTH_CENTER", dto.Section1GeneralInfo.AuditedEntityCode);
+                Assert.Equal("ReadyForClosure", dto.Audit.CurrentStatus);
+                Assert.Equal("ReadyForClosure", dto.Section1GeneralInfo.CurrentAuditStatus);
+
+                var pdf = await svc.ExportOfficialReportAsync(auditId, "pdf", ReportExportLanguage.Ar, userId);
+                var docx = await svc.ExportOfficialReportAsync(auditId, "docx", ReportExportLanguage.En, userId);
+                Assert.NotEmpty(pdf.Content);
+                Assert.NotEmpty(docx.Content);
             }
         }
 
