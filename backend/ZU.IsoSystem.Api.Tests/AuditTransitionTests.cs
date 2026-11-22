@@ -50,12 +50,15 @@ namespace ZU.IsoSystem.Api.Tests
             var start = startDate ?? DateTime.UtcNow.AddDays(7);
             var end = endDate ?? DateTime.UtcNow.AddDays(14);
 
+            var isClosingSeed = string.Equals(status, "Closed", StringComparison.Ordinal);
+            var initialStatus = isClosingSeed ? "ReadyForClosure" : status;
+
             var audit = new Audit
             {
                 Id = Guid.NewGuid(),
                 OrganizationalUnitId = unitId ?? HealthCenterUnitId,
                 IsoStandardId = Iso9001StandardId,
-                CurrentStatus = status,
+                CurrentStatus = initialStatus,
                 StartDate = start,
                 EndDate = end,
                 LeadAuditorUserId = leadAuditorId,
@@ -69,7 +72,7 @@ namespace ZU.IsoSystem.Api.Tests
                 Id = Guid.NewGuid(),
                 AuditId = audit.Id,
                 FromStatus = "None",
-                ToStatus = status,
+                ToStatus = initialStatus,
                 TriggeredByUserId = QmUserId,
                 TransitionedAtUtc = DateTime.UtcNow,
                 Reason = "إنشاء سجل التدقيق الأولي لأغراض الاختبار",
@@ -77,6 +80,48 @@ namespace ZU.IsoSystem.Api.Tests
             };
 
             db.WorkflowTransitions.Add(initTransition);
+
+            if (isClosingSeed)
+            {
+                db.AuditAuthorizationGates.Add(new AuditAuthorizationGate
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    AuthorizationStatus = "AuthorizedByReference",
+                    ProvenanceStatus = "QmAttestedWithSupportingDocument",
+                    CycleLabel = "2026/2027",
+                    ApplicableUnitCode = "HEALTH_CENTER",
+                    ProgrammeReferenceCode = "TOP-2026-001",
+                    HistoricalReferenceCode = "TOP-0365",
+                    AuthorizedByUserId = QmUserId,
+                    AuthorizedAtUtc = DateTime.UtcNow,
+                    IssuingAuthority = "Presidency",
+                    DocumentTitle = "Authorization Decree",
+                    IssueDate = DateTime.UtcNow.AddDays(-1),
+                    SourceDocumentId = "DOC-2026-1",
+                    SourceDocumentSha256 = new string('f', 64),
+                    AttestedByUserId = QmUserId,
+                    AttestedAtUtc = DateTime.UtcNow,
+                    AttestationStatement = "Verified by QM",
+                    RevisionNumber = 1,
+                    UpdatedAtUtc = DateTime.UtcNow
+                });
+                await db.SaveChangesAsync();
+
+                audit.CurrentStatus = "Closed";
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    FromStatus = "ReadyForClosure",
+                    ToStatus = "Closed",
+                    TriggeredByUserId = QmUserId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "إغلاق سجل التدقيق لأغراض الاختبار",
+                    IdempotencyKey = $"CLOSE_{audit.Id}"
+                });
+            }
+
             await db.SaveChangesAsync();
 
             return audit;
