@@ -1,184 +1,129 @@
 # V2 Architecture Decision Register — ZU-ISO-System
 
-- **Status:** Initial register; recommendations are not final architecture approvals unless marked user-confirmed.
+- **Status:** Updated decision register. Only user-confirmed entries are final project directions; recommendations remain pending.
 - **Baseline:** `main@61b0b1df647dea195ccdc3a51e3d673f5f39eedc`
 - **Planning branch:** `v2/planning`
 - **Prepared:** 2026-11-22
 
-## Decision status vocabulary
+## Status vocabulary
 
 - **USER-CONFIRMED:** Explicit direction supplied by the project owner.
-- **RECOMMENDED / PENDING APPROVAL:** Engineering recommendation requiring explicit approval.
-- **UNRESOLVED / UNIVERSITY INPUT REQUIRED:** Cannot be responsibly closed without authoritative university information.
+- **RECOMMENDED / PENDING APPROVAL:** Engineering recommendation requiring approval.
+- **UNIVERSITY-OWNED:** Outside project implementation; the university supplies and operates it.
 - **DEFERRED:** Deliberately not decided yet.
 
-## V2-ADR-001 — Primary transactional database
+## V2-ADR-001 — Production database platform and PostgreSQL 18 conversion
 
-**Status:** RECOMMENDED / PENDING APPROVAL  
-**Decision owner:** Project owner, with database/security review
+**Status:** UNIVERSITY-OWNED — REMOVED FROM PROJECT IMPLEMENTATION  
+**Decision owner:** University IT / database administrators
 
-### Current verified state
+The project team will not migrate the application to PostgreSQL 18 or implement the university's production database-platform conversion. The university owns its production database platform, platform-level adaptation, production schema migration, backup/DR, and database operations.
 
-The current V1 runtime is not PostgreSQL-backed:
-- `Program.cs` registers `JsonIsoDbContext`.
-- `Program.cs` labels the runtime as a native JSON store with zero PostgreSQL runtime dependency.
-- `JsonStorageOptions.AllowMultiInstance=true` causes startup failure.
-- `JsonStorage` uses a single-process exclusive writer lock.
-- Older PostgreSQL ADRs, schema proposals, SQL scripts, and migration artefacts are historical design material unless revalidated against the current code.
+Project scope continues to include application-domain behavior and isolated tests for the storage implementation included in the delivered release. Do not create V2 tasks or migrations for PostgreSQL 18 unless the project owner explicitly reopens the decision.
 
-### Recommendation
-
-Evaluate **PostgreSQL 18+ as the authoritative V2 transactional database** for the university-wide deployment. Keep binary evidence behind a separate storage abstraction, with explicit object/filesystem durability and integrity metadata.
-
-### Why this is the preferred direction
-
-- Native relational constraints and transactions for concurrent audit, evidence, appointment, and corrective-action workflows.
-- Safer scaling across multiple API workers/instances when combined with correct application and database concurrency controls.
-- Mature indexing, backup, restore, monitoring, replication, and operational tooling.
-- Aligns better with a university-operated multi-user system than a single-process file-backed writer.
-
-### Required proof before approval
-
-1. Inventory all 52 current JSON-backed entity sets and domain invariants.
-2. Map every current JSON constraint, append-only rule, transaction boundary, and index to relational schema constraints/services.
-3. Prove all business workflows under PostgreSQL integration tests.
-4. Design deterministic JSON-to-PostgreSQL migration and reconciliation; test record counts, FK/unique constraints, hashes, and history.
-5. Test migrations forward, rollback, and restore on disposable PostgreSQL 18+ instances.
-6. Benchmark read/write concurrency and backup/restore against university-approved workload targets.
-7. Review production roles, least-privilege grants, connection security, pooling, and monitoring.
-
-**Hard rule:** Do not modify a production database during development or before a reviewed migration and explicit change authorization.
+Current V1 implementation fact: `Program.cs` registers `JsonIsoDbContext`; the runtime uses the Native JSON storage engine and a single-process exclusive writer lock. This is a fact about the current code, not a recommendation that the university must use this engine for its production platform. The university is responsible for its chosen production database arrangement.
 
 ## V2-ADR-002 — Entity-specific user experiences
 
-**Status:** USER-CONFIRMED  
-**Decision owner:** Project owner
+**Status:** USER-CONFIRMED
 
-Each supported entity must have its own purpose-built experience, including appropriate information architecture, dashboards, questions, evidence, forms, and workflow. The Health Center is not a universal UI template.
+Each supported entity must have a purpose-built UX: information architecture, navigation, dashboards, questions, evidence, forms, workflow, reports, and terminology. The Health Center is not a universal template.
 
-Shared primitives and design-system components may be reused; entity-specific experiences must remain genuinely different where the entity's work differs. A generic page with changed labels or duplicated copy-paste pages does not satisfy the requirement.
+Shared primitives and design-system components may be reused where semantics are truly shared. A generic page with changed labels or cloned pages that drift independently does not satisfy the decision.
 
-College/faculty interface design remains deferred until the project owner completes university consultation.
+College/faculty UX remains deferred until the project owner receives the university's decision.
 
-## V2-ADR-003 — Entity catalogues and audit snapshots
+## V2-ADR-003 — ISO 21001:2025 catalogue ingestion
 
-**Status:** RECOMMENDED / PENDING APPROVAL  
-**Decision owner:** Quality governance owner and project owner
+**Status:** USER-CONFIRMED AUTHORIZATION; SOURCE INGESTION BLOCKED PENDING SOURCE FILE
 
-Use governed, versioned catalogues for:
-- Entity profiles and operational capabilities.
-- Audit domains and questions.
-- Required evidence and acceptable proof types.
-- Applicability and conditional rules.
-- Workflow-specific terms and response options.
-- Report sections and entity KPIs.
+The project owner has authorized import of the approved ISO 21001:2025 catalogue.
 
-Every item must trace to an authoritative source and owner. Catalogue lifecycle: Draft -> Reviewed -> Approved -> Effective -> Retired. Every audit must freeze the exact approved catalogue version and applicable rules at scope ratification.
+Verified repository/library findings:
+- `scripts/add_iso_21001.sql` currently inserts only the top-level `ISO_21001_2025` record.
+- `ai-service/data_definitions/standards/iso_21001_reference.yaml` is marked `DOCUMENTED_IN_WORKING_DRAFT`, and cannot be promoted as normative content.
+- The source inventory identifies the 2025 standard PDF (`TOP-0013`) as a 73-page scan with zero extractable-text pages. The actual PDF bytes were not available in the reviewed repository/library results.
+- The extractable Arabic source (`TOP-0012`) is the 2018 edition and must not be substituted for 2025.
+- The 208-row mapping review sheet is described as a working-draft crosswalk, not the normative standard.
 
-The existing Health Center seed (13 domains, 31 questions, 36 evidence items, 90 links) must retain its source hash and provenance. Other AI YAML catalogues are working drafts and must not be promoted without reconciling source and approval status.
+Rules:
+1. Import from the actual approved 2025 source only.
+2. Separate normative ISO clause/requirement records from university checklist questions and entity-specific applicability mappings.
+3. Preserve source identifiers, SHA-256, edition, page/section locators, language, approval metadata, and import manifest.
+4. Mark uncertain/derived crosswalks separately from approved mappings.
+5. Validate hierarchy, uniqueness, completeness, and references.
+6. Do not fabricate, infer from memory, or borrow wording from the 2018 edition.
 
-## V2-ADR-004 — Roles, organizational scopes, and separation of duties
+## V2-ADR-004 — External identity IAM/SSO
 
-**Status:** UNRESOLVED / REQUIRES V2 GOVERNANCE APPROVAL  
-**Decision owner:** Project owner and university quality leadership
+**Status:** UNIVERSITY-OWNED — OUTSIDE PROJECT IMPLEMENTATION
 
-V1's sole operational Quality Manager role is a frozen V1 rule. V2 may introduce additional operational actors only after the target operating model is approved.
+The university owns its institutional identity service, its IAM/SSO configuration, and the integration within its environment. The project does not build or operate the university identity service. The application must retain clean authorization boundaries and document the required identity contract at handover if needed.
 
-Before implementation, define:
-- User role catalogue and role lifecycle.
-- University-wide, unit-scoped, and audit-engagement-scoped access.
-- Quality Manager governance authority.
-- Unit-side evidence submission/responses.
-- Auditor assignment, independence, review, and findings authority.
-- Unit Head read/review/escalation authority if required.
-- Technical administration separated from quality decisions.
-- Conflict-of-interest and self-audit restrictions.
-- Immediate revocation and historical attribution.
-- API-level deny tests for every cross-role and cross-unit boundary.
+## V2-ADR-005 — University security-scanning service
 
-Do not reactivate historical draft roles or the retired Lead Auditor endpoint without an approved V2 decision and a complete test plan.
+**Status:** UNIVERSITY-OWNED — OUTSIDE PROJECT IMPLEMENTATION
 
-## V2-ADR-005 — Institutional identity
+The university owns its scanning service and its university-side integration/configuration. The project does not build or operate the university scanner. Application-side security semantics remain fail-closed: untrusted, missing, malformed, or failed scan status must not be treated as a pass. Do not create fake passing scan results to make tests green.
 
-**Status:** UNRESOLVED / UNIVERSITY INPUT REQUIRED  
-**Decision owner:** University IT / Identity team
+## V2-ADR-006 — Production hosting and deployment
 
-Use the university's approved identity provider through a pluggable integration. The application must not store university credentials. The local development/test identity provider must be isolated from production and must not be packaged as a production authentication fallback.
+**Status:** UNIVERSITY-OWNED — OUTSIDE PROJECT IMPLEMENTATION
 
-Required university inputs: supported protocol, issuer/authority, client registration, claims mapping, stable employee identifier, account disablement/revocation behavior, trusted signing keys, network requirements, and test environment.
+The university owns production server provisioning, deployment, domain/DNS, TLS, reverse proxy, firewall, secrets, monitoring, backup/DR operations, and live production verification.
 
-## V2-ADR-006 — Evidence malware scanning
+The project team owns application/release-package testing in controlled development/test and production-equivalent environments before handover. It must not claim that the actual university server was tested by the project team.
 
-**Status:** UNRESOLVED / UNIVERSITY INPUT REQUIRED  
-**Decision owner:** University IT / Security
-
-Keep uploads quarantined and unavailable for trusted downstream processing until an authoritative scan result is received and verified. The university must provide the scanner product/service contract, authentication, trust material, response schema, failure semantics, retry policy, and operational owner.
-
-A mocked scan result is valid for isolated automated tests only; it is not evidence of live integration. The application must fail closed on missing, untrusted, expired, or malformed scan results.
-
-## V2-ADR-007 — AI boundary
-
-**Status:** USER-CONFIRMED V1 PRINCIPLE; RETAIN IN V2  
-**Decision owner:** Project owner
-
-AI remains optional, decoupled, locally hosted, and advisory-only unless a separate explicit decision changes the policy. No public cloud AI transmission of confidential university evidence. No autonomous approval, evidence promotion, policy mutation, permission changes, or audit state transitions. Manual workflows must remain fully usable when AI/Ollama is unavailable.
-
-Any future adaptive-agent research stays isolated from the production operational system and requires its own evaluation and human-approval process.
-
-## V2-ADR-008 — OCR of scanned evidence
+## V2-ADR-007 — Application data/catalogue model and audit snapshots
 
 **Status:** RECOMMENDED / PENDING APPROVAL
 
-The current system safely identifies scanned PDFs as requiring OCR, but no built-in OCR engine is documented. Decide whether OCR belongs in final V2. If selected, it must run on university-controlled infrastructure, preserve source/page provenance, expose extraction confidence and uncertainty, and require human verification. OCR output is not an independent compliance decision.
+Maintain versioned entity profiles, questions, evidence items, applicability rules, and catalogue approval metadata. Each audit must freeze the exact applicable catalogue version at scope ratification. Catalogue changes must not silently mutate an existing audit's obligations.
 
-## V2-ADR-009 — Colleges/faculties
+## V2-ADR-008 — Roles, organizational scopes, and separation of duties
+
+**Status:** REQUIRES V2 GOVERNANCE APPROVAL
+
+V1's single operational Quality Manager rule is frozen for V1. V2 role expansion requires an explicit role/permission matrix:
+- Role catalogue and role lifecycle.
+- University, entity, and audit scopes.
+- Submission, audit, review, approval, and closure authority.
+- Separation of duties and conflict-of-interest rules.
+- Revocation and historical attribution.
+- API-level allow/deny tests across all roles and entities.
+
+Do not reactivate historical draft roles or retired endpoints simply because they exist in old documents.
+
+## V2-ADR-009 — AI boundary
+
+**Status:** USER-CONFIRMED V1 PRINCIPLE; RETAIN IN V2
+
+AI remains optional, isolated, and advisory-only. It must not autonomously approve findings, promote evidence, alter official policy, change user permissions, or transition/close audits. Manual workflows must continue when AI is offline. Adaptive-agent research remains separate from the production operational system.
+
+## V2-ADR-010 — Scanned-document OCR
+
+**Status:** RECOMMENDED / PENDING APPROVAL
+
+The current system identifies scanned PDFs as requiring OCR, but no built-in OCR engine is documented. Decide whether OCR is a required application capability. If approved, test Arabic/English extraction, page provenance, confidence, corruption cases, and human verification. OCR output must not become an authoritative compliance decision.
+
+## V2-ADR-011 — College/faculty experience
 
 **Status:** DEFERRED BY USER
 
-No college-specific UX model is approved. Do not choose between one shared faculty interface and independent faculty experiences yet. The underlying domain model should permit distinct college profiles, catalogs, and experiences without forcing a premature UI design.
+Do not choose between a shared faculty interface and independently designed faculty experiences before the project owner completes university consultation. Preserve an extensible entity boundary so the decision does not require rewriting the shared catalogue, authorization, and evidence foundations.
 
-## V2-ADR-010 — Evidence/blob storage
+## V2-ADR-012 — Application-level evidence storage behavior
 
-**Status:** RECOMMENDED / UNIVERSITY INPUT REQUIRED
+**Status:** RECOMMENDED / PENDING APPROVAL
 
-Keep binary evidence outside the transactional record store behind a provider abstraction. Candidates include hardened institutional filesystem/NAS/SAN or an approved on-prem object-storage service. Require:
-- Immutable/versioned object keys.
-- SHA-256 verification on ingest and retrieval.
-- Quarantine and scan state.
-- Access-controlled streaming downloads.
-- Backup/restore and retention rules.
-- Atomic metadata-to-object lifecycle or recoverable orphan handling.
-- Tested durability and permissions on the target host.
-
-Do not assume a provider until university infrastructure and security requirements are known.
-
-## V2-ADR-011 — Production topology and recovery
-
-**Status:** UNIVERSITY INPUT REQUIRED
-
-Obtain the target operating environment, supported OS/runtime, reverse proxy, DNS/FQDN, TLS policy, secret management, firewall, monitoring, storage, backup service, and operational support model. Define RPO/RTO with university IT and prove them through restoration drills. Kubernetes or multi-node deployment must not be selected without operational need and support capacity.
-
-## V2-ADR-012 — Performance and service objectives
-
-**Status:** UNIVERSITY INPUT REQUIRED
-
-Measure and agree:
-- Expected organizational units and annual audit counts.
-- Peak concurrent users and upload throughput.
-- P95/P99 read and mutation latency.
-- Largest file and concurrent upload profile.
-- Report-generation time.
-- AI analysis time when AI is enabled.
-- Backup window, RPO, RTO, and availability objectives.
-
-Any initial performance thresholds are provisional until accepted by the university.
+The project team must test evidence ingest, versioning, hashes, quarantine, access control, retrieval, persistence, and restore behavior in its isolated test environment. The university owns the production storage platform, hosting permissions, capacity, backups, and production operations.
 
 ## V2-ADR-013 — Repository governance and CI
 
 **Status:** RECOMMENDED / PENDING APPROVAL
 
-Protect `main` and release refs, require pull requests and review, and require passing CI checks for backend tests, frontend tests/build/lint, Python tests, security/dependency checks, and migration validation. The inspected V1 baseline branch is not protected and had no reported commit status checks. No `.github/workflows` files were found in the inspected tree.
+Protect release refs, require reviewed pull requests, and require passing CI checks for backend, frontend, AI tests, security/dependency checks, catalogue validation, and release artifact creation. Repository branch protection is a GitHub setting and must be verified separately from source changes.
 
 ## Decision closure rule
 
-An ADR is not approved just because this document contains a recommendation. Approval must record owner, date, options considered, rationale, consequences, migration/rollback impact, and the evidence needed to validate the decision.
+A recommendation is not approved merely because it appears in this document. Approval must record owner, date, options, rationale, consequences, and the evidence required. University-owned responsibilities are handed over; they are not counted as project implementation defects.
