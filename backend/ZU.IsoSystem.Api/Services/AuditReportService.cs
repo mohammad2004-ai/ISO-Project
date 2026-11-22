@@ -1030,6 +1030,17 @@ namespace ZU.IsoSystem.Api.Services
             return matched.Count == 0 ? "لا يوجد دليل مرفق / No evidence cited" : string.Join("; ", matched);
         }
 
+        private static bool IsValidSha256Hex(string? value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 64) return false;
+            foreach (var c in value)
+            {
+                var isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex) return false;
+            }
+            return true;
+        }
+
         private static OfficialAuditReportDto DeserializeAndValidateFinalizedSnapshot(Guid auditId, OfficialAuditReport persistedReport)
         {
             if (string.IsNullOrWhiteSpace(persistedReport.SnapshotPayloadJson))
@@ -1037,6 +1048,13 @@ namespace ZU.IsoSystem.Api.Services
                 throw new TransitionValidationException(
                     "FINALIZED_REPORT_SNAPSHOT_MISSING",
                     "تعذر تحميل التقرير الرسمي المعتمد لأن لقطة التقرير المحفوظة مفقودة.");
+            }
+
+            if (!IsValidSha256Hex(persistedReport.ContentSha256))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "توقيع المحتوى ContentSha256 في سجل التقرير المعتمد مفقود أو غير صالح.");
             }
 
             JsonDocument doc;
@@ -1074,6 +1092,89 @@ namespace ZU.IsoSystem.Api.Services
                     return el.GetString()!;
                 }
 
+                static void RequireString(JsonElement parent, string propName, string context)
+                {
+                    if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) || el.ValueKind != JsonValueKind.String)
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تفتقد أو تخالف نوع النص '{context}.{propName}'.");
+                    }
+                }
+
+                static void RequireOptionalString(JsonElement parent, string propName, string context)
+                {
+                    if (TryGetJsonPropertyIgnoreCase(parent, propName, out var el) &&
+                        el.ValueKind != JsonValueKind.Null &&
+                        el.ValueKind != JsonValueKind.String)
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تخالف نوع النص الاختياري '{context}.{propName}'.");
+                    }
+                }
+
+                static Guid RequireGuid(JsonElement parent, string propName, string context)
+                {
+                    if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) ||
+                        el.ValueKind != JsonValueKind.String ||
+                        !Guid.TryParse(el.GetString(), out var guid))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تفتقد أو تخالف نوع المعرف '{context}.{propName}'.");
+                    }
+                    return guid;
+                }
+
+                static void RequireOptionalGuid(JsonElement parent, string propName, string context)
+                {
+                    if (TryGetJsonPropertyIgnoreCase(parent, propName, out var el) &&
+                        el.ValueKind != JsonValueKind.Null &&
+                        (el.ValueKind != JsonValueKind.String || !Guid.TryParse(el.GetString(), out _)))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تخالف نوع المعرف الاختياري '{context}.{propName}'.");
+                    }
+                }
+
+                static void RequireDateTime(JsonElement parent, string propName, string context)
+                {
+                    if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) ||
+                        el.ValueKind != JsonValueKind.String ||
+                        !el.TryGetDateTime(out var dt) ||
+                        dt == default)
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تفتقد أو تخالف صيغة التاريخ '{context}.{propName}'.");
+                    }
+                }
+
+                static void RequireOptionalDateTime(JsonElement parent, string propName, string context)
+                {
+                    if (TryGetJsonPropertyIgnoreCase(parent, propName, out var el) &&
+                        el.ValueKind != JsonValueKind.Null &&
+                        (el.ValueKind != JsonValueKind.String || !el.TryGetDateTime(out _)))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تخالف صيغة التاريخ الاختياري '{context}.{propName}'.");
+                    }
+                }
+
+                static void RequireBool(JsonElement parent, string propName, string context)
+                {
+                    if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) ||
+                        (el.ValueKind != JsonValueKind.True && el.ValueKind != JsonValueKind.False))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد تفتقد أو تخالف نوع المنطق '{context}.{propName}'.");
+                    }
+                }
+
                 static JsonElement RequireKind(JsonElement parent, string propName, JsonValueKind kind, string context)
                 {
                     if (!TryGetJsonPropertyIgnoreCase(parent, propName, out var el) || el.ValueKind != kind)
@@ -1085,6 +1186,22 @@ namespace ZU.IsoSystem.Api.Services
                     return el;
                 }
 
+                static void ValidateObjectArray(JsonElement arrayEl, string context, Action<JsonElement, string> validateElement)
+                {
+                    var idx = 0;
+                    foreach (var item in arrayEl.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object)
+                        {
+                            throw new TransitionValidationException(
+                                "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                                $"عنصر المصفوفة '{context}[{idx}]' غير صالح.");
+                        }
+                        validateElement(item, $"{context}[{idx}]");
+                        idx++;
+                    }
+                }
+
                 var rootReportNo = RequireNonEmptyString(root, "reportNumber", "root");
                 var rootStatus = RequireNonEmptyString(root, "reportStatus", "root");
                 if (!string.Equals(rootStatus, "Finalized", StringComparison.OrdinalIgnoreCase))
@@ -1093,25 +1210,124 @@ namespace ZU.IsoSystem.Api.Services
                         "FINALIZED_REPORT_METADATA_MISMATCH",
                         $"حالة التقرير في اللقطة المحفوظة ('{rootStatus}') لا تطابق Finalized.");
                 }
+                RequireDateTime(root, "generatedAtUtc", "root");
 
-                // Required top-level arrays
+                // Required top-level arrays and element contracts
                 var catalogEl = RequireKind(root, "sectionsCatalog", JsonValueKind.Array, "root");
                 if (catalogEl.GetArrayLength() == 0)
                 {
                     throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "فهرس أقسام اللقطة فارغ.");
                 }
-                RequireKind(root, "section4Strengths", JsonValueKind.Array, "root");
-                RequireKind(root, "section5NonConformities", JsonValueKind.Array, "root");
-                RequireKind(root, "section6OpportunitiesForImprovement", JsonValueKind.Array, "root");
-                RequireKind(root, "section7Recommendations", JsonValueKind.Array, "root");
-                RequireKind(root, "applicablePolicies", JsonValueKind.Array, "root");
-                RequireKind(root, "officialFindings", JsonValueKind.Array, "root");
-                RequireKind(root, "reviewedAiDrafts", JsonValueKind.Array, "root");
+                ValidateObjectArray(catalogEl, "sectionsCatalog", (el, ctx) =>
+                {
+                    RequireKind(el, "sectionNumber", JsonValueKind.Number, ctx);
+                    RequireString(el, "key", ctx);
+                    RequireString(el, "titleAr", ctx);
+                    RequireString(el, "titleEn", ctx);
+                });
+
+                var strengthsEl = RequireKind(root, "section4Strengths", JsonValueKind.Array, "root");
+                ValidateObjectArray(strengthsEl, "section4Strengths", (el, ctx) =>
+                {
+                    RequireKind(el, "index", JsonValueKind.Number, ctx);
+                    RequireString(el, "clauseNumber", ctx);
+                    RequireString(el, "requirementCode", ctx);
+                    RequireString(el, "descriptionAr", ctx);
+                    RequireString(el, "descriptionEn", ctx);
+                    RequireString(el, "evidenceCitation", ctx);
+                });
+
+                var ncsEl = RequireKind(root, "section5NonConformities", JsonValueKind.Array, "root");
+                ValidateObjectArray(ncsEl, "section5NonConformities", (el, ctx) =>
+                {
+                    RequireKind(el, "index", JsonValueKind.Number, ctx);
+                    RequireGuid(el, "findingId", ctx);
+                    RequireString(el, "clauseNumber", ctx);
+                    RequireString(el, "requirementCode", ctx);
+                    RequireString(el, "description", ctx);
+                    RequireString(el, "reference", ctx);
+                    RequireString(el, "evidenceCitation", ctx);
+                    RequireString(el, "severity", ctx);
+                    RequireString(el, "status", ctx);
+                    RequireString(el, "loggedByNameAr", ctx);
+                    RequireDateTime(el, "loggedAtUtc", ctx);
+                });
+
+                var opportunitiesEl = RequireKind(root, "section6OpportunitiesForImprovement", JsonValueKind.Array, "root");
+                ValidateObjectArray(opportunitiesEl, "section6OpportunitiesForImprovement", (el, ctx) =>
+                {
+                    RequireKind(el, "index", JsonValueKind.Number, ctx);
+                    RequireString(el, "areaAr", ctx);
+                    RequireString(el, "areaEn", ctx);
+                    RequireString(el, "observation", ctx);
+                    RequireString(el, "impactAr", ctx);
+                    RequireString(el, "impactEn", ctx);
+                    RequireString(el, "sourceCitation", ctx);
+                });
+
+                var recsEl = RequireKind(root, "section7Recommendations", JsonValueKind.Array, "root");
+                ValidateObjectArray(recsEl, "section7Recommendations", (el, ctx) =>
+                {
+                    RequireKind(el, "index", JsonValueKind.Number, ctx);
+                    RequireOptionalGuid(el, "recommendationId", ctx);
+                    RequireOptionalString(el, "checklistQuestionCode", ctx);
+                    RequireString(el, "recommendationAr", ctx);
+                    RequireString(el, "recommendationEn", ctx);
+                    RequireString(el, "actionTypeAr", ctx);
+                    RequireString(el, "actionTypeEn", ctx);
+                    RequireString(el, "responsibleAr", ctx);
+                    RequireString(el, "responsibleEn", ctx);
+                    RequireString(el, "timeline", ctx);
+                    RequireString(el, "provenance", ctx);
+                });
+
+                var policiesEl = RequireKind(root, "applicablePolicies", JsonValueKind.Array, "root");
+                ValidateObjectArray(policiesEl, "applicablePolicies", (el, ctx) =>
+                {
+                    RequireGuid(el, "id", ctx);
+                    RequireString(el, "policyCode", ctx);
+                    RequireString(el, "titleAr", ctx);
+                    RequireString(el, "titleEn", ctx);
+                    RequireString(el, "category", ctx);
+                    RequireString(el, "unitCode", ctx);
+                    RequireString(el, "version", ctx);
+                    RequireKind(el, "versionNumber", JsonValueKind.Number, ctx);
+                    RequireString(el, "status", ctx);
+                });
+
+                var findingsEl = RequireKind(root, "officialFindings", JsonValueKind.Array, "root");
+                ValidateObjectArray(findingsEl, "officialFindings", (el, ctx) =>
+                {
+                    RequireGuid(el, "findingId", ctx);
+                    RequireString(el, "requirementCode", ctx);
+                    RequireString(el, "clauseNumber", ctx);
+                    RequireString(el, "findingType", ctx);
+                    RequireString(el, "severity", ctx);
+                    RequireString(el, "status", ctx);
+                    RequireString(el, "description", ctx);
+                    RequireString(el, "evidenceCitation", ctx);
+                    RequireDateTime(el, "createdAtUtc", ctx);
+                });
+
+                var aiDraftsEl = RequireKind(root, "reviewedAiDrafts", JsonValueKind.Array, "root");
+                ValidateObjectArray(aiDraftsEl, "reviewedAiDrafts", (el, ctx) =>
+                {
+                    RequireString(el, "draftId", ctx);
+                    RequireGuid(el, "runId", ctx);
+                    RequireGuid(el, "auditId", ctx);
+                    RequireString(el, "itemCode", ctx);
+                    RequireString(el, "clauseReference", ctx);
+                    RequireString(el, "aiConclusionCategory", ctx);
+                    RequireString(el, "summaryAr", ctx);
+                    RequireBool(el, "advisoryOnly", ctx);
+                    RequireString(el, "reviewState", ctx);
+                    RequireString(el, "qmDecisionStatus", ctx);
+                });
 
                 // Required nested Audit object
                 var auditEl = RequireKind(root, "audit", JsonValueKind.Object, "root");
-                var snapAuditIdStr = RequireNonEmptyString(auditEl, "id", "audit");
-                if (!Guid.TryParse(snapAuditIdStr, out var snapAuditId) || snapAuditId == Guid.Empty)
+                var snapAuditId = RequireGuid(auditEl, "id", "audit");
+                if (snapAuditId == Guid.Empty)
                 {
                     throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "معرف التدقيق داخل اللقطة غير صالح.");
                 }
@@ -1142,13 +1358,45 @@ namespace ZU.IsoSystem.Api.Services
                 // Section 2
                 var s2El = RequireKind(root, "section2AuditScope", JsonValueKind.Object, "root");
                 RequireKind(s2El, "scopeNarrativeAr", JsonValueKind.String, "section2AuditScope");
-                RequireKind(s2El, "requirements", JsonValueKind.Array, "section2AuditScope");
-                RequireKind(s2El, "linkedPolicies", JsonValueKind.Array, "section2AuditScope");
+                var reqsEl = RequireKind(s2El, "requirements", JsonValueKind.Array, "section2AuditScope");
+                ValidateObjectArray(reqsEl, "section2AuditScope.requirements", (el, ctx) =>
+                {
+                    RequireString(el, "clauseNumber", ctx);
+                    RequireString(el, "requirementCode", ctx);
+                    RequireString(el, "descriptionAr", ctx);
+                    RequireString(el, "descriptionEn", ctx);
+                    RequireString(el, "applicabilityStatus", ctx);
+                    RequireOptionalString(el, "nonApplicabilityJustification", ctx);
+                    RequireString(el, "evidenceStateAr", ctx);
+                    RequireString(el, "evidenceStateEn", ctx);
+                });
+                var linkedPoliciesEl = RequireKind(s2El, "linkedPolicies", JsonValueKind.Array, "section2AuditScope");
+                ValidateObjectArray(linkedPoliciesEl, "section2AuditScope.linkedPolicies", (el, ctx) =>
+                {
+                    RequireString(el, "policyCode", ctx);
+                    RequireString(el, "version", ctx);
+                    RequireString(el, "titleAr", ctx);
+                    RequireString(el, "titleEn", ctx);
+                    RequireString(el, "status", ctx);
+                    RequireOptionalString(el, "isoClauseReference", ctx);
+                    RequireOptionalString(el, "sha256Hash", ctx);
+                    RequireOptionalString(el, "documentReference", ctx);
+                });
 
                 // Section 3
                 var s3El = RequireKind(root, "section3Methodology", JsonValueKind.Object, "root");
                 RequireNonEmptyString(s3El, "standardMethodologyAr", "section3Methodology");
-                RequireKind(s3El, "workflowHistory", JsonValueKind.Array, "section3Methodology");
+                var wfHistoryEl = RequireKind(s3El, "workflowHistory", JsonValueKind.Array, "section3Methodology");
+                ValidateObjectArray(wfHistoryEl, "section3Methodology.workflowHistory", (el, ctx) =>
+                {
+                    RequireGuid(el, "id", ctx);
+                    RequireString(el, "fromStatus", ctx);
+                    RequireString(el, "toStatus", ctx);
+                    RequireString(el, "triggeredByNameAr", ctx);
+                    RequireDateTime(el, "transitionedAtUtc", ctx);
+                    RequireString(el, "reason", ctx);
+                    RequireString(el, "idempotencyKey", ctx);
+                });
                 RequireKind(s3El, "evidenceDocumentsCount", JsonValueKind.Number, "section3Methodology");
 
                 // Section 8
@@ -1168,36 +1416,65 @@ namespace ZU.IsoSystem.Api.Services
                 {
                     throw new TransitionValidationException("FINALIZED_REPORT_SNAPSHOT_CORRUPT", "قسم التوقيعات في اللقطة المعتمد فارغ.");
                 }
-                if (TryGetJsonPropertyIgnoreCase(s10El, "contentSha256", out var snapShaEl) &&
-                    snapShaEl.ValueKind != JsonValueKind.Null)
+                ValidateObjectArray(sigsEl, "section10Approvals.signatures", (el, ctx) =>
                 {
-                    if (snapShaEl.ValueKind != JsonValueKind.String ||
-                        (!string.IsNullOrWhiteSpace(persistedReport.ContentSha256) &&
-                         !string.Equals(snapShaEl.GetString(), persistedReport.ContentSha256, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        throw new TransitionValidationException(
-                            "FINALIZED_REPORT_METADATA_MISMATCH",
-                            "توقيع المحتوى ContentSha256 في اللقطة لا يطابق التقرير المعتمد.");
-                    }
+                    RequireString(el, "roleAr", ctx);
+                    RequireString(el, "roleEn", ctx);
+                    RequireString(el, "nameAr", ctx);
+                    RequireString(el, "nameEn", ctx);
+                    RequireString(el, "signOffStatusAr", ctx);
+                    RequireString(el, "signOffStatusEn", ctx);
+                    RequireOptionalDateTime(el, "signedAtUtc", ctx);
+                });
+
+                var snapSha = RequireNonEmptyString(s10El, "contentSha256", "section10Approvals");
+                if (!IsValidSha256Hex(snapSha))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                        "توقيع المحتوى ContentSha256 في لقطة التقرير المعتمد غير صالح الصيغة.");
+                }
+                if (!string.Equals(snapSha, persistedReport.ContentSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "توقيع المحتوى ContentSha256 في اللقطة لا يطابق التقرير المعتمد.");
                 }
 
                 // ChecklistAppendix
                 if (TryGetJsonPropertyIgnoreCase(root, "checklistAppendix", out var appendixEl) &&
                     appendixEl.ValueKind != JsonValueKind.Null)
                 {
-                    if (appendixEl.ValueKind != JsonValueKind.Object ||
-                        !TryGetJsonPropertyIgnoreCase(appendixEl, "checklistId", out var chkIdEl) ||
-                        chkIdEl.ValueKind != JsonValueKind.String ||
-                        !Guid.TryParse(chkIdEl.GetString(), out var parsedChkId) ||
-                        parsedChkId == Guid.Empty ||
-                        !TryGetJsonPropertyIgnoreCase(appendixEl, "checklistVersion", out var chkVerEl) ||
-                        chkVerEl.ValueKind != JsonValueKind.String ||
-                        string.IsNullOrWhiteSpace(chkVerEl.GetString()))
+                    if (appendixEl.ValueKind != JsonValueKind.Object)
                     {
                         throw new TransitionValidationException(
                             "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
-                            "ملحق القائمة المؤسسية في لقطة التقرير المعتمد غير صالح أو ناقص.");
+                            "ملحق القائمة المؤسسية في لقطة التقرير المعتمد غير صالح.");
                     }
+                    var parsedChkId = RequireGuid(appendixEl, "checklistId", "checklistAppendix");
+                    if (parsedChkId == Guid.Empty)
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            "معرف القائمة المؤسسية في ملحق اللقطة غير صالح.");
+                    }
+                    RequireNonEmptyString(appendixEl, "checklistVersion", "checklistAppendix");
+                    var appendixItemsEl = RequireKind(appendixEl, "items", JsonValueKind.Array, "checklistAppendix");
+                    ValidateObjectArray(appendixItemsEl, "checklistAppendix.items", (el, ctx) =>
+                    {
+                        RequireKind(el, "sequenceGlobal", JsonValueKind.Number, ctx);
+                        RequireString(el, "domainCode", ctx);
+                        RequireString(el, "domainScope", ctx);
+                        RequireString(el, "domainTitleAr", ctx);
+                        RequireString(el, "domainTitleEn", ctx);
+                        RequireString(el, "questionCode", ctx);
+                        RequireString(el, "questionTextAr", ctx);
+                        RequireString(el, "questionTextEn", ctx);
+                        RequireString(el, "assessmentStatus", ctx);
+                        RequireOptionalString(el, "auditorObservation", ctx);
+                        RequireString(el, "evidenceSummary", ctx);
+                        RequireString(el, "findingsSummary", ctx);
+                    });
                 }
             }
 
@@ -1241,9 +1518,6 @@ namespace ZU.IsoSystem.Api.Services
                     "تعارض في بيانات القائمة المؤسسية بين سجل التقرير المعتمد واللقطة المحفوظة.");
             }
 
-            frozen.GeneratedAtUtc = DateTime.UtcNow;
-            frozen.ReportStatus = "Finalized";
-            frozen.Section10Approvals.ContentSha256 = persistedReport.ContentSha256;
             return frozen;
         }
 

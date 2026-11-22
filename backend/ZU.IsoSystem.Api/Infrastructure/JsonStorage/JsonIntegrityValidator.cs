@@ -1322,8 +1322,17 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
 
             foreach (var curAudit in next.Audits)
             {
-                if (prevAuditMap.TryGetValue(curAudit.Id, out var oldAudit) &&
-                    !string.Equals(oldAudit.CurrentStatus, "Closed", StringComparison.Ordinal) &&
+                if (!prevAuditMap.TryGetValue(curAudit.Id, out var oldAudit))
+                {
+                    if (string.Equals(curAudit.CurrentStatus, "Closed", StringComparison.Ordinal))
+                    {
+                        throw new JsonStorageConstraintException("23514", "DEV08_CLOSURE_REQUIRES_AUTHORIZED_GATE",
+                            $"Cannot insert new Audit '{curAudit.Id}' directly with CurrentStatus 'Closed'; audits must be created as Draft/Ready and closed via ReadyForClosure with an AuthorizedByReference AuditAuthorizationGate.");
+                    }
+                    continue;
+                }
+
+                if (!string.Equals(oldAudit.CurrentStatus, "Closed", StringComparison.Ordinal) &&
                     string.Equals(curAudit.CurrentStatus, "Closed", StringComparison.Ordinal))
                 {
                     var gate = next.AuditAuthorizationGates.FirstOrDefault(g => g.AuditId == curAudit.Id);
@@ -2212,6 +2221,29 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 }
             }
 
+            var prevTransitionById = SafeToMap(prev.WorkflowTransitions, t => t.Id);
+            var nextAuditById = SafeToMap(next.Audits, a => a.Id);
+            var initialTransitionCountByAudit = new Dictionary<Guid, int>();
+            foreach (var curTransition in next.WorkflowTransitions)
+            {
+                var isNew = !prevTransitionById.ContainsKey(curTransition.Id);
+                if (isNew && !prevAuditMap.ContainsKey(curTransition.AuditId) && string.Equals(curTransition.FromStatus, "None", StringComparison.Ordinal))
+                {
+                    var matchesInitialStatus =
+                        nextAuditById.TryGetValue(curTransition.AuditId, out var newAudit) &&
+                        string.Equals(curTransition.ToStatus, newAudit.CurrentStatus, StringComparison.Ordinal);
+
+                    initialTransitionCountByAudit.TryGetValue(curTransition.AuditId, out var initCount);
+                    initCount++;
+                    if (!matchesInitialStatus || initCount > 1)
+                    {
+                        throw new JsonStorageConstraintException("23514", "POST_FINALIZATION_CHECKLIST_IMMUTABLE",
+                            $"Invalid or duplicate initial WorkflowTransition '{curTransition.Id}' for new Audit '{curTransition.AuditId}'.");
+                    }
+                    initialTransitionCountByAudit[curTransition.AuditId] = initCount;
+                }
+            }
+
             if (finalizedAuditIds.Count == 0 && closedAuditIds.Count == 0)
             {
                 return;
@@ -2536,7 +2568,6 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 JsonCollectionNames.AiFindingDrafts);
 
             // Freeze Audit header scope/identity metadata after Finalized (while allowing ReadyForClosure -> Closed transition)
-            var nextAuditById = SafeToMap(next.Audits, a => a.Id);
             foreach (var oldAudit in prevAuditMap.Values)
             {
                 if (!finalizedAuditIds.Contains(oldAudit.Id) && !closedAuditIds.Contains(oldAudit.Id)) continue;
@@ -2561,7 +2592,6 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             }
 
             // Remediation B: WorkflowTransitions freeze for finalized and closed audits
-            var prevTransitionById = SafeToMap(prev.WorkflowTransitions, t => t.Id);
             var nextTransitionById = SafeToMap(next.WorkflowTransitions, t => t.Id);
             foreach (var oldTransition in prev.WorkflowTransitions)
             {
@@ -2597,7 +2627,17 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 var isNew = !prevTransitionById.ContainsKey(curTransition.Id);
                 if (isNew && !prevAuditMap.ContainsKey(curTransition.AuditId))
                 {
-                    continue;
+                    var isValidInitialTransition =
+                        nextAuditById.TryGetValue(curTransition.AuditId, out var newAudit) &&
+                        (string.Equals(newAudit.CurrentStatus, "Draft", StringComparison.Ordinal) ||
+                         string.Equals(newAudit.CurrentStatus, "Ready", StringComparison.Ordinal)) &&
+                        string.Equals(curTransition.FromStatus, "None", StringComparison.Ordinal) &&
+                        string.Equals(curTransition.ToStatus, newAudit.CurrentStatus, StringComparison.Ordinal);
+
+                    if (isValidInitialTransition)
+                    {
+                        continue;
+                    }
                 }
                 var isLegitimateClosureTransition =
                     isNew &&
