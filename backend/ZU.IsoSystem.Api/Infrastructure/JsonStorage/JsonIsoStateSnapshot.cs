@@ -340,6 +340,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             {
                 if (unitsById.TryGetValue(a.OrganizationalUnitId, out var ou)) a.OrganizationalUnit = ou;
                 if (standardsById.TryGetValue(a.IsoStandardId, out var std)) a.IsoStandard = std;
+                a.InstitutionalChecklist = a.InstitutionalChecklistId.HasValue && checklistsById.TryGetValue(a.InstitutionalChecklistId.Value, out var ic) ? ic : null;
                 a.AuditCycle = a.AuditCycleId.HasValue && cyclesById.TryGetValue(a.AuditCycleId.Value, out var ac) ? ac : null;
                 a.LeadAuditorUser = a.LeadAuditorUserId.HasValue && usersById.TryGetValue(a.LeadAuditorUserId.Value, out var la) ? la : null;
                 a.ClosedByUser = a.ClosedByUserId.HasValue && usersById.TryGetValue(a.ClosedByUserId.Value, out var cb) ? cb : null;

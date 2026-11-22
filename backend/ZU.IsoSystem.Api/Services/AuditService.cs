@@ -235,6 +235,31 @@ namespace ZU.IsoSystem.Api.Services
             // 7. Initial Status Logic (Ready if Lead Auditor is assigned, otherwise Draft)
             var initialStatus = request.LeadAuditorUserId.HasValue ? "Ready" : "Draft";
 
+            // 7b. Stage 1 V2 Institutional Checklist Binding (Create-Time)
+            var allChecklists = await _db.InstitutionalChecklists
+                .AsNoTracking()
+                .Select(c => new { c.Id, c.IsActive })
+                .ToListAsync();
+
+            Guid? boundChecklistId = null;
+            if (allChecklists.Count > 0)
+            {
+                var activeChecklists = allChecklists.Where(c => c.IsActive).ToList();
+                if (activeChecklists.Count == 0)
+                {
+                    throw new TransitionValidationException(
+                        "NO_ACTIVE_INSTITUTIONAL_CHECKLIST",
+                        "توجد قوائم تدقيق مؤسسية مسجلة ولكن لا توجد قائمة نشطة لربط عملية التدقيق الجديدة بها.");
+                }
+                if (activeChecklists.Count > 1)
+                {
+                    throw new TransitionValidationException(
+                        "MULTIPLE_ACTIVE_CHECKLISTS",
+                        "توجد أكثر من قائمة تدقيق مؤسسية نشطة في الوقت نفسه؛ يجب وجود قائمة نشطة واحدة فقط.");
+                }
+                boundChecklistId = activeChecklists[0].Id;
+            }
+
             // 8. Create Audit Record
             var audit = new Audit
             {
@@ -242,6 +267,7 @@ namespace ZU.IsoSystem.Api.Services
                 AuditCycleId = cycleId,
                 OrganizationalUnitId = request.OrganizationalUnitId,
                 IsoStandardId = request.IsoStandardId,
+                InstitutionalChecklistId = boundChecklistId,
                 CurrentStatus = initialStatus,
                 StartDate = request.StartDate.Date,
                 EndDate = request.EndDate.Date,
