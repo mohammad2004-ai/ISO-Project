@@ -250,26 +250,18 @@ namespace ZU.IsoSystem.Api.Services
                 .AsNoTracking()
                 .FirstOrDefaultAsync(r => r.AuditId == auditId);
 
-            // Serve frozen finalized report snapshot when not previewing overrides or re-finalizing
-            if (!isFinalizing && overrides == null && persistedReport != null &&
-                string.Equals(persistedReport.ReportStatus, "Finalized", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(persistedReport.SnapshotPayloadJson))
+            // Serve frozen finalized report snapshot (fail closed — never fall back to live assembly)
+            if (persistedReport != null &&
+                string.Equals(persistedReport.ReportStatus, "Finalized", StringComparison.OrdinalIgnoreCase))
             {
-                try
+                if (isFinalizing || overrides != null)
                 {
-                    var frozen = JsonSerializer.Deserialize<OfficialAuditReportDto>(persistedReport.SnapshotPayloadJson);
-                    if (frozen != null && frozen.Audit != null && frozen.Section1GeneralInfo != null)
-                    {
-                        frozen.GeneratedAtUtc = DateTime.UtcNow;
-                        frozen.ReportStatus = "Finalized";
-                        frozen.Section10Approvals.ContentSha256 = persistedReport.ContentSha256;
-                        return frozen;
-                    }
+                    throw new TransitionValidationException(
+                        "REPORT_ALREADY_FINALIZED",
+                        "تم اعتماد التقرير الرسمي مسبقاً ولا يمكن تعديله أو معاينته بتعديلات حية.");
                 }
-                catch (JsonException)
-                {
-                    // Legacy/partial JSON falls through to structured live assembly
-                }
+
+                return DeserializeAndValidateFinalizedSnapshot(auditId, persistedReport);
             }
 
             var requirements = await _db.IsoRequirements
@@ -1036,6 +1028,157 @@ namespace ZU.IsoSystem.Api.Services
                 .ToList();
 
             return matched.Count == 0 ? "لا يوجد دليل مرفق / No evidence cited" : string.Join("; ", matched);
+        }
+
+        private static OfficialAuditReportDto DeserializeAndValidateFinalizedSnapshot(Guid auditId, OfficialAuditReport persistedReport)
+        {
+            if (string.IsNullOrWhiteSpace(persistedReport.SnapshotPayloadJson))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_SNAPSHOT_MISSING",
+                    "تعذر تحميل التقرير الرسمي المعتمد لأن لقطة التقرير المحفوظة مفقودة.");
+            }
+
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(persistedReport.SnapshotPayloadJson);
+            }
+            catch (JsonException)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                    "تعذر تحميل التقرير الرسمي المعتمد لأن لقطة التقرير المحفوظة تالفة.");
+            }
+
+            using (doc)
+            {
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                        "لقطة التقرير الرسمي المعتمد غير صالحة بنيوياً.");
+                }
+
+                string[] requiredProps =
+                {
+                    "reportNumber",
+                    "audit",
+                    "sectionsCatalog",
+                    "section1GeneralInfo",
+                    "section2AuditScope",
+                    "section3Methodology",
+                    "section4Strengths",
+                    "section5NonConformities",
+                    "section6OpportunitiesForImprovement",
+                    "section7Recommendations",
+                    "section8OverallAssessment",
+                    "section9Conclusion",
+                    "section10Approvals"
+                };
+
+                foreach (var prop in requiredProps)
+                {
+                    if (!TryGetJsonPropertyIgnoreCase(doc.RootElement, prop, out _))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            $"لقطة التقرير الرسمي المعتمد ناقصة وتفتقد القسم '{prop}'.");
+                    }
+                }
+
+                if (TryGetJsonPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appendixEl) &&
+                    appendixEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (appendixEl.ValueKind != JsonValueKind.Object ||
+                        !TryGetJsonPropertyIgnoreCase(appendixEl, "checklistId", out var chkIdEl) ||
+                        chkIdEl.ValueKind != JsonValueKind.String ||
+                        !Guid.TryParse(chkIdEl.GetString(), out var parsedChkId) ||
+                        parsedChkId == Guid.Empty ||
+                        !TryGetJsonPropertyIgnoreCase(appendixEl, "checklistVersion", out var chkVerEl) ||
+                        chkVerEl.ValueKind != JsonValueKind.String ||
+                        string.IsNullOrWhiteSpace(chkVerEl.GetString()))
+                    {
+                        throw new TransitionValidationException(
+                            "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                            "ملحق القائمة المؤسسية في لقطة التقرير المعتمد غير صالح أو ناقص.");
+                    }
+                }
+            }
+
+            OfficialAuditReportDto? frozen;
+            try
+            {
+                frozen = JsonSerializer.Deserialize<OfficialAuditReportDto>(persistedReport.SnapshotPayloadJson);
+            }
+            catch (JsonException)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                    "تعذر فك تسلسل لقطة التقرير الرسمي المعتمد.");
+            }
+
+            if (frozen == null ||
+                string.IsNullOrWhiteSpace(frozen.ReportNumber) ||
+                frozen.Audit == null ||
+                frozen.Audit.Id != auditId ||
+                frozen.SectionsCatalog == null || frozen.SectionsCatalog.Length == 0 ||
+                frozen.Section1GeneralInfo == null || string.IsNullOrWhiteSpace(frozen.Section1GeneralInfo.AuditedEntityCode) ||
+                frozen.Section2AuditScope == null || frozen.Section2AuditScope.Requirements == null || frozen.Section2AuditScope.LinkedPolicies == null ||
+                frozen.Section3Methodology == null || string.IsNullOrWhiteSpace(frozen.Section3Methodology.StandardMethodologyAr) || frozen.Section3Methodology.WorkflowHistory == null ||
+                frozen.Section4Strengths == null ||
+                frozen.Section5NonConformities == null ||
+                frozen.Section6OpportunitiesForImprovement == null ||
+                frozen.Section7Recommendations == null ||
+                frozen.Section8OverallAssessment == null || string.IsNullOrWhiteSpace(frozen.Section8OverallAssessment.ComplianceLevelAr) ||
+                frozen.Section9Conclusion == null || string.IsNullOrWhiteSpace(frozen.Section9Conclusion.ConclusionAr) ||
+                frozen.Section10Approvals == null || frozen.Section10Approvals.Signatures == null || frozen.Section10Approvals.Signatures.Count == 0 ||
+                frozen.ApplicablePolicies == null ||
+                frozen.OfficialFindings == null ||
+                frozen.ReviewedAiDrafts == null)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                    "لقطة التقرير الرسمي المعتمد تفتقد حقولاً إلزامية أو أقساماً أساسية.");
+            }
+
+            if (persistedReport.ChecklistId.HasValue)
+            {
+                if (frozen.ChecklistAppendix == null ||
+                    frozen.ChecklistAppendix.Items == null ||
+                    frozen.ChecklistAppendix.ChecklistId != persistedReport.ChecklistId.Value ||
+                    !string.Equals(frozen.ChecklistAppendix.ChecklistVersion, persistedReport.ChecklistVersion, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "بيانات القائمة المؤسسية في التقرير المعتمد لا تطابق اللقطة المحفوظة.");
+                }
+            }
+            else if (frozen.ChecklistAppendix != null || !string.IsNullOrEmpty(persistedReport.ChecklistVersion))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "تعارض في بيانات القائمة المؤسسية بين سجل التقرير المعتمد واللقطة المحفوظة.");
+            }
+
+            frozen.GeneratedAtUtc = DateTime.UtcNow;
+            frozen.ReportStatus = "Finalized";
+            frozen.Section10Approvals.ContentSha256 = persistedReport.ContentSha256;
+            return frozen;
+        }
+
+        private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+        {
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = prop.Value;
+                    return true;
+                }
+            }
+            value = default;
+            return false;
         }
     }
 }

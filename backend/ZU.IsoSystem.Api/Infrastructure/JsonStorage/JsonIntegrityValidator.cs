@@ -1593,26 +1593,50 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 return;
             }
 
-            if (!TryExtractFinalizedReportAppendix(rpt.SnapshotPayloadJson, out var snapshotChecklistId, out var snapshotChecklistVersion))
+            if (!TryExtractFinalizedReportAppendix(
+                    rpt.SnapshotPayloadJson,
+                    out var hasAppendixProperty,
+                    out var isAppendixNull,
+                    out var snapshotChecklistId,
+                    out var snapshotChecklistVersion,
+                    out var parseError))
             {
                 reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
-                    $"Finalized OfficialAuditReport '{rpt.Id}' contains malformed or non-object SnapshotPayloadJson.", null);
+                    $"Finalized OfficialAuditReport '{rpt.Id}' SnapshotPayloadJson invalid: {parseError}", null);
                 return;
             }
 
-            if (rpt.ChecklistId != snapshotChecklistId ||
-                !string.Equals(rpt.ChecklistVersion, snapshotChecklistVersion, StringComparison.Ordinal))
+            var owningAuditBound = auditsById.TryGetValue(rpt.AuditId, out var owningAudit) && owningAudit.InstitutionalChecklistId.HasValue;
+
+            if (owningAuditBound && !rpt.ChecklistId.HasValue)
             {
                 reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
-                    $"Finalized OfficialAuditReport '{rpt.Id}' checklist metadata ({rpt.ChecklistId}, '{rpt.ChecklistVersion}') disagrees with SnapshotPayloadJson ({snapshotChecklistId}, '{snapshotChecklistVersion}').", null);
+                    $"Finalized OfficialAuditReport '{rpt.Id}' is missing ChecklistId for checklist-bound Audit '{owningAudit!.Id}'.", null);
             }
 
-            if (auditsById.TryGetValue(rpt.AuditId, out var owningAudit) &&
-                owningAudit.InstitutionalChecklistId.HasValue &&
-                !rpt.ChecklistId.HasValue)
+            if (owningAuditBound && rpt.ChecklistId.HasValue && rpt.ChecklistId != owningAudit!.InstitutionalChecklistId)
             {
                 reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
-                    $"Finalized OfficialAuditReport '{rpt.Id}' is missing ChecklistId for checklist-bound Audit '{owningAudit.Id}'.", null);
+                    $"Finalized OfficialAuditReport '{rpt.Id}' ChecklistId '{rpt.ChecklistId}' disagrees with Audit binding '{owningAudit.InstitutionalChecklistId}'.", null);
+            }
+
+            if (!hasAppendixProperty || isAppendixNull)
+            {
+                // Absent or null checklistAppendix is only permitted when both report and owning audit are genuinely unbound
+                if (rpt.ChecklistId.HasValue || !string.IsNullOrEmpty(rpt.ChecklistVersion) || owningAuditBound)
+                {
+                    reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
+                        $"Finalized OfficialAuditReport '{rpt.Id}' expects checklistAppendix for bound checklist '{rpt.ChecklistId ?? owningAudit?.InstitutionalChecklistId}'.", null);
+                }
+            }
+            else
+            {
+                if (rpt.ChecklistId != snapshotChecklistId ||
+                    !string.Equals(rpt.ChecklistVersion, snapshotChecklistVersion, StringComparison.Ordinal))
+                {
+                    reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
+                        $"Finalized OfficialAuditReport '{rpt.Id}' checklist metadata ({rpt.ChecklistId}, '{rpt.ChecklistVersion}') disagrees with SnapshotPayloadJson ({snapshotChecklistId}, '{snapshotChecklistVersion}').", null);
+                }
             }
 
             if (rpt.ChecklistId.HasValue &&
@@ -1626,37 +1650,76 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
 
         private static bool TryExtractFinalizedReportAppendix(
             string snapshotPayloadJson,
+            out bool hasAppendixProperty,
+            out bool isAppendixNull,
             out Guid? snapshotChecklistId,
-            out string? snapshotChecklistVersion)
+            out string? snapshotChecklistVersion,
+            out string? errorReason)
         {
+            hasAppendixProperty = false;
+            isAppendixNull = false;
             snapshotChecklistId = null;
             snapshotChecklistVersion = null;
-            if (string.IsNullOrWhiteSpace(snapshotPayloadJson)) return false;
+            errorReason = null;
+
+            if (string.IsNullOrWhiteSpace(snapshotPayloadJson))
+            {
+                errorReason = "SnapshotPayloadJson is empty.";
+                return false;
+            }
 
             try
             {
                 using var doc = JsonDocument.Parse(snapshotPayloadJson);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-
-                if (TryGetPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appendixEl) &&
-                    appendixEl.ValueKind == JsonValueKind.Object)
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 {
-                    if (TryGetPropertyIgnoreCase(appendixEl, "checklistId", out var idEl) &&
-                        idEl.ValueKind == JsonValueKind.String &&
-                        Guid.TryParse(idEl.GetString(), out var parsedId))
-                    {
-                        snapshotChecklistId = parsedId;
-                    }
-                    if (TryGetPropertyIgnoreCase(appendixEl, "checklistVersion", out var verEl) &&
-                        verEl.ValueKind == JsonValueKind.String)
-                    {
-                        snapshotChecklistVersion = verEl.GetString();
-                    }
+                    errorReason = "Root JSON value must be an object.";
+                    return false;
                 }
+
+                if (!TryGetPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appendixEl))
+                {
+                    hasAppendixProperty = false;
+                    return true;
+                }
+
+                hasAppendixProperty = true;
+                if (appendixEl.ValueKind == JsonValueKind.Null)
+                {
+                    isAppendixNull = true;
+                    return true;
+                }
+
+                if (appendixEl.ValueKind != JsonValueKind.Object)
+                {
+                    errorReason = $"checklistAppendix must be an object or null, found {appendixEl.ValueKind}.";
+                    return false;
+                }
+
+                if (!TryGetPropertyIgnoreCase(appendixEl, "checklistId", out var idEl) ||
+                    idEl.ValueKind != JsonValueKind.String ||
+                    !Guid.TryParse(idEl.GetString(), out var parsedId) ||
+                    parsedId == Guid.Empty)
+                {
+                    errorReason = "checklistAppendix.checklistId must be a valid non-empty GUID string.";
+                    return false;
+                }
+
+                if (!TryGetPropertyIgnoreCase(appendixEl, "checklistVersion", out var verEl) ||
+                    verEl.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(verEl.GetString()))
+                {
+                    errorReason = "checklistAppendix.checklistVersion must be a non-empty string.";
+                    return false;
+                }
+
+                snapshotChecklistId = parsedId;
+                snapshotChecklistVersion = verEl.GetString();
                 return true;
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
+                errorReason = ex.Message;
                 return false;
             }
         }
@@ -1782,7 +1845,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     {
                         RecordAuditChecklist(rpt.AuditId, rpt.ChecklistId.Value, "Finalized OfficialAuditReport.ChecklistId");
                     }
-                    if (TryExtractFinalizedReportAppendix(rpt.SnapshotPayloadJson, out var snapId, out _) && snapId.HasValue)
+                    if (TryExtractFinalizedReportAppendix(rpt.SnapshotPayloadJson, out _, out _, out var snapId, out _, out _) && snapId.HasValue)
                     {
                         RecordAuditChecklist(rpt.AuditId, snapId.Value, "Finalized SnapshotPayloadJson.ChecklistAppendix");
                     }
@@ -2167,7 +2230,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           string.Equals(a.AuditorObservation, b.AuditorObservation, StringComparison.Ordinal) &&
                           a.AssessedByUserId == b.AssessedByUserId &&
                           a.AssessedAtUtc == b.AssessedAtUtc &&
-                          string.Equals(a.HumanVerificationStatus, b.HumanVerificationStatus, StringComparison.Ordinal),
+                          string.Equals(a.HumanVerificationStatus, b.HumanVerificationStatus, StringComparison.Ordinal) &&
+                          a.UpdatedAtUtc == b.UpdatedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditChecklistAssessments);
@@ -2181,7 +2245,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           a.RequiredEvidenceItemId == b.RequiredEvidenceItemId &&
                           string.Equals(a.SlotCondition, b.SlotCondition, StringComparison.Ordinal) &&
                           string.Equals(a.ObservationNote, b.ObservationNote, StringComparison.Ordinal) &&
-                          a.UpdatedByUserId == b.UpdatedByUserId,
+                          a.UpdatedByUserId == b.UpdatedByUserId &&
+                          a.UpdatedAtUtc == b.UpdatedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditChecklistEvidenceSlotObservations);
@@ -2196,7 +2261,9 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           a.EvidenceDocumentId == b.EvidenceDocumentId &&
                           a.EvidenceVersionId == b.EvidenceVersionId &&
                           string.Equals(a.ObservationNote, b.ObservationNote, StringComparison.Ordinal) &&
-                          a.IsActive == b.IsActive,
+                          a.IsActive == b.IsActive &&
+                          a.LinkedByUserId == b.LinkedByUserId &&
+                          a.LinkedAtUtc == b.LinkedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditChecklistEvidenceLinks);
@@ -2209,7 +2276,9 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 (a, b) => a.AuditId == b.AuditId &&
                           a.QuestionId == b.QuestionId &&
                           a.AuditFindingId == b.AuditFindingId &&
-                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal),
+                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal) &&
+                          a.LinkedByUserId == b.LinkedByUserId &&
+                          a.LinkedAtUtc == b.LinkedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditChecklistFindingLinks);
@@ -2224,9 +2293,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           a.ChecklistQuestionId == b.ChecklistQuestionId &&
                           string.Equals(a.FindingType, b.FindingType, StringComparison.Ordinal) &&
                           string.Equals(a.Description, b.Description, StringComparison.Ordinal) &&
+                          a.LoggedByUserId == b.LoggedByUserId &&
+                          a.LoggedAtUtc == b.LoggedAtUtc &&
                           string.Equals(a.Status, b.Status, StringComparison.Ordinal) &&
+                          a.ResponseDueDate == b.ResponseDueDate &&
                           string.Equals(a.CorrectiveActionResponse, b.CorrectiveActionResponse, StringComparison.Ordinal) &&
-                          a.ResponseSubmittedBy == b.ResponseSubmittedBy,
+                          a.ResponseSubmittedBy == b.ResponseSubmittedBy &&
+                          a.ResponseSubmittedAtUtc == b.ResponseSubmittedAtUtc &&
+                          a.ClosedByUserId == b.ClosedByUserId &&
+                          a.ClosedAtUtc == b.ClosedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditFindings);
@@ -2246,12 +2321,14 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           string.Equals(a.ResponsibleEn, b.ResponsibleEn, StringComparison.Ordinal) &&
                           string.Equals(a.Timeline, b.Timeline, StringComparison.Ordinal) &&
                           string.Equals(a.Provenance, b.Provenance, StringComparison.Ordinal) &&
-                          a.IsActive == b.IsActive,
+                          a.IsActive == b.IsActive &&
+                          a.CreatedByUserId == b.CreatedByUserId &&
+                          a.CreatedAtUtc == b.CreatedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.OfficialAuditReportRecommendations);
 
-            // Also freeze AuditAuthorizationGate for Finalized (inserts/deletes/reassignments) and Closed audits
+            // Freeze AuditAuthorizationGate (all 21 scalar fields) for Finalized and Closed audits
             FreezeAuditScopedCollection(
                 prev.AuditAuthorizationGates,
                 next.AuditAuthorizationGates,
@@ -2259,12 +2336,24 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 x => x.Id,
                 (a, b) => a.AuditId == b.AuditId &&
                           string.Equals(a.AuthorizationStatus, b.AuthorizationStatus, StringComparison.Ordinal) &&
-                          string.Equals(a.ProvenanceStatus, b.ProvenanceStatus, StringComparison.Ordinal) &&
                           string.Equals(a.ProgrammeReferenceCode, b.ProgrammeReferenceCode, StringComparison.Ordinal) &&
                           string.Equals(a.CycleLabel, b.CycleLabel, StringComparison.Ordinal) &&
+                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal) &&
+                          string.Equals(a.HistoricalReferenceCode, b.HistoricalReferenceCode, StringComparison.Ordinal) &&
+                          a.AuthorizedByUserId == b.AuthorizedByUserId &&
+                          a.AuthorizedAtUtc == b.AuthorizedAtUtc &&
+                          string.Equals(a.IssuingAuthority, b.IssuingAuthority, StringComparison.Ordinal) &&
+                          string.Equals(a.DocumentTitle, b.DocumentTitle, StringComparison.Ordinal) &&
+                          a.IssueDate == b.IssueDate &&
                           string.Equals(a.ApplicableUnitCode, b.ApplicableUnitCode, StringComparison.Ordinal) &&
                           string.Equals(a.SourceDocumentId, b.SourceDocumentId, StringComparison.Ordinal) &&
-                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal),
+                          string.Equals(a.SourceDocumentSha256, b.SourceDocumentSha256, StringComparison.Ordinal) &&
+                          string.Equals(a.ProvenanceStatus, b.ProvenanceStatus, StringComparison.Ordinal) &&
+                          a.AttestedByUserId == b.AttestedByUserId &&
+                          a.AttestedAtUtc == b.AttestedAtUtc &&
+                          string.Equals(a.AttestationStatement, b.AttestationStatement, StringComparison.Ordinal) &&
+                          a.RevisionNumber == b.RevisionNumber &&
+                          a.UpdatedAtUtc == b.UpdatedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditAuthorizationGates,
@@ -2282,7 +2371,9 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           a.IsoRequirementId == b.IsoRequirementId &&
                           string.Equals(a.RequirementCode, b.RequirementCode, StringComparison.Ordinal) &&
                           string.Equals(a.ApplicabilityStatus, b.ApplicabilityStatus, StringComparison.Ordinal) &&
-                          string.Equals(a.NonApplicabilityJustification, b.NonApplicabilityJustification, StringComparison.Ordinal),
+                          string.Equals(a.NonApplicabilityJustification, b.NonApplicabilityJustification, StringComparison.Ordinal) &&
+                          a.ClassifiedByUserId == b.ClassifiedByUserId &&
+                          a.ClassifiedAtUtc == b.ClassifiedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditScopeClassifications);
@@ -2294,8 +2385,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 x => x.Id,
                 (a, b) => a.AuditId == b.AuditId &&
                           a.IsoStandardId == b.IsoStandardId &&
+                          string.Equals(a.CatalogSha256Fingerprint, b.CatalogSha256Fingerprint, StringComparison.Ordinal) &&
                           string.Equals(a.ScopeSnapshotSha256, b.ScopeSnapshotSha256, StringComparison.Ordinal) &&
-                          string.Equals(a.SnapshotPayloadJson, b.SnapshotPayloadJson, StringComparison.Ordinal),
+                          a.TotalRequirementsCount == b.TotalRequirementsCount &&
+                          a.ApplicableCount == b.ApplicableCount &&
+                          a.NotApplicableCount == b.NotApplicableCount &&
+                          string.Equals(a.SnapshotPayloadJson, b.SnapshotPayloadJson, StringComparison.Ordinal) &&
+                          string.Equals(a.RatificationNotes, b.RatificationNotes, StringComparison.Ordinal) &&
+                          a.RatifiedByUserId == b.RatifiedByUserId &&
+                          a.RatifiedAtUtc == b.RatifiedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditScopeSnapshots);
@@ -2307,7 +2405,9 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 x => x.Id,
                 (a, b) => a.AuditId == b.AuditId &&
                           string.Equals(a.DecreeReference, b.DecreeReference, StringComparison.Ordinal) &&
-                          string.Equals(a.Justification, b.Justification, StringComparison.Ordinal),
+                          string.Equals(a.Justification, b.Justification, StringComparison.Ordinal) &&
+                          a.AuthorizedByUserId == b.AuthorizedByUserId &&
+                          a.AuthorizedAtUtc == b.AuthorizedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AuditScopeExemptions);
@@ -2322,8 +2422,12 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           a.EvidenceVersionId == b.EvidenceVersionId &&
                           string.Equals(a.SufficiencyStatus, b.SufficiencyStatus, StringComparison.Ordinal) &&
                           string.Equals(a.MappingOperationalStatus, b.MappingOperationalStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.StatusReason, b.StatusReason, StringComparison.Ordinal) &&
                           a.IsActive == b.IsActive &&
-                          string.Equals(a.AuditorComments, b.AuditorComments, StringComparison.Ordinal),
+                          a.ReviewedByUserId == b.ReviewedByUserId &&
+                          a.ReviewedAtUtc == b.ReviewedAtUtc &&
+                          string.Equals(a.AuditorComments, b.AuditorComments, StringComparison.Ordinal) &&
+                          a.CreatedAtUtc == b.CreatedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.EvidenceRequirementMappings);
@@ -2337,7 +2441,9 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           a.QualityPolicyId == b.QualityPolicyId &&
                           a.QualityPolicyVersionId == b.QualityPolicyVersionId &&
                           string.Equals(a.Notes, b.Notes, StringComparison.Ordinal) &&
-                          a.IsActive == b.IsActive,
+                          a.IsActive == b.IsActive &&
+                          a.LinkedByUserId == b.LinkedByUserId &&
+                          a.LinkedAtUtc == b.LinkedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.QualityPolicyAuditLinks);
@@ -2349,9 +2455,27 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 x => x.Id,
                 (a, b) => a.AuditId == b.AuditId &&
                           a.EvidenceDocumentId == b.EvidenceDocumentId &&
+                          a.VersionNumber == b.VersionNumber &&
+                          string.Equals(a.Sha256Hash, b.Sha256Hash, StringComparison.Ordinal) &&
+                          string.Equals(a.StoragePath, b.StoragePath, StringComparison.Ordinal) &&
+                          a.FileSizeBytes == b.FileSizeBytes &&
+                          string.Equals(a.MimeType, b.MimeType, StringComparison.Ordinal) &&
+                          a.UploadedByUserId == b.UploadedByUserId &&
+                          a.UploadedAtUtc == b.UploadedAtUtc &&
+                          string.Equals(a.RevisionReason, b.RevisionReason, StringComparison.Ordinal) &&
+                          string.Equals(a.TechnicalValidationStatus, b.TechnicalValidationStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.FileSecurityScanStatus, b.FileSecurityScanStatus, StringComparison.Ordinal) &&
                           string.Equals(a.LifecycleStatus, b.LifecycleStatus, StringComparison.Ordinal) &&
                           a.SupersededByVersionId == b.SupersededByVersionId &&
-                          string.Equals(a.FileSecurityScanStatus, b.FileSecurityScanStatus, StringComparison.Ordinal),
+                          a.ValidationScannedAtUtc == b.ValidationScannedAtUtc &&
+                          a.SecurityScannedAtUtc == b.SecurityScannedAtUtc &&
+                          string.Equals(a.ScannerIdentity, b.ScannerIdentity, StringComparison.Ordinal) &&
+                          string.Equals(a.ScannerName, b.ScannerName, StringComparison.Ordinal) &&
+                          string.Equals(a.ScannerEngineVersion, b.ScannerEngineVersion, StringComparison.Ordinal) &&
+                          string.Equals(a.ScannerDefinitionVersion, b.ScannerDefinitionVersion, StringComparison.Ordinal) &&
+                          string.Equals(a.ScannedFileSha256, b.ScannedFileSha256, StringComparison.Ordinal) &&
+                          string.Equals(a.ScanReportCorrelationId, b.ScanReportCorrelationId, StringComparison.Ordinal) &&
+                          string.Equals(a.ValidationNotes, b.ValidationNotes, StringComparison.Ordinal),
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.EvidenceVersions);
@@ -2362,9 +2486,31 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 x => x.AuditId,
                 x => x.Id,
                 (a, b) => a.AuditId == b.AuditId &&
+                          a.RunNumber == b.RunNumber &&
+                          string.Equals(a.SessionId, b.SessionId, StringComparison.Ordinal) &&
+                          string.Equals(a.CorrelationId, b.CorrelationId, StringComparison.Ordinal) &&
+                          a.RequestedByUserId == b.RequestedByUserId &&
+                          a.RequestedAtUtc == b.RequestedAtUtc &&
+                          a.CompletedAtUtc == b.CompletedAtUtc &&
+                          string.Equals(a.ExecutionStatus, b.ExecutionStatus, StringComparison.Ordinal) &&
+                          a.AdvisoryOnly == b.AdvisoryOnly &&
+                          a.DegradedMode == b.DegradedMode &&
+                          a.UsedLlmInference == b.UsedLlmInference &&
+                          string.Equals(a.ConfiguredModel, b.ConfiguredModel, StringComparison.Ordinal) &&
+                          string.Equals(a.UsedModelNamesJson, b.UsedModelNamesJson, StringComparison.Ordinal) &&
+                          string.Equals(a.ScopeSnapshotSha256, b.ScopeSnapshotSha256, StringComparison.Ordinal) &&
+                          string.Equals(a.PolicyContextJson, b.PolicyContextJson, StringComparison.Ordinal) &&
+                          string.Equals(a.EvaluatedEvidenceVersionIdsJson, b.EvaluatedEvidenceVersionIdsJson, StringComparison.Ordinal) &&
+                          string.Equals(a.EpistemicSummaryJson, b.EpistemicSummaryJson, StringComparison.Ordinal) &&
+                          string.Equals(a.SummaryByCategoryJson, b.SummaryByCategoryJson, StringComparison.Ordinal) &&
+                          string.Equals(a.ExtractionWarningsJson, b.ExtractionWarningsJson, StringComparison.Ordinal) &&
+                          string.Equals(a.AgentErrorsJson, b.AgentErrorsJson, StringComparison.Ordinal) &&
+                          a.AgentErrorsCount == b.AgentErrorsCount &&
                           a.FindingsCount == b.FindingsCount &&
+                          a.TracesCount == b.TracesCount &&
+                          string.Equals(a.AdvisoryNotice, b.AdvisoryNotice, StringComparison.Ordinal) &&
                           string.Equals(a.ErrorCode, b.ErrorCode, StringComparison.Ordinal) &&
-                          string.Equals(a.AdvisoryNotice, b.AdvisoryNotice, StringComparison.Ordinal),
+                          string.Equals(a.ErrorMessage, b.ErrorMessage, StringComparison.Ordinal),
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AiAnalysisRuns);
@@ -2375,10 +2521,16 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 x => x.AuditId,
                 x => x.Id,
                 (a, b) => a.AuditId == b.AuditId &&
+                          a.RunId == b.RunId &&
+                          a.IsoRequirementId == b.IsoRequirementId &&
                           string.Equals(a.ReviewState, b.ReviewState, StringComparison.Ordinal) &&
                           string.Equals(a.QmFinalCategory, b.QmFinalCategory, StringComparison.Ordinal) &&
                           string.Equals(a.QmEditedSummaryAr, b.QmEditedSummaryAr, StringComparison.Ordinal) &&
-                          a.PromotedFindingId == b.PromotedFindingId,
+                          string.Equals(a.QmDecisionReason, b.QmDecisionReason, StringComparison.Ordinal) &&
+                          a.QmDecidedByUserId == b.QmDecidedByUserId &&
+                          a.QmDecidedAtUtc == b.QmDecidedAtUtc &&
+                          a.PromotedFindingId == b.PromotedFindingId &&
+                          a.PromotedAtUtc == b.PromotedAtUtc,
                 finalizedAuditIds,
                 closedAuditIds,
                 JsonCollectionNames.AiFindingDrafts);
