@@ -28,9 +28,10 @@ Exit evidence:
 ## Phase 1 — Approved standards and product requirements
 
 Work:
-- Obtain the actual approved ISO 21001:2025 source or verified authorized clause/requirement extract.
-- Import the normative catalogue without substituting ISO 21001:2018 or working-draft content.
-- Separate standard clauses/requirements from university checklist items and unit applicability.
+- Import the project-owner-selected 10-page University Internal Audit Instructions guide as the authoritative institutional question/evidence catalogue.
+- Preserve the catalogue PDF's SHA-256 and exact Arabic source wording.
+- Separate institutional checklist items from any normative ISO clause/requirement hierarchy. The selected guide does not contain the full normative clause text or an explicit clause crosswalk.
+- Do not block checklist import on normative ISO text unless the approved V2 requirements specifically require clause-level normative mapping.
 - Confirm all in-scope non-college entities and their owners.
 - For each entity, specify users, workflows, domains/questions, evidence, conditional rules, reports, and KPIs.
 - Confirm the V2 application role/scope model.
