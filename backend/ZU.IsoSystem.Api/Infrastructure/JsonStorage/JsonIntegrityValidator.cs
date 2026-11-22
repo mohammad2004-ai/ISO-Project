@@ -792,7 +792,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                             $"Cannot finalize OfficialAuditReport for audit '{rpt.AuditId}' while authorization gate is not AuthorizedByReference.");
                     }
 
-                    ValidateFinalizedReportSnapshot(rpt, checklistsById, ReportOrThrow, out _, out _);
+                    ValidateFinalizedReportSnapshot(rpt, auditsById, checklistsById, ReportOrThrow);
                 }
             }
 
@@ -1582,14 +1582,10 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
 
         private static void ValidateFinalizedReportSnapshot(
             OfficialAuditReport rpt,
+            IReadOnlyDictionary<Guid, Audit> auditsById,
             IReadOnlyDictionary<Guid, InstitutionalChecklist> checklistsById,
-            Action<string, string, string, string?> reportOrThrow,
-            out Guid? snapshotChecklistId,
-            out string? snapshotChecklistVersion)
+            Action<string, string, string, string?> reportOrThrow)
         {
-            snapshotChecklistId = null;
-            snapshotChecklistVersion = null;
-
             if (string.IsNullOrWhiteSpace(rpt.SnapshotPayloadJson))
             {
                 reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_MISSING",
@@ -1597,15 +1593,50 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 return;
             }
 
+            if (!TryExtractFinalizedReportAppendix(rpt.SnapshotPayloadJson, out var snapshotChecklistId, out var snapshotChecklistVersion))
+            {
+                reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
+                    $"Finalized OfficialAuditReport '{rpt.Id}' contains malformed or non-object SnapshotPayloadJson.", null);
+                return;
+            }
+
+            if (rpt.ChecklistId != snapshotChecklistId ||
+                !string.Equals(rpt.ChecklistVersion, snapshotChecklistVersion, StringComparison.Ordinal))
+            {
+                reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
+                    $"Finalized OfficialAuditReport '{rpt.Id}' checklist metadata ({rpt.ChecklistId}, '{rpt.ChecklistVersion}') disagrees with SnapshotPayloadJson ({snapshotChecklistId}, '{snapshotChecklistVersion}').", null);
+            }
+
+            if (auditsById.TryGetValue(rpt.AuditId, out var owningAudit) &&
+                owningAudit.InstitutionalChecklistId.HasValue &&
+                !rpt.ChecklistId.HasValue)
+            {
+                reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
+                    $"Finalized OfficialAuditReport '{rpt.Id}' is missing ChecklistId for checklist-bound Audit '{owningAudit.Id}'.", null);
+            }
+
+            if (rpt.ChecklistId.HasValue &&
+                checklistsById.TryGetValue(rpt.ChecklistId.Value, out var chk) &&
+                !string.Equals(rpt.ChecklistVersion, chk.Version, StringComparison.Ordinal))
+            {
+                reportOrThrow("23514", "CHECKLIST_VERSION_MISMATCH",
+                    $"OfficialAuditReport '{rpt.Id}' ChecklistVersion '{rpt.ChecklistVersion}' disagrees with InstitutionalChecklist '{chk.Id}' Version '{chk.Version}'.", null);
+            }
+        }
+
+        private static bool TryExtractFinalizedReportAppendix(
+            string snapshotPayloadJson,
+            out Guid? snapshotChecklistId,
+            out string? snapshotChecklistVersion)
+        {
+            snapshotChecklistId = null;
+            snapshotChecklistVersion = null;
+            if (string.IsNullOrWhiteSpace(snapshotPayloadJson)) return false;
+
             try
             {
-                using var doc = JsonDocument.Parse(rpt.SnapshotPayloadJson);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
-                        $"Finalized OfficialAuditReport '{rpt.Id}' SnapshotPayloadJson must be a JSON object.", null);
-                    return;
-                }
+                using var doc = JsonDocument.Parse(snapshotPayloadJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
 
                 if (TryGetPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appendixEl) &&
                     appendixEl.ValueKind == JsonValueKind.Object)
@@ -1622,27 +1653,11 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         snapshotChecklistVersion = verEl.GetString();
                     }
                 }
+                return true;
             }
             catch (JsonException)
             {
-                reportOrThrow("23514", "FINALIZED_REPORT_SNAPSHOT_CORRUPT",
-                    $"Finalized OfficialAuditReport '{rpt.Id}' contains malformed SnapshotPayloadJson.", null);
-                return;
-            }
-
-            if (rpt.ChecklistId != snapshotChecklistId ||
-                !string.Equals(rpt.ChecklistVersion, snapshotChecklistVersion, StringComparison.Ordinal))
-            {
-                reportOrThrow("23514", "FINALIZED_REPORT_METADATA_MISMATCH",
-                    $"Finalized OfficialAuditReport '{rpt.Id}' checklist metadata ({rpt.ChecklistId}, '{rpt.ChecklistVersion}') disagrees with SnapshotPayloadJson ({snapshotChecklistId}, '{snapshotChecklistVersion}').", null);
-            }
-
-            if (rpt.ChecklistId.HasValue &&
-                checklistsById.TryGetValue(rpt.ChecklistId.Value, out var chk) &&
-                !string.Equals(rpt.ChecklistVersion, chk.Version, StringComparison.Ordinal))
-            {
-                reportOrThrow("23514", "CHECKLIST_VERSION_MISMATCH",
-                    $"OfficialAuditReport '{rpt.Id}' ChecklistVersion '{rpt.ChecklistVersion}' disagrees with InstitutionalChecklist '{chk.Id}' Version '{chk.Version}'.", null);
+                return false;
             }
         }
 
@@ -1767,8 +1782,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     {
                         RecordAuditChecklist(rpt.AuditId, rpt.ChecklistId.Value, "Finalized OfficialAuditReport.ChecklistId");
                     }
-                    ValidateFinalizedReportSnapshot(rpt, checklistsById, (_, _, _, _) => { }, out var snapId, out _);
-                    if (snapId.HasValue)
+                    if (TryExtractFinalizedReportAppendix(rpt.SnapshotPayloadJson, out var snapId, out _) && snapId.HasValue)
                     {
                         RecordAuditChecklist(rpt.AuditId, snapId.Value, "Finalized SnapshotPayloadJson.ChecklistAppendix");
                     }
@@ -2237,7 +2251,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 closedAuditIds,
                 JsonCollectionNames.OfficialAuditReportRecommendations);
 
-            // Also freeze AuditAuthorizationGate for Closed audits (Finalized gate freeze is already enforced in section 4)
+            // Also freeze AuditAuthorizationGate for Finalized (inserts/deletes/reassignments) and Closed audits
             FreezeAuditScopedCollection(
                 prev.AuditAuthorizationGates,
                 next.AuditAuthorizationGates,
@@ -2248,10 +2262,151 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                           string.Equals(a.ProvenanceStatus, b.ProvenanceStatus, StringComparison.Ordinal) &&
                           string.Equals(a.ProgrammeReferenceCode, b.ProgrammeReferenceCode, StringComparison.Ordinal) &&
                           string.Equals(a.CycleLabel, b.CycleLabel, StringComparison.Ordinal) &&
+                          string.Equals(a.ApplicableUnitCode, b.ApplicableUnitCode, StringComparison.Ordinal) &&
+                          string.Equals(a.SourceDocumentId, b.SourceDocumentId, StringComparison.Ordinal) &&
                           string.Equals(a.Notes, b.Notes, StringComparison.Ordinal),
-                new HashSet<Guid>(),
+                finalizedAuditIds,
                 closedAuditIds,
-                JsonCollectionNames.AuditAuthorizationGates);
+                JsonCollectionNames.AuditAuthorizationGates,
+                auditId => finalizedAuditIds.Contains(auditId)
+                    ? "DEV09_GATE_FROZEN_AFTER_FINALIZATION"
+                    : "AUDIT_CLOSED_CHECKLIST_IMMUTABLE");
+
+            // Additional audit-scoped report contributors queried by AuditReportService.AssembleReportAsync
+            FreezeAuditScopedCollection(
+                prev.AuditScopeClassifications,
+                next.AuditScopeClassifications,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.IsoRequirementId == b.IsoRequirementId &&
+                          string.Equals(a.RequirementCode, b.RequirementCode, StringComparison.Ordinal) &&
+                          string.Equals(a.ApplicabilityStatus, b.ApplicabilityStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.NonApplicabilityJustification, b.NonApplicabilityJustification, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditScopeClassifications);
+
+            FreezeAuditScopedCollection(
+                prev.AuditScopeSnapshots,
+                next.AuditScopeSnapshots,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.IsoStandardId == b.IsoStandardId &&
+                          string.Equals(a.ScopeSnapshotSha256, b.ScopeSnapshotSha256, StringComparison.Ordinal) &&
+                          string.Equals(a.SnapshotPayloadJson, b.SnapshotPayloadJson, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditScopeSnapshots);
+
+            FreezeAuditScopedCollection(
+                prev.AuditScopeExemptions,
+                next.AuditScopeExemptions,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          string.Equals(a.DecreeReference, b.DecreeReference, StringComparison.Ordinal) &&
+                          string.Equals(a.Justification, b.Justification, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AuditScopeExemptions);
+
+            FreezeAuditScopedCollection(
+                prev.EvidenceRequirementMappings,
+                next.EvidenceRequirementMappings,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.IsoRequirementId == b.IsoRequirementId &&
+                          a.EvidenceVersionId == b.EvidenceVersionId &&
+                          string.Equals(a.SufficiencyStatus, b.SufficiencyStatus, StringComparison.Ordinal) &&
+                          string.Equals(a.MappingOperationalStatus, b.MappingOperationalStatus, StringComparison.Ordinal) &&
+                          a.IsActive == b.IsActive &&
+                          string.Equals(a.AuditorComments, b.AuditorComments, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.EvidenceRequirementMappings);
+
+            FreezeAuditScopedCollection(
+                prev.QualityPolicyAuditLinks,
+                next.QualityPolicyAuditLinks,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.QualityPolicyId == b.QualityPolicyId &&
+                          a.QualityPolicyVersionId == b.QualityPolicyVersionId &&
+                          string.Equals(a.Notes, b.Notes, StringComparison.Ordinal) &&
+                          a.IsActive == b.IsActive,
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.QualityPolicyAuditLinks);
+
+            FreezeAuditScopedCollection(
+                prev.EvidenceVersions.Where(v => v.AuditId.HasValue).ToList(),
+                next.EvidenceVersions.Where(v => v.AuditId.HasValue).ToList(),
+                x => x.AuditId!.Value,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.EvidenceDocumentId == b.EvidenceDocumentId &&
+                          string.Equals(a.LifecycleStatus, b.LifecycleStatus, StringComparison.Ordinal) &&
+                          a.SupersededByVersionId == b.SupersededByVersionId &&
+                          string.Equals(a.FileSecurityScanStatus, b.FileSecurityScanStatus, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.EvidenceVersions);
+
+            FreezeAuditScopedCollection(
+                prev.AiAnalysisRuns,
+                next.AiAnalysisRuns,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          a.FindingsCount == b.FindingsCount &&
+                          string.Equals(a.ErrorCode, b.ErrorCode, StringComparison.Ordinal) &&
+                          string.Equals(a.AdvisoryNotice, b.AdvisoryNotice, StringComparison.Ordinal),
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AiAnalysisRuns);
+
+            FreezeAuditScopedCollection(
+                prev.AiFindingDrafts,
+                next.AiFindingDrafts,
+                x => x.AuditId,
+                x => x.Id,
+                (a, b) => a.AuditId == b.AuditId &&
+                          string.Equals(a.ReviewState, b.ReviewState, StringComparison.Ordinal) &&
+                          string.Equals(a.QmFinalCategory, b.QmFinalCategory, StringComparison.Ordinal) &&
+                          string.Equals(a.QmEditedSummaryAr, b.QmEditedSummaryAr, StringComparison.Ordinal) &&
+                          a.PromotedFindingId == b.PromotedFindingId,
+                finalizedAuditIds,
+                closedAuditIds,
+                JsonCollectionNames.AiFindingDrafts);
+
+            // Freeze Audit header scope/identity metadata after Finalized (while allowing ReadyForClosure -> Closed transition)
+            var nextAuditById = SafeToMap(next.Audits, a => a.Id);
+            foreach (var oldAudit in prevAuditMap.Values)
+            {
+                if (!finalizedAuditIds.Contains(oldAudit.Id) && !closedAuditIds.Contains(oldAudit.Id)) continue;
+                var code = finalizedAuditIds.Contains(oldAudit.Id)
+                    ? "POST_FINALIZATION_CHECKLIST_IMMUTABLE"
+                    : "AUDIT_CLOSED_CHECKLIST_IMMUTABLE";
+                if (!nextAuditById.TryGetValue(oldAudit.Id, out var curAudit))
+                {
+                    throw new JsonStorageConstraintException("23514", code,
+                        $"Protected Audit '{oldAudit.Id}' cannot be deleted.");
+                }
+                if (oldAudit.IsoStandardId != curAudit.IsoStandardId ||
+                    oldAudit.AuditCycleId != curAudit.AuditCycleId ||
+                    oldAudit.StartDate != curAudit.StartDate ||
+                    oldAudit.EndDate != curAudit.EndDate ||
+                    oldAudit.LeadAuditorUserId != curAudit.LeadAuditorUserId ||
+                    oldAudit.PreviousAuditId != curAudit.PreviousAuditId)
+                {
+                    throw new JsonStorageConstraintException("23514", code,
+                        $"Audit '{oldAudit.Id}' scope/identity metadata is immutable after finalization/closure.");
+                }
+            }
         }
 
         private static void FreezeAuditScopedCollection<T>(
@@ -2262,45 +2417,54 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             Func<T, T, bool> equalsPredicate,
             IReadOnlySet<Guid> finalizedAuditIds,
             IReadOnlySet<Guid> closedAuditIds,
-            string collectionName)
+            string collectionName,
+            Func<Guid, string>? customErrorCode = null)
         {
             string ResolveFreezeCode(Guid auditId) =>
-                finalizedAuditIds.Contains(auditId)
-                    ? "POST_FINALIZATION_CHECKLIST_IMMUTABLE"
-                    : "AUDIT_CLOSED_CHECKLIST_IMMUTABLE";
+                customErrorCode != null
+                    ? customErrorCode(auditId)
+                    : (finalizedAuditIds.Contains(auditId)
+                        ? "POST_FINALIZATION_CHECKLIST_IMMUTABLE"
+                        : "AUDIT_CLOSED_CHECKLIST_IMMUTABLE");
 
             var oldMap = SafeToMap(oldItems, idSelector);
             var newMap = SafeToMap(newItems, idSelector);
 
             foreach (var oldItem in oldItems)
             {
-                var auditId = auditIdSelector(oldItem);
-                if (!finalizedAuditIds.Contains(auditId) && !closedAuditIds.Contains(auditId)) continue;
+                var oldAuditId = auditIdSelector(oldItem);
+                if (!finalizedAuditIds.Contains(oldAuditId) && !closedAuditIds.Contains(oldAuditId)) continue;
 
                 var id = idSelector(oldItem);
                 if (!newMap.TryGetValue(id, out var curItem))
                 {
-                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(auditId),
-                        $"Cannot delete '{collectionName}' record '{id}' for finalized/closed audit '{auditId}'.");
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(oldAuditId),
+                        $"Cannot delete '{collectionName}' record '{id}' for finalized/closed audit '{oldAuditId}'.");
                 }
 
-                if (!equalsPredicate(oldItem, curItem))
+                if (auditIdSelector(curItem) != oldAuditId || !equalsPredicate(oldItem, curItem))
                 {
-                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(auditId),
-                        $"Cannot modify '{collectionName}' record '{id}' for finalized/closed audit '{auditId}'.");
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(oldAuditId),
+                        $"Cannot modify or reassign '{collectionName}' record '{id}' for finalized/closed audit '{oldAuditId}'.");
                 }
             }
 
             foreach (var curItem in newItems)
             {
-                var auditId = auditIdSelector(curItem);
-                if (!finalizedAuditIds.Contains(auditId) && !closedAuditIds.Contains(auditId)) continue;
+                var curAuditId = auditIdSelector(curItem);
+                if (!finalizedAuditIds.Contains(curAuditId) && !closedAuditIds.Contains(curAuditId)) continue;
 
                 var id = idSelector(curItem);
-                if (!oldMap.ContainsKey(id))
+                if (!oldMap.TryGetValue(id, out var oldItem))
                 {
-                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(auditId),
-                        $"Cannot insert '{collectionName}' record '{id}' for finalized/closed audit '{auditId}'.");
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(curAuditId),
+                        $"Cannot insert '{collectionName}' record '{id}' for finalized/closed audit '{curAuditId}'.");
+                }
+
+                if (auditIdSelector(oldItem) != curAuditId)
+                {
+                    throw new JsonStorageConstraintException("23514", ResolveFreezeCode(curAuditId),
+                        $"Cannot reassign '{collectionName}' record '{id}' into finalized/closed audit '{curAuditId}'.");
                 }
             }
         }
