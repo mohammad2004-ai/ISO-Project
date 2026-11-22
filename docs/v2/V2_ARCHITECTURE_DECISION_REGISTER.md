@@ -33,26 +33,38 @@ Shared primitives and design-system components may be reused where semantics are
 
 College/faculty UX remains deferred until the project owner receives the university's decision.
 
-## V2-ADR-003 — ISO 21001:2025 catalogue ingestion
+## V2-ADR-003 — University internal-audit catalogue aligned to ISO 21001:2025
 
-**Status:** USER-CONFIRMED AUTHORIZATION; SOURCE INGESTION BLOCKED PENDING SOURCE FILE
+**Status:** USER-CONFIRMED SOURCE SELECTION; IMPORT AUTHORIZED; IMPLEMENTATION PENDING
 
-The project owner has authorized import of the approved ISO 21001:2025 catalogue.
+The project owner selected:
+`كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`
 
-Verified repository/library findings:
-- `scripts/add_iso_21001.sql` currently inserts only the top-level `ISO_21001_2025` record.
-- `ai-service/data_definitions/standards/iso_21001_reference.yaml` is marked `DOCUMENTED_IN_WORKING_DRAFT`, and cannot be promoted as normative content.
-- The source inventory identifies the 2025 standard PDF (`TOP-0013`) as a 73-page scan with zero extractable-text pages. The actual PDF bytes were not available in the reviewed repository/library results.
-- The extractable Arabic source (`TOP-0012`) is the 2018 edition and must not be substituted for 2025.
-- The 208-row mapping review sheet is described as a working-draft crosswalk, not the normative standard.
+Verified source properties:
+- 10-page PDF.
+- Cover title: `كتاب تعليمات التدقيق الداخلي وفق ISO 21001:2025`.
+- Cover status wording: `نسخة رسمية للاعتماد`.
+- SHA-256: `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`.
 
-Rules:
-1. Import from the actual approved 2025 source only.
-2. Separate normative ISO clause/requirement records from university checklist questions and entity-specific applicability mappings.
-3. Preserve source identifiers, SHA-256, edition, page/section locators, language, approval metadata, and import manifest.
-4. Mark uncertain/derived crosswalks separately from approved mappings.
-5. Validate hierarchy, uniqueness, completeness, and references.
-6. Do not fabricate, infer from memory, or borrow wording from the 2018 edition.
+The document is the university's institutional audit catalogue: common domains, entity-specific questions and required evidence, audit methodology, report contents, and a blank report form.
+
+The source inventory derives 9 common domains / 24 questions / 28 evidence items and 8 entity-specific profiles / 30 domains / 48 questions / 55 evidence items. The unique combined catalogue is 39 domains, 72 questions, and 83 evidence items when common content is stored once. The exact page-by-page inventory is in `V2_CATALOGUE_SOURCE_REGISTER.md`.
+
+Implementation rules:
+1. Use the institutional checklist entities, not the normative ISO clause/requirement tables, for these questions and evidence.
+2. Preserve Arabic source wording and page locators.
+3. Keep common domains distinct from each entity's specific domains.
+4. Keep College catalogue data available but do not activate its UX pending the project owner's decision.
+5. Investigate the repeated Library satisfaction evidence labels rather than silently altering them.
+6. Record source selection and cover status separately; do not claim a separate university ratification decree that is not visible in the reviewed PDF.
+7. The guide does not provide the full normative ISO clause/requirement hierarchy or explicit clause crosswalk. No ISO clause IDs or normative requirement descriptions may be fabricated from it.
+8. Existing legacy YAML and any inferred clause hints remain non-authoritative unless independently verified.
+
+## V2-ADR-003A — Normative ISO clause/requirement mapping
+
+**Status:** NOT PART OF THE SELECTED CHECKLIST IMPORT; SOURCE REQUIRED ONLY IF CLAUSE-LEVEL MAPPING IS APPROVED
+
+If V2 requires exact clause numbers and normative requirement descriptions, they must be sourced separately and reviewed. The selected 10-page university guide is sufficient as the institutional question/evidence catalogue but is not the normative ISO text.
 
 ## V2-ADR-004 — External identity IAM/SSO
 
