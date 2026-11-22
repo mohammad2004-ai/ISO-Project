@@ -1,32 +1,56 @@
 # ZU-ISO-System V2 — Master Specification
 
-- **Document status:** Draft for V2 planning; not an implementation authorization.
-- **Release intent:** Final university-wide release after all approved scope is implemented and independently verified.
+- **Document status:** Draft planning baseline; not an implementation authorization for database or production infrastructure changes.
+- **Release intent:** Final application release for university handover after all agreed in-scope capabilities are implemented and tested.
 - **Repository:** `mohammad2004-ai/ISO-Project`
 - **Planning branch:** `v2/planning`
 - **Frozen V1 baseline:** `61b0b1df647dea195ccdc3a51e3d673f5f39eedc`
-- **Baseline parent:** `da8f586d28210993dbc981ef6694651989d6d92b`
-- **Prepared:** 2026-11-22
+- **Prepared:** 2026-11-22; scope corrections recorded 2026-11-22.
 
 ## 1. Executive direction
 
-V2 is intended to be the final complete university delivery, not a feature-only patch. It must complete the approved institutional scope, implement the deferred items that are within the university's authority to decide, and pass a documented release and production-acceptance process before handover.
+V2 is the final planned application release. It must complete the agreed product scope, implement supported organizational-unit experiences, integrate the authorized ISO 21001:2025 catalogue after its source data is available, and pass full application-level verification before handover.
 
-The final release must be maintainable by the university, preserve institutional records, support multiple organizational units, and have a genuinely verified deployment path. A successful local build or production-equivalent run is necessary but is not proof that the university's live production host is ready.
+The project team is responsible for the application, its behavior, entity-specific UX, supported code paths, automated tests, and release-package verification. University-owned identity services, external security-scanning services, production hosting/deployment, and production database-platform adaptation are explicitly outside the project's implementation responsibility.
 
-## 2. Confirmed product decisions
+## 2. Confirmed project-owner decisions
 
-The following are user-approved V2 directions:
+1. **Final-release intent:** V2 is the final planned project release; essential agreed application functions must not be deferred to a presumed V2.1.
+2. **University-wide product scope:** Complete the agreed application for the selected non-college entities.
+3. **Entity-specific experiences:** Each supported entity must have its own designed experience, dashboard, questions, evidence requirements, and workflows. Do not clone the Health Center screen and merely rename it.
+4. **College/faculty UX:** Explicitly deferred until the project owner consults the university. Do not implement or lock the college interface model before that decision.
+5. **ISO 21001:2025 catalogue:** The project owner authorizes importing the approved catalogue. Ingestion must use the actual approved source, preserve provenance, and distinguish normative requirements from university applicability mappings. Do not substitute ISO 21001:2018 or working drafts.
+6. **External university integrations:** Direct integration with the university's identity provider (IAM/SSO) and university security-scanning service is not part of this project's implementation scope. The university owns those services and their integration/configuration.
+7. **Production hosting:** Deploying to, configuring, operating, and verifying the university's live server are university responsibilities. The project team tests the application and release package in controlled development/test and production-equivalent environments before handover.
+8. **Database platform:** The project team will not migrate the application to PostgreSQL 18 or implement a database-platform conversion. The university owns its production database platform and any required platform-level adaptation/migration. Do not start PostgreSQL 18 conversion work in this project.
+9. **Synthetic test users:** Prepare exactly 15 clearly synthetic identities for isolated development/test environments only. They must never be seeded into production.
+10. **No fabricated institutional content:** Do not invent official ISO clauses, approved audit questions, evidence requirements, staff identities, university decisions, scan verdicts, or production credentials.
 
-1. **Final-release intent:** V2 is the final planned project release. Essential functions must not be left for a presumed V2.1.
-2. **University-wide completion:** Complete the agreed system for the approved non-college units. College/faculty interface design remains an explicit decision gate until the user consults the relevant university stakeholders.
-3. **Entity-specific experiences:** Each organizational entity must have its own purpose-built user experience, appropriate navigation, dashboards, questions, evidence requirements, and workflows. Do not clone the Health Center screen and merely rename it.
-4. **Shared engineering foundations:** Reusable UI primitives, accessibility rules, API clients, authorization services, evidence components, and design tokens may be shared. Reuse must not erase the genuine differences between entities.
-5. **Production verification:** Do not hand over the system until deployment and operation have been tested in the university's actual production environment, subject to safe test data and authorized access.
-6. **Synthetic test people:** Prepare 15 clearly synthetic user records for isolated development/test environments only. They must never be seeded into production.
-7. **No fabricated institutional content:** Do not invent official ISO clauses, approved audit questions, evidence requirements, staff identities, university decisions, scanner results, or production credentials.
+## 3. Responsibility boundary
 
-## 3. V1 baseline and preserved history
+### Project-team scope
+
+- Application functionality and business workflows.
+- Entity-specific user experiences for approved non-college entities.
+- The approved ISO 21001:2025 catalogue ingestion into the application's existing catalogue model, once the authoritative source is provided in usable form.
+- Entity-specific question/evidence catalogues from approved university source documents.
+- Application-level role/scope enforcement and audit-history integrity.
+- Existing application storage behavior in isolated development/test environments, without a PostgreSQL 18 conversion.
+- Automated functional, integration, security, performance, persistence, recovery, and UI tests against project-controlled environments.
+- A verified release package and accurate handover notes describing application requirements and university-owned prerequisites.
+
+### University responsibility — explicitly outside project implementation
+
+- IAM/SSO service, configuration, credentials, and production identity federation.
+- University security-scanning service, its infrastructure, credentials, trust configuration, and integration on the university side.
+- Production host, domain, TLS certificates, reverse proxy, firewall, runtime installation, deployment, and server operation.
+- Production database platform, database-engine selection, production migrations, platform-level adaptation, backups, disaster recovery, and database operations.
+- Production user/staff provisioning and authoritative organizational registry.
+- Formal institutional approvals and production go-live authorization.
+
+The application must not weaken its security boundaries to compensate for an external integration that has not yet been configured. In particular, do not mark files as scan-passed by default or treat untrusted scan results as authoritative. The external integration remains university-managed.
+
+## 4. V1 baseline and preserved history
 
 V1 remains the historical baseline and must not be rewritten as part of planning. Its frozen operational rules are documented in `docs/v1-local-baseline/00_V1_BASELINE_SCOPE_AND_INVARIANTS.md`:
 
@@ -35,48 +59,65 @@ V1 remains the historical baseline and must not be rewritten as part of planning
 - The Health Center representative submission workflow remained bounded and separate from Quality Manager authority.
 - AI remained optional, local/air-gapped, advisory-only, and unable to make official decisions.
 - Evidence binaries were stored opaquely with integrity/provenance controls.
-- Native JSON storage and its append-only history protections were the V1 runtime baseline.
+- Native JSON storage was the V1 runtime baseline.
 
-Task 11 restored the Quality Officer appointment/replacement/revocation administration UI while preserving the V1 operational-role boundary. It did not activate Quality Officers as independent operational users.
+Task 11 restored Quality Officer appointment/replacement/revocation administration while preserving the V1 operational-role boundary. It did not activate Quality Officers as independent operational users.
 
-Any V2 expansion of roles, units, workflows, or authority is a new, explicitly versioned V2 decision. It must not be retroactively described as a V1 behavior.
+Any V2 expansion of roles, units, workflows, or authority is a new, explicitly versioned V2 decision. It must not be retroactively described as V1 behavior.
 
-## 4. V2 scope
+## 5. V2 application scope
 
-### 4.1 In scope, subject to approved institutional requirements
+### 5.1 In scope
 
-- University-wide organizational-unit support for the non-college entities selected for V2.
-- A dedicated experience for each supported entity, including relevant dashboards, question sets, evidence catalogs, forms, and workflow differences.
-- A governed catalogue of entity profiles, audit domains, questions, required evidence, applicability rules, and catalogue versions.
-- Complete audit lifecycle, assignments, evidence collection/review, findings, corrective actions, verification, reporting, closure, and historical traceability.
-- A role/scope authorization model appropriate to the final approved university operating model.
-- Secure identity-provider integration based on the University's actual approved identity contract.
-- Real, fail-closed security-scanning integration for uploaded evidence.
-- University-approved standards and checklist catalogues only.
-- Operational reporting, backup/restore, monitoring, deployment, maintenance, and handover materials.
-- A separate isolated test dataset containing 15 synthetic test users.
-- Comprehensive automated, security, performance, accessibility, recovery, staging, and live production verification.
+- Approved non-college organizational units selected for V2.
+- A distinct experience for each supported entity, including navigation, dashboards, questions, evidence catalogue, forms, workflow differences, and reports.
+- Governed catalogue data for entity profiles, audit domains, questions, required evidence, applicability rules, versions, and approval provenance.
+- Approved ISO 21001:2025 standard catalogue ingestion.
+- Complete agreed audit lifecycle, evidence collection/review, findings, corrective actions, verification, reporting, closure, and history.
+- Application-level authorization and scope enforcement for the approved V2 operating model.
+- Optional, isolated, advisory-only AI capabilities within the existing governance boundary.
+- Fifteen isolated synthetic test identities.
+- Full application-level automated and manual verification before handover.
 
-### 4.2 Explicitly pending
+### 5.2 Explicitly deferred
 
-- **Colleges/faculties:** Their interface model is not approved yet. Do not implement college-specific production UX or lock the college navigation model until the user returns with the university's decision. Keep the underlying architecture capable of supporting a separately designed college experience.
-- **Official catalog content:** Populate only from approved source documents and a traceable approval process.
-- **University infrastructure:** Host topology, domain, proxy, certificates, identity provider, scanner, storage, backup targets, and recovery objectives must come from the university.
-- **Production account data:** Must be provisioned through approved university identity/data sources, not synthetic seeds.
+- **Colleges/faculties:** No UI model is approved. Do not implement college-specific UI until the project owner returns with the university consultation outcome.
+- Any entity for which no approved questions, evidence requirements, or workflow source has been provided.
+- OCR, unless separately accepted as an in-scope application feature after a feasibility/evaluation plan.
 
-### 4.3 Out of scope unless explicitly approved
+### 5.3 Explicitly outside project implementation
 
-- Autonomous AI approval, audit closure, evidence promotion, policy changes, or permission changes.
-- AI self-modification or production harness evolution.
-- Use of public cloud LLM endpoints for confidential university evidence.
-- Destructive migrations or unreviewed changes to existing records.
-- Any production test that writes synthetic or unauthorised data into official audit records.
+- Building or configuring university IAM/SSO.
+- Building or configuring the university security-scanning service.
+- Deploying or operating the application on the university's actual production server.
+- PostgreSQL 18 conversion or university production database-platform migration/adaptation.
+- University production infrastructure operations, database backups/DR, and go-live authorization.
 
-## 5. Entity-specific UX requirements
+## 6. ISO 21001:2025 catalogue ingestion rules
+
+The import is authorized by the project owner, but no catalogue rows may be invented or inferred from an older edition.
+
+Repository/library review found:
+- `scripts/add_iso_21001.sql` creates the `ISO_21001_2025` standard header but no clauses or requirements.
+- `ai-service/data_definitions/standards/iso_21001_reference.yaml` contains a limited clause list and is explicitly marked `DOCUMENTED_IN_WORKING_DRAFT`; it is not the authoritative normative catalogue.
+- The 2025 standard is referenced in the source inventory as a 73-page scanned PDF with zero text-extractable pages. Its actual bytes were not available in the repository/library search results reviewed for this update.
+- The extractable Arabic PDF identified in the source inventory is ISO 21001:2018, not 2025.
+- A 208-row ISO mapping review sheet is described as working-draft crosswalk data, not as the normative standard text.
+
+Therefore:
+1. Use the 2025 approved source only; do not copy the 2018 wording into a 2025 record.
+2. Separate normative clauses/requirements from university-specific checklists and applicability decisions.
+3. Preserve edition, source filename/identifier, source SHA-256, page/section locators, language, import version, and approval/provenance metadata.
+4. Keep inferred crosswalks distinct from approved mappings.
+5. Preserve a reviewable import manifest and validation report.
+6. Verify counts, uniqueness, hierarchy, references, bilingual consistency, and source traceability before marking the catalogue complete.
+7. The import cannot be marked complete until the actual approved source file or a verified official extract is provided.
+
+## 7. Entity-specific UX requirements
 
 Every supported entity must have an independently reviewed experience specification. At minimum, each specification must define:
 
-- Intended users and their responsibilities.
+- Intended users and responsibilities.
 - Entity-specific navigation and page hierarchy.
 - Dashboard indicators that match the entity's work.
 - Audit domains, questions, and response types.
@@ -86,62 +127,37 @@ Every supported entity must have an independently reviewed experience specificat
 - Entity-specific reports and terminology.
 - Arabic RTL and English LTR behavior, keyboard accessibility, and responsive layouts.
 
-The Health Center is a V1 reference for its own requirements only. It is not the universal template for every entity. Shared components are allowed; copy-pasted entity pages or a generic page with only the entity name changed are not acceptable.
+The Health Center is a reference for its own requirements only, not a universal template. Shared components are allowed; copy-pasted entity pages or generic pages with changed labels are not acceptable.
 
-Every catalogue must have a source, owner, version, status (draft/reviewed/approved/retired), effective dates, and approval evidence. Audit engagements must retain a frozen snapshot of the exact catalogue version used when the audit scope is ratified.
+Every catalogue must have a source, owner, version, status, effective dates, and approval evidence. Audit engagements must retain a frozen snapshot of the exact catalogue version used when scope is ratified.
 
-## 6. Data, identity, and governance rules
+## 8. Application testing and release quality
 
-- Preserve actor identity and historical attribution even after an employee's role or appointment changes.
-- Use least privilege and server-side authorization; frontend visibility is never a security boundary.
-- Enforce both role and organizational/audit scope on every protected API operation.
-- Keep administrative platform operations separate from quality-governance decisions.
-- Use append-only or explicitly versioned records for evidence, approvals, decisions, transitions, findings, and formal reports.
-- Retain immutable versions of audit questions and evidence catalogues used by open/closed audits.
-- Store no fabricated real-world employee data in production.
-- The 15 synthetic users must be loaded only by an explicit test/development fixture that refuses to run in Production.
+Before handover, the project team must verify the application and release package in isolated development/test and production-equivalent environments. This includes:
+- Reproducible clean build and dependency installation.
+- Backend, frontend, AI, integration, and browser tests.
+- Authorization and cross-entity isolation tests.
+- Catalogue and audit-snapshot correctness tests.
+- Evidence validation, versioning, provenance, and fail-closed scan-state tests.
+- Concurrency and data-integrity tests for the storage implementation included in the release.
+- Persistence/restart, backup/restore within the project-controlled test environment, and failure-recovery tests.
+- Security/static analysis, performance, accessibility, RTL/LTR, and regression testing.
+- All mandatory tests passing and no known Critical/High defects at handover.
 
-## 7. Architecture direction requiring a formal decision
+The project team does **not** claim to have deployed or tested the university's live production host. The university performs the live deployment, external integration, and production operational verification after handover.
 
-The current V1 runtime uses the custom Native JSON storage engine. The repository documents a single-process exclusive writer lock and rejects multi-instance mode. Older architecture proposals and SQL migration artefacts describe PostgreSQL, but `Program.cs` registers `JsonIsoDbContext` and explicitly states zero PostgreSQL runtime dependency.
-
-For a final university-wide, multi-user system, the V2 architecture review must decide whether to:
-- adopt PostgreSQL 18+ as the authoritative transactional database, with a separately abstracted evidence/object-storage layer; or
-- retain Native JSON only if a documented capacity, single-process, recovery, concurrency, and availability assessment proves it acceptable for the university's actual load and hosting model.
-
-**Initial recommendation:** evaluate PostgreSQL 18+ as the preferred production system of record. Do not migrate or change the runtime until a complete data-model, compatibility, migration, rollback, performance, and integrity plan has been reviewed and approved. No production database is to be modified during development.
-
-## 8. Release and quality principles
-
-V2 cannot be marked complete merely because a feature works on a developer workstation.
-
-The release candidate must demonstrate:
-- Clean reproducible build and dependency installation.
-- All required backend, frontend, AI, integration, and browser tests passing.
-- No open Critical or High severity defects.
-- No failing mandatory acceptance tests.
-- No unexplained security/lint/build warnings that affect correctness or security.
-- Real authorization tests for every role and organizational boundary.
-- Concurrency and data-integrity tests under representative load.
-- Backup and full restore rehearsals.
-- Deployment and rollback rehearsals on a production-equivalent environment.
-- Actual university-host smoke and operational checks after authorized deployment.
-- Signed evidence for each gate and final university acceptance.
-
-The aim is zero known release-blocking defects and strong evidence of operational readiness. No engineering process can honestly guarantee that no defect will ever emerge after release.
+The engineering aim is zero known release-blocking defects and strong reproducible test evidence. No process can honestly guarantee that no defect will ever emerge after release.
 
 ## 9. Planning and delivery sequence
 
-1. Finish repository and V1 deferred-work inventory.
-2. Approve the complete V2 requirements and entity catalogue inventory.
-3. Close architecture decisions (database, identity, roles, scanner, file storage, hosting, recovery, observability).
-4. Approve the data/domain model and catalogue governance.
-5. Design each non-college entity experience independently.
-6. Implement in bounded work packages with tests and review.
-7. Execute full regression, security, performance, accessibility, and resilience verification.
-8. Rehearse deployment, migration, rollback, backup, and restore in isolated environments.
-9. Deploy to the university's authorized production environment and execute safe live verification.
-10. Complete university UAT and formal handover.
+1. Complete the repository/V1 inventory and classify all remaining application work.
+2. Obtain the approved ISO 21001:2025 source and execute a traceable catalogue import.
+3. Approve requirements for each supported non-college entity.
+4. Finalize the V2 application architecture without PostgreSQL 18 conversion or university-owned infrastructure implementation.
+5. Build approved entity-specific experiences and workflows.
+6. Complete regression, security, performance, accessibility, persistence, and recovery testing in project-controlled environments.
+7. Produce the final verified application release package and handover documentation.
+8. Hand over university-owned IAM/SSO, scanner, database-platform, hosting, and production-operational responsibilities to the university.
 
 ## 10. Authoritative planning inputs reviewed
 
@@ -153,7 +169,5 @@ The aim is zero known release-blocking defects and strong evidence of operationa
 - `docs/production-verification/02_ACTUAL_PRODUCTION_READINESS_AND_SMOKE_AUDIT.md`
 - `docs/JSON_STORAGE_ARCHITECTURE.md`
 - `backend/ZU.IsoSystem.Api/Program.cs`
-- `ai-service/data_definitions/entities/*.yaml`
-- `ai-service/data_definitions/checklists/*.yaml`
-
-Historical architecture proposals dated October 2026 are treated as historical proposals, not current approved runtime facts.
+- `scripts/add_iso_21001.sql`
+- `ai-service/data_definitions/standards/iso_21001_reference.yaml`
