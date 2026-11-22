@@ -93,25 +93,33 @@ Any V2 expansion of roles, units, workflows, or authority is a new, explicitly v
 - PostgreSQL 18 conversion or university production database-platform migration/adaptation.
 - University production infrastructure operations, database backups/DR, and go-live authorization.
 
-## 6. ISO 21001:2025 catalogue ingestion rules
+## 6. University internal-audit catalogue (ISO 21001:2025 reference)
 
-The import is authorized by the project owner, but no catalogue rows may be invented or inferred from an older edition.
+The project owner selected the following source for V2 institutional checklist content:
 
-Repository/library review found:
-- `scripts/add_iso_21001.sql` creates the `ISO_21001_2025` standard header but no clauses or requirements.
-- `ai-service/data_definitions/standards/iso_21001_reference.yaml` contains a limited clause list and is explicitly marked `DOCUMENTED_IN_WORKING_DRAFT`; it is not the authoritative normative catalogue.
-- The 2025 standard is referenced in the source inventory as a 73-page scanned PDF with zero text-extractable pages. Its actual bytes were not available in the repository/library search results reviewed for this update.
-- The extractable Arabic PDF identified in the source inventory is ISO 21001:2018, not 2025.
-- A 208-row ISO mapping review sheet is described as working-draft crosswalk data, not as the normative standard text.
+- File: `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`
+- Cover title: `كتاب تعليمات التدقيق الداخلي وفق ISO 21001:2025`
+- Cover wording: `نسخة رسمية للاعتماد`
+- Length: 10 pages
+- SHA-256: `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`
 
-Therefore:
-1. Use the 2025 approved source only; do not copy the 2018 wording into a 2025 record.
-2. Separate normative clauses/requirements from university-specific checklists and applicability decisions.
-3. Preserve edition, source filename/identifier, source SHA-256, page/section locators, language, import version, and approval/provenance metadata.
-4. Keep inferred crosswalks distinct from approved mappings.
-5. Preserve a reviewable import manifest and validation report.
-6. Verify counts, uniqueness, hierarchy, references, bilingual consistency, and source traceability before marking the catalogue complete.
-7. The import cannot be marked complete until the actual approved source file or a verified official extract is provided.
+The source contains the university's common audit checklist, entity-specific questions and required evidence, audit methodology, report contents, and blank report form. It is the project's selected institutional audit catalogue, not the full normative text of ISO 21001:2025.
+
+The source inventory derived from pages 3–6 is recorded in `docs/v2/V2_CATALOGUE_SOURCE_REGISTER.md`:
+- 9 common domains, 24 common questions, 28 common evidence items.
+- 8 entity-specific profiles covering 30 domains, 48 questions, and 55 evidence items.
+- Unique combined inventory: 39 domains, 72 questions, and 83 evidence items, with common domains stored once.
+- The existing V1 Health Center seed (13 domains, 31 questions, 36 evidence items) matches the common-plus-Health-Center subset.
+
+Import rules:
+1. Import this content into the institutional checklist/domain/question/evidence model.
+2. Preserve exact Arabic wording and source page locators; English translations must be reviewed and identified as translations if not present in the source.
+3. Store common domains once and apply them to the approved entity scope; store entity-specific domains under the matching entity profile.
+4. Retain the College catalogue in the source inventory, but do not activate its UX until the project owner's university consultation is complete.
+5. Review the repeated Library satisfaction evidence labels shown in the source before normalizing them; do not silently "correct" or deduplicate source wording.
+6. Record the cover status as `OFFICIAL_VERSION_FOR_APPROVAL` and project selection as `PROJECT_OWNER_SELECTED`. The reviewed file does not visibly show a separate ratification reference/signature/effective date.
+7. This guide does not contain a complete normative ISO clause/requirement hierarchy or explicit clause crosswalk. Do not invent `IsoClause`, `IsoRequirement`, or `IsoClauseHint` values from this guide.
+8. If normative clause-level mapping is later required, it must use a separate authoritative source or a formally reviewed mapping. This is distinct from importing the university's checklist questions and evidence.
 
 ## 7. Entity-specific UX requirements
 
