@@ -127,14 +127,29 @@ Each entity catalogue must:
 
 Changing an active catalogue must not silently change an existing audit's frozen questions or evidence obligations.
 
-## 6. Current repository observations
+## 6. Selected university catalogue source and entity coverage
 
-- V1 runtime seed `InstitutionalChecklistCatalogSeed.cs` documents the Health Center official book as 13 domains, 31 questions, 36 evidence items, and 90 question/evidence links.
-- That seed includes 9 shared domains and 4 Health Center-specific domains.
-- The current frontend includes Health Center submission and requirements components; there is no approved complete set of entity-specific production experiences.
-- AI YAML definitions contain example entity profiles for Health Center, Faculty of IT, and Procurement.
-- The current AI YAML college and administration checklist definitions are explicitly marked `DOCUMENTED_IN_WORKING_DRAFT`; the Health Center profile's checklist assignment also says `APPROVED`, creating a status mismatch that must be reconciled.
-- A YAML checklist being present in the repository does not prove that it is an approved institutional catalogue.
+The project owner selected `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf` as the V2 institutional audit catalogue source. Its 10-page source hash and page-by-page inventory are in `V2_CATALOGUE_SOURCE_REGISTER.md`.
+
+The guide contains:
+- 9 common domains, 24 common questions, and 28 common evidence items.
+- Unit-specific checklists for Colleges, Library, Computer Center, Health Center, Admissions & Registration, Procurement, Scientific Research, and Presidency Diwan.
+- 30 entity-specific domains, 48 questions, and 55 evidence items.
+- Unique combined catalogue totals of 39 domains, 72 questions, and 83 evidence items when common content is stored once.
+
+The guide is the institutional checklist catalogue, not the normative ISO clause/requirement text. Do not treat question text as normative requirements or fill clause references from inference.
+
+### Entity UX activation boundary
+
+- Library, Computer Center, Health Center, Admissions & Registration, Procurement, Scientific Research, and Presidency Diwan are candidate non-college V2 experiences sourced by the guide; each still needs its own UX specification and acceptance.
+- Colleges are present in the catalogue, but their UI/operating model remains explicitly deferred pending the project owner's university consultation.
+- Shared domains must be reused as governed catalogue data, while each entity's specific domains/questions/evidence and actual user experience remain distinct.
+
+### Source anomalies and historical baseline
+
+- Existing V1 Health Center seed is 13 domains, 31 questions, 36 evidence items (9 shared + 4 Health Center-specific); it matches the Health Center subset in the selected guide.
+- The Library's "Beneficiary Satisfaction" evidence labels appear duplicated from its "Electronic Resources" row. This must be reviewed, not silently corrected.
+- The source cover says `نسخة رسمية للاعتماد`; a separate approval reference/effective date was not visible in the reviewed PDF. Record source selection and formal ratification evidence separately.
 
 ## 7. College/faculty boundary
 
