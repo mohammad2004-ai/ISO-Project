@@ -106,7 +106,26 @@ Therefore the application/source registry should record:
 
 Do not misrepresent the cover wording as proof of a completed university ratification.
 
-## 7. Import requirements
+## 7. Structured transcription
+
+A machine-readable source transcription has been added at:
+
+`docs/v2/source-data/zu_university_internal_audit_catalogue_iso21001_2025.json`
+
+The JSON was parsed and validated in the planning workspace:
+- 9 common domains.
+- 8 entity profiles.
+- 39 unique domains.
+- 72 questions.
+- 83 evidence items.
+- Source pages are recorded as PDF pages 3–6.
+- No ISO clause hints or normative clause rows were inferred.
+- College UI remains explicitly deferred.
+- The Library evidence-label anomaly remains flagged.
+
+This is a structured transcription draft for review, not yet a runtime database seed. It must pass source-to-JSON wording review and a reviewed import implementation before it is activated.
+
+## 8. Import requirements
 
 1. Preserve this exact PDF and its SHA-256 as the source asset in the controlled project reference directory.
 2. Assign stable, deterministic codes to common domains, entity-specific domains, questions, and evidence items. Codes must not be mistaken for ISO clause numbers.
