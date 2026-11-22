@@ -207,29 +207,37 @@ namespace ZU.IsoSystem.Api.Tests
                 Status = "Approved",
                 IsActive = true
             });
-            db.Audits.Add(new Audit
+            var audit = new Audit
             {
                 Id = auditId,
                 OrganizationalUnitId = unitId,
                 IsoStandardId = stdId,
                 InstitutionalChecklistId = bindChecklist ? chkId : null,
-                CurrentStatus = status,
+                CurrentStatus = "Ready",
                 StartDate = DateTime.UtcNow.AddDays(-2),
                 EndDate = DateTime.UtcNow,
                 LeadAuditorUserId = userId
-            });
+            };
+            db.Audits.Add(audit);
             db.AuditAuthorizationGates.Add(MakeAuthorizedGate(auditId, userId));
             db.WorkflowTransitions.Add(new WorkflowTransition
             {
                 Id = Guid.NewGuid(),
                 AuditId = auditId,
                 FromStatus = "None",
-                ToStatus = status,
+                ToStatus = "Ready",
                 TriggeredByUserId = userId,
                 TransitionedAtUtc = new DateTime(2026, 2, 12, 0, 0, 0, DateTimeKind.Utc),
                 Reason = "Initial transition",
                 IdempotencyKey = $"init-{auditId:N}"
             });
+            await db.SaveChangesAsync();
+
+            if (!string.Equals(status, "Ready", StringComparison.Ordinal))
+            {
+                audit.CurrentStatus = status;
+                await db.SaveChangesAsync();
+            }
 
             if (includeFinalizedReport)
             {
@@ -553,7 +561,7 @@ namespace ZU.IsoSystem.Api.Tests
                     db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = id3, FromStatus = "None", ToStatus = "Ready", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "Mismatched ToStatus" });
                     var ex = await Assert.ThrowsAsync<JsonStorageConstraintException>(() => db.SaveChangesAsync());
                     Assert.Equal("23514", ex.SqlState);
-                    Assert.Equal("POST_FINALIZATION_CHECKLIST_IMMUTABLE", ex.ErrorCode);
+                    Assert.Equal("INVALID_INITIAL_WORKFLOW_TRANSITION", ex.ErrorCode);
                 }
 
                 // 4. More than one initial transition for same newly created audit (in finalizedAuditIds) -> rejected
@@ -569,7 +577,7 @@ namespace ZU.IsoSystem.Api.Tests
                     db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = id4, FromStatus = "None", ToStatus = "Draft", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "Init 2" });
                     var ex = await Assert.ThrowsAsync<JsonStorageConstraintException>(() => db.SaveChangesAsync());
                     Assert.Equal("23514", ex.SqlState);
-                    Assert.Equal("POST_FINALIZATION_CHECKLIST_IMMUTABLE", ex.ErrorCode);
+                    Assert.Equal("INVALID_INITIAL_WORKFLOW_TRANSITION", ex.ErrorCode);
                 }
 
                 // 5. New audit inserted directly as Closed -> rejected
@@ -600,8 +608,11 @@ namespace ZU.IsoSystem.Api.Tests
                 using (var scope = sp.CreateScope())
                 {
                     var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
-                    db.Audits.Add(new Audit { Id = unauthAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId });
-                    db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = unauthAuditId, FromStatus = "None", ToStatus = "ReadyForClosure", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "Seed" });
+                    var ua = new Audit { Id = unauthAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Ready", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId };
+                    db.Audits.Add(ua);
+                    db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = unauthAuditId, FromStatus = "None", ToStatus = "Ready", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "Seed" });
+                    await db.SaveChangesAsync();
+                    ua.CurrentStatus = "ReadyForClosure";
                     await db.SaveChangesAsync();
                 }
                 using (var scope = sp.CreateScope())
@@ -620,9 +631,12 @@ namespace ZU.IsoSystem.Api.Tests
                 using (var scope = sp.CreateScope())
                 {
                     var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
-                    db.Audits.Add(new Audit { Id = authAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId });
+                    var aa = new Audit { Id = authAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Ready", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId };
+                    db.Audits.Add(aa);
                     db.AuditAuthorizationGates.Add(MakeAuthorizedGate(authAuditId, userId));
-                    db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = authAuditId, FromStatus = "None", ToStatus = "ReadyForClosure", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "Seed" });
+                    db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = authAuditId, FromStatus = "None", ToStatus = "Ready", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "Seed" });
+                    await db.SaveChangesAsync();
+                    aa.CurrentStatus = "ReadyForClosure";
                     await db.SaveChangesAsync();
                 }
                 // 9. Multiple closure transitions -> rejected
@@ -697,8 +711,8 @@ namespace ZU.IsoSystem.Api.Tests
                     db.InstitutionalAuditDomains.Add(new InstitutionalAuditDomain { Id = domainId, ChecklistId = chk2Id, DomainCode = "D1", TitleAr = "مجال", TitleEn = "Domain" });
                     db.InstitutionalRequiredEvidenceItems.Add(new InstitutionalRequiredEvidenceItem { Id = reqItemId, DomainId = domainId, EvidenceCode = "EV-ITEM-1", SequenceInDomain = 1, EvidenceNameAr = "دليل", EvidenceNameEn = "Evidence" });
                     db.Audits.AddRange(
-                        new Audit { Id = finalizedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chk2Id, CurrentStatus = "InProgress", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId },
-                        new Audit { Id = openAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chk2Id, CurrentStatus = "InProgress", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId }
+                        new Audit { Id = finalizedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chk2Id, CurrentStatus = "Ready", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId },
+                        new Audit { Id = openAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chk2Id, CurrentStatus = "Ready", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1), LeadAuditorUserId = userId }
                     );
                     db.AuditAuthorizationGates.Add(MakeAuthorizedGate(finalizedAuditId, userId));
                     db.IsoClauses.Add(new IsoClause { Id = isoClauseId, IsoStandardId = stdId, ClauseNumber = "4.1", TitleAr = "بند", TitleEn = "Clause" });

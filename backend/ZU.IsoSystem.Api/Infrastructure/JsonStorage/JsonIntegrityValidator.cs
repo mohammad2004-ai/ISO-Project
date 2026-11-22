@@ -1320,6 +1320,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 }
             }
 
+            var newAuditIds = new HashSet<Guid>();
             foreach (var curAudit in next.Audits)
             {
                 if (!prevAuditMap.TryGetValue(curAudit.Id, out var oldAudit))
@@ -1329,6 +1330,13 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         throw new JsonStorageConstraintException("23514", "DEV08_CLOSURE_REQUIRES_AUTHORIZED_GATE",
                             $"Cannot insert new Audit '{curAudit.Id}' directly with CurrentStatus 'Closed'; audits must be created as Draft/Ready and closed via ReadyForClosure with an AuthorizedByReference AuditAuthorizationGate.");
                     }
+                    if (!string.Equals(curAudit.CurrentStatus, "Draft", StringComparison.Ordinal) &&
+                        !string.Equals(curAudit.CurrentStatus, "Ready", StringComparison.Ordinal))
+                    {
+                        throw new JsonStorageConstraintException("23514", "INVALID_INITIAL_AUDIT_STATUS",
+                            $"Cannot insert new Audit '{curAudit.Id}' with initial CurrentStatus '{curAudit.CurrentStatus}'; new audits must start in 'Draft' or 'Ready'.");
+                    }
+                    newAuditIds.Add(curAudit.Id);
                     continue;
                 }
 
@@ -1340,6 +1348,39 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     {
                         throw new JsonStorageConstraintException("23514", "DEV08_CLOSURE_REQUIRES_AUTHORIZED_GATE",
                             $"Cannot close Audit '{curAudit.Id}' without an AuthorizedByReference AuditAuthorizationGate.");
+                    }
+                }
+            }
+
+            if (newAuditIds.Count > 0)
+            {
+                var prevTransitionIds = new HashSet<Guid>(prev.WorkflowTransitions.Select(t => t.Id));
+                var newAuditTransitionCount = new Dictionary<Guid, int>();
+                foreach (var curTransition in next.WorkflowTransitions)
+                {
+                    if (!newAuditIds.Contains(curTransition.AuditId)) continue;
+
+                    if (prevTransitionIds.Contains(curTransition.Id))
+                    {
+                        throw new JsonStorageConstraintException("23514", "INVALID_INITIAL_WORKFLOW_TRANSITION",
+                            $"Cannot reassign existing WorkflowTransition '{curTransition.Id}' to new Audit '{curTransition.AuditId}'.");
+                    }
+
+                    newAuditTransitionCount.TryGetValue(curTransition.AuditId, out var count);
+                    count++;
+                    if (count > 1)
+                    {
+                        throw new JsonStorageConstraintException("23514", "INVALID_INITIAL_WORKFLOW_TRANSITION",
+                            $"New Audit '{curTransition.AuditId}' cannot have more than one initial WorkflowTransition in its creation transaction.");
+                    }
+                    newAuditTransitionCount[curTransition.AuditId] = count;
+
+                    var newAudit = nextAuditMap[curTransition.AuditId];
+                    if (!string.Equals(curTransition.FromStatus, "None", StringComparison.Ordinal) ||
+                        !string.Equals(curTransition.ToStatus, newAudit.CurrentStatus, StringComparison.Ordinal))
+                    {
+                        throw new JsonStorageConstraintException("23514", "INVALID_INITIAL_WORKFLOW_TRANSITION",
+                            $"Initial WorkflowTransition '{curTransition.Id}' for new Audit '{curTransition.AuditId}' must have FromStatus='None' and ToStatus='{newAudit.CurrentStatus}'.");
                     }
                 }
             }
@@ -2223,26 +2264,6 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
 
             var prevTransitionById = SafeToMap(prev.WorkflowTransitions, t => t.Id);
             var nextAuditById = SafeToMap(next.Audits, a => a.Id);
-            var initialTransitionCountByAudit = new Dictionary<Guid, int>();
-            foreach (var curTransition in next.WorkflowTransitions)
-            {
-                var isNew = !prevTransitionById.ContainsKey(curTransition.Id);
-                if (isNew && !prevAuditMap.ContainsKey(curTransition.AuditId) && string.Equals(curTransition.FromStatus, "None", StringComparison.Ordinal))
-                {
-                    var matchesInitialStatus =
-                        nextAuditById.TryGetValue(curTransition.AuditId, out var newAudit) &&
-                        string.Equals(curTransition.ToStatus, newAudit.CurrentStatus, StringComparison.Ordinal);
-
-                    initialTransitionCountByAudit.TryGetValue(curTransition.AuditId, out var initCount);
-                    initCount++;
-                    if (!matchesInitialStatus || initCount > 1)
-                    {
-                        throw new JsonStorageConstraintException("23514", "POST_FINALIZATION_CHECKLIST_IMMUTABLE",
-                            $"Invalid or duplicate initial WorkflowTransition '{curTransition.Id}' for new Audit '{curTransition.AuditId}'.");
-                    }
-                    initialTransitionCountByAudit[curTransition.AuditId] = initCount;
-                }
-            }
 
             if (finalizedAuditIds.Count == 0 && closedAuditIds.Count == 0)
             {
