@@ -1,96 +1,121 @@
-# ISO 21001:2025 Authoritative Catalogue Import Plan
+# University Internal Audit Catalogue Import Plan (ISO 21001:2025 Reference)
 
-- **Status:** Import authorized by project owner; source data currently unavailable in an ingestible approved form.
-- **Target application catalogue:** `ISO_21001_2025`
-- **Target runtime models:** `IsoStandard`, `IsoClause`, `IsoRequirement`
+- **Status:** Project-owner-selected source found; import authorized; implementation not yet performed.
+- **Target application model:** Institutional checklist, domain, question, required-evidence, and question/evidence-link entities.
 - **Planning branch:** `v2/planning`
 - **Prepared:** 2026-11-22
 
-## 1. Authorization
+## 1. Selected source
 
-The project owner has explicitly authorized the project to import the approved ISO 21001:2025 catalogue. This authorizes implementation and ingestion; it does not authorize the project to invent normative wording or to substitute a different edition.
+- **File:** `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`
+- **Cover title:** `كتاب تعليمات التدقيق الداخلي وفق ISO 21001:2025`
+- **Cover wording:** `نسخة رسمية للاعتماد`
+- **Length:** 10 PDF pages
+- **Size:** 396,258 bytes
+- **SHA-256:** `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`
+- **Selection:** The project owner explicitly selected this file as the catalogue to adopt for V2 on 2026-11-22.
 
-## 2. Source findings
+The source and page-by-page inventory are documented in `V2_CATALOGUE_SOURCE_REGISTER.md`.
 
-Verified in the current repository:
-- `scripts/add_iso_21001.sql` inserts the standard header only; it creates no clauses or requirements.
-- `ai-service/data_definitions/standards/iso_21001_reference.yaml` includes a limited clause list and is labelled `DOCUMENTED_IN_WORKING_DRAFT`.
-- Existing checklist YAML files are unit-specific working documents, not the complete normative standard catalogue.
+## 2. What this source is
 
-Verified in available library inventory/search results:
-- `TOP-0013` — `ISO 21001 2025.pdf`: described as a 73-page scanned PDF with zero extractable-text pages. The PDF bytes themselves were not available in the repository/library results retrieved for this planning update.
-- `TOP-0012` — `1- عربى ISO 21001 2018.pdf`: extractable Arabic text, but it is the 2018 edition and must not be used as the 2025 catalogue source.
-- `TOP-0014` — a one-page training agenda, not the full standard.
-- A 208-row `Q-Intel_iso_mapping_review_sheet.csv` is described as a working-draft crosswalk, not the normative standard itself.
-- A 228-row `Q-Intel_checklist_item_inventory.csv` is a checklist inventory, not the complete normative standard.
+This is the University's institutional internal-audit catalogue aligned to ISO 21001:2025. It contains common checklist domains, unit-specific checklist questions and required evidence, audit methodology, report requirements, and a report form.
 
-**Conclusion:** The import is authorized, but its source prerequisite is not met in the current working context. Do not mark the catalogue complete and do not generate missing clauses from memory.
+It is not the full normative ISO 21001:2025 standard text and does not contain a complete clause/requirement hierarchy or an explicit ISO clause-number crosswalk.
 
-## 3. Required input
+**Implementation consequence:** Import its questions and evidence into the institutional checklist entities. Do not insert these questions as normative ISO requirements in `iso_requirements`.
 
-Provide the actual approved ISO 21001:2025 PDF or a university-authorized official text export containing the clause and requirement content. It should include:
-- Edition and publication/approval details.
-- Source filename or source ID.
-- Approval record/authority for its use by the university.
-- Readable clause hierarchy and requirement content.
-- Arabic and English text where the official approved source supplies both.
-- Any official errata or correction record relevant to the supplied edition.
+## 3. Verified inventory
 
-The project team will retain the source hash and use page/section locators. If the only available 2025 PDF is scanned, controlled extraction/OCR will be required and every extracted row will be reviewed against the source before import.
+| Catalogue layer | Domains | Questions | Evidence items |
+|---|---:|---:|---:|
+| Common | 9 | 24 | 28 |
+| Colleges | 4 | 8 | 8 |
+| Library | 4 | 7 | 7 |
+| Computer Center | 3 | 6 | 6 |
+| Health Center | 4 | 7 | 8 |
+| Admissions & Registration | 4 | 6 | 8 |
+| Procurement | 4 | 6 | 8 |
+| Scientific Research | 4 | 5 | 6 |
+| Presidency Diwan | 3 | 3 | 4 |
+| **Entity-specific subtotal** | **30** | **48** | **55** |
+| **Unique catalogue total (common stored once)** | **39** | **72** | **83** |
 
-## 4. Normative catalogue vs. institutional mapping
+The College catalogue is retained in the source inventory, but the College UX/operational rollout remains deferred pending the project owner's university consultation.
 
-Import in clearly separated layers:
+## 4. Existing V1 Health Center cross-check
 
-### Layer A — Normative ISO catalogue
+The existing V1 seed has 13 domains, 31 questions, and 36 evidence items:
+- 9 common domains + 4 Health Center-specific domains.
+- 24 common questions + 7 Health Center-specific questions.
+- 28 common evidence items + 8 Health Center-specific evidence items.
 
-Target entities:
-- `iso_standards`
-- `iso_clauses`
-- `iso_requirements`
+These counts and the visible Arabic content structure match the common-plus-Health-Center subset in the selected guide. Preserve the old seed as historical V1 baseline and create a separately reviewed V2 catalogue version; do not overwrite V1 records in place.
 
-Only approved source content belongs here. Preserve parent-child clause relationships and exact identifiers. Requirement descriptions must be traceable to the original page/section.
+## 5. Import design
 
-### Layer B — University checklist and applicability
+Target separation:
+- `InstitutionalChecklist`: checklist version and source metadata.
+- `InstitutionalAuditDomain`: 9 common domains plus 30 unit-specific domain records.
+- `InstitutionalChecklistQuestion`: 24 common questions plus 48 unit-specific questions.
+- `InstitutionalRequiredEvidenceItem`: 28 common evidence items plus 55 unit-specific evidence items.
+- `InstitutionalQuestionRequiredEvidence`: explicit links according to a documented evidence-link policy.
 
-Keep separate:
-- Institutional audit questions.
-- Required-evidence items.
-- Question-to-evidence links.
-- Entity applicability decisions.
-- Conditional rules.
-- Approved and working-draft status.
-- Effective dates and catalogue version.
+Use stable deterministic identifiers/codes and ordering. Do not encode ISO clause numbers into locally assigned question/evidence codes.
 
-Do not set `IsoRequirement.IsMandatory` merely because the clause appears in the normative standard. Unit-specific applicability is a separate governance mapping.
+### Evidence-link ambiguity
 
-## 5. Import procedure
+The PDF groups evidence at the domain/topic block level; it does not publish a distinct question-to-evidence matrix. The current V1 seed links every evidence item in a domain to every question in that domain. Extending that existing behavior to all V2 catalogue entries yields a derived estimate of 165 links, not a source-published count. The implementation must document this rule and verify it against the meaning of each group. Do not present 165 as a figure printed in the source.
 
-1. Receive and hash the approved 2025 source.
-2. Confirm edition, language, approval reference, and source integrity.
-3. Extract/parse clauses and requirements into a staging representation.
-4. For scanned pages, extract in a controlled offline workflow; preserve page locators and extraction review status.
-5. Perform a two-pass review: structural validation, then source-to-row content review.
-6. Normalize identifiers and parent-child hierarchy without rewriting normative meaning.
-7. Detect duplicate clause numbers, duplicate requirement codes, missing parents, orphan requirements, and incomplete translations.
-8. Produce an import manifest with source hash, importer version, timestamp, row counts, reviewer, and approval provenance.
-9. Load only into an isolated project test store/database fixture.
-10. Verify exact row counts, hierarchy, references, hashes, and user-interface display.
-11. Run API, UI, audit-snapshot, mapping, and regression tests.
-12. Obtain review sign-off before considering the catalogue ready for use.
+### Source anomaly requiring review
 
-## 6. Acceptance criteria
+In the Library section, the evidence labels shown under "Electronic Resources" and "Beneficiary Satisfaction" appear repeated ("اشتراكات" and "تقارير التحديث"). Preserve the source text and flag the duplicate for review by the catalogue owner. Do not silently replace it with guessed labels such as surveys or complaint reports.
 
-The catalogue is complete only when:
-- The source is confirmed as ISO 21001:2025, not 2018.
-- Every imported clause and requirement is traceable to the source.
-- All parent-child relationships and identifiers validate.
-- Arabic/English values are verified against the approved source.
-- There are no duplicate or orphaned rows.
-- Normative requirements are separated from institutional checklist items.
-- Entity applicability is separately versioned and approved.
-- Import is reproducible and idempotent in the project-controlled test environment.
-- All catalogue/API/UI/audit snapshot tests pass.
-- The import manifest and review evidence are retained.
+## 6. Normative ISO clause/requirement mapping
 
-No count such as 20, 42, or any other expected number may be hardcoded as complete unless confirmed by the approved source and validated against the full edition.
+The selected guide does not include complete ISO clause numbers or normative requirement wording. Therefore:
+- Do not generate `IsoClause` or `IsoRequirement` rows from this document.
+- Do not populate `IsoClauseHint` based on inference.
+- Do not reuse ISO 21001:2018 content as if it were 2025.
+- Any approved clause-level mapping must come from a distinct authoritative source or a separately reviewed mapping and must carry its own provenance.
+
+This does not block importing the selected institutional checklist questions/evidence.
+
+## 7. Approval/provenance status
+
+Record separate fields/metadata for:
+- `source_selection_status = PROJECT_OWNER_SELECTED`
+- `document_cover_status = OFFICIAL_VERSION_FOR_APPROVAL`
+- Source filename, SHA-256, page locator, import version, import timestamp, and reviewer.
+
+The reviewed PDF pages do not visibly show a separate ratification reference, approval signature, or effective date. Do not claim these have been verified. If the university later provides a separate approval record, attach it to the catalogue version.
+
+## 8. Import procedure
+
+1. Preserve the source PDF and verify its SHA-256 before every import.
+2. Transcribe/parse page 3 common domains and pages 4–6 entity checklists.
+3. Preserve the original Arabic content exactly.
+4. Create reviewed English translations only where needed; identify them as translations unless an approved bilingual source is supplied.
+5. Create stable domain/question/evidence codes and ordering.
+6. Build shared-vs-entity-specific scope links.
+7. Apply the reviewed evidence-link mapping rule.
+8. Flag the Library duplicate evidence labels for decision rather than correcting them silently.
+9. Keep College catalogue entries, but disable operational UX until the UI decision is made.
+10. Validate 39 domains, 72 questions, 83 evidence items; uniqueness, ordering, and all foreign-key references.
+11. Verify the Health Center V2 projection against the V1 13/31/36 baseline.
+12. Run API, UI, audit-snapshot, and regression tests in an isolated V2 test environment.
+13. Retain the source-to-record import manifest and validation report.
+
+## 9. Acceptance criteria
+
+The import is complete only when:
+- Every record traces to a PDF page/table row.
+- Arabic text matches the source.
+- English translations are reviewed and labelled.
+- Counts and relationships validate.
+- Duplicate/anomalous source entries are explicitly resolved or retained with an approved note.
+- Common and entity-specific scopes are correct.
+- College records are preserved without prematurely enabling its UI.
+- No normative ISO clause text or crosswalk is invented.
+- The V1 Health Center regression baseline remains preserved.
+- All catalogue and workflow tests pass.
