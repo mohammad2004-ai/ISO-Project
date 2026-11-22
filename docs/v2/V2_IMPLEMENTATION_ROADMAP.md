@@ -1,212 +1,171 @@
-# ZU-ISO-System V2 — Implementation Roadmap
+# V2 Implementation Roadmap — ZU-ISO-System
 
-- **Release target:** V2 final university delivery
-- **Status:** Planning baseline; phases are not permission to begin production or database changes.
+- **Release target:** V2 final application handover
+- **Status:** Planning baseline; no production/database changes authorized.
 - **Planning branch:** `v2/planning`
 - **V1 baseline:** `61b0b1df647dea195ccdc3a51e3d673f5f39eedc`
-- **Prepared:** 2026-11-22
 
 ## Governing execution rule
 
-A phase may begin only when its entry criteria are met. A phase is not complete because code has been written; it is complete only when its exit evidence is reviewed and recorded. No production database, configuration, or university data may be modified during development.
+The project team builds and verifies the application and release package. The university owns IAM/SSO, the external security-scanning service, production hosting/deployment, and production database-platform adaptation. PostgreSQL 18 conversion is not a project task.
+
+Each phase is complete only when its exit evidence is reviewed. No production database or configuration may be modified during project development.
 
 ## Phase 0 — Baseline and forensic inventory
 
-**Purpose:** Establish the actual V1 code/runtime state and distinguish completed V1 capability from deferred work.
-
 Work:
 - Freeze V1 baseline and record branch/commit.
-- Inventory backend modules, APIs, entities, all JSON collections, domain constraints, frontend screens, AI agents, checklist sources, scripts, tests, migrations, deployment assets, and security controls.
-- Reconcile contradictory or stale documents against current code.
-- Classify every finding as working capability, known defect, V1 deferral, external university dependency, unverified claim, or obsolete proposal.
-- Create a traceability matrix from requirement -> module/API/data -> tests -> evidence.
+- Inventory backend modules, APIs, entities, JSON collections, domain constraints, frontend screens, AI agents, checklist sources, tests, migrations, and release assets.
+- Reconcile contradictory/stale documents against current code.
+- Classify findings as existing capability, V1 deferral, V2 project work, university-owned responsibility, source blocker, or obsolete proposal.
+- Create traceability from requirement -> module/API/data -> tests -> evidence.
 
 Exit evidence:
-- Reviewed inventory with file/path references and current commit.
-- Complete V1 deferred backlog with owner/dependency/status.
-- No code or database changes made in this phase.
+- Reviewed inventory with file/path references.
+- Approved V1 deferred backlog and responsibility split.
+- No application/database production changes.
 
-## Phase 1 — Requirements and university operating model
-
-**Purpose:** Specify what the final university system must actually do and who is authorized to do it.
+## Phase 1 — Approved standards and product requirements
 
 Work:
-- Confirm all supported non-college entities and the rollout order.
-- For every entity, identify accountable owner, purpose, users, forms, domains/questions, evidence catalogue, conditional rules, workflows, outputs, KPIs, and records.
-- Confirm role catalogue, scope boundaries, assignment lifecycle, segregation of duties, conflict-of-interest controls, and governance authority.
-- Confirm how the unit submits evidence, responds to findings, corrects nonconformities, and receives final reports.
-- Capture requirements for the college/faculty experience only after the project owner returns with the university's decision.
-- Confirm official standard edition, applicable clauses, licensed/approved source, and institutional checklist provenance.
-- Define measurable non-functional requirements with university IT.
+- Obtain the actual approved ISO 21001:2025 source or verified authorized clause/requirement extract.
+- Import the normative catalogue without substituting ISO 21001:2018 or working-draft content.
+- Separate standard clauses/requirements from university checklist items and unit applicability.
+- Confirm all in-scope non-college entities and their owners.
+- For each entity, specify users, workflows, domains/questions, evidence, conditional rules, reports, and KPIs.
+- Confirm the V2 application role/scope model.
+- Keep college/faculty UX explicitly undecided pending the project owner's consultation.
+- Define measurable application non-functional requirements for the project-controlled test environment.
 
 Exit evidence:
-- Signed-off V2 product requirements and acceptance criteria.
-- Entity-by-entity requirements catalogue and stakeholder/source traceability.
-- Approved V2 role/permission matrix.
-- Explicit list of university dependencies and owners.
-- College UX decision remains clearly open until received.
+- Catalogue import manifest, source hash, review report, and validation tests.
+- Entity-by-entity requirement catalogue with owner/source traceability.
+- V2 acceptance criteria and approved application role matrix.
+- College UI decision remains deferred.
 
-## Phase 2 — Architecture and data strategy
+**Entry blocker:** The repository/library review found no accessible approved 2025 source bytes. The indexed 2025 PDF is described as a 73-page scan with zero extractable text; the accessible/extractable Arabic standard is 2018 and is not an acceptable substitute.
 
-**Purpose:** Resolve high-impact architecture decisions before feature development.
+## Phase 2 — Application architecture and domain design
 
 Work:
-- Decide PostgreSQL 18+ vs alternative only after concurrency, integrity, availability, recovery, and hosting evaluation.
-- If PostgreSQL is approved, define complete relational schema, integrity constraints, migrations, deterministic JSON-to-relational migration, reconciliation, rollback, and restore.
-- Define evidence object storage and quarantine lifecycle.
-- Design entity catalogue versioning and immutable audit snapshots.
-- Define identity provider and security scanner adapters from real university contracts.
-- Define modular boundaries, API contracts, transaction ownership, background jobs, observability, and failure/degraded behavior.
-- Define backup/restore and RPO/RTO with university IT.
+- Define application modules, contracts, workflow/state models, entity-specific catalogue model, audit snapshots, evidence lifecycle, and authorization model.
+- Preserve the existing V1 storage implementation as the project-controlled baseline for now; test its documented semantics.
+- Do not implement PostgreSQL 18 conversion, production database migration, or university database platform adaptation.
+- Define explicit handover contracts for university-owned IAM/SSO, security scanning, database, and hosting.
+- Resolve AI/OCR boundaries and failure behavior.
 
 Exit evidence:
-- Approved ADRs and architecture diagrams.
-- Data dictionary, ERD, migration/rollback plan, and storage contract.
-- Threat model and trust-boundary review.
-- Architecture proof-of-concept and load/concurrency results for high-risk decisions.
+- Reviewed application architecture and data/domain model.
+- Threat model and trust boundaries.
+- Test plans covering all application workflows and entity differences.
+- University-owned responsibilities clearly separated from project delivery.
 
-## Phase 3 — Shared platform and governance foundations
-
-**Purpose:** Build the common platform without flattening entity differences.
+## Phase 3 — Shared application foundations
 
 Work:
-- Implement approved identity integration and secure session model.
-- Implement role/scope authorization and audit logging.
-- Implement organizational-unit registry and entity profile/capability registry.
-- Implement versioned question/evidence catalogues and audit snapshots.
-- Implement evidence ingest, quarantine, authoritative scan, versioning, hashes, retention and retrieval.
-- Implement workflow primitives, notifications, reporting infrastructure and operational monitoring.
+- Build/review common UI design system, localization, RTL/LTR, notifications, error handling, and API client.
+- Implement entity registry/profile contract and versioned question/evidence catalogues.
+- Implement application authorization and audit traceability.
+- Verify evidence validation/versioning/integrity/quarantine state behavior without pretending the university scanner is integrated.
+- Add exactly 15 synthetic test users in isolated test fixtures only.
 
 Exit evidence:
-- Backend integration tests and authorization matrix tests.
-- Migration and restore tests if relational DB adopted.
-- Evidence/security lifecycle tests.
-- No unapproved entity-specific catalogue or workflow in production.
+- Unit/integration/authorization tests.
+- Catalogue version and snapshot tests.
+- Evidence integrity, fail-closed, and history tests.
+- Production fixture guard proving synthetic identities cannot be seeded into Production.
 
-## Phase 4 — Entity-specific experiences and workflows
+## Phase 4 — Entity-specific application experiences
 
-**Purpose:** Deliver individual experiences for each approved non-college entity.
-
-Work for each entity:
-- Discovery and experience specification approved by its domain owner.
-- Unique information architecture, navigation and dashboard.
-- Own question/domain catalogue and evidence requirements.
-- Own forms, applicability logic, status model and unit-side workflow.
-- Own report layout, indicators, and guidance.
-- Reuse design primitives only where semantics are genuinely shared.
-- Complete bilingual, accessibility and responsive testing.
+For every supported non-college entity:
+- Approve its experience specification.
+- Design unique navigation and dashboard.
+- Integrate its own approved questions, evidence requirements, and applicability rules.
+- Implement its own forms, workflow, reports, and user guidance.
+- Reuse shared components only where the business semantics are actually common.
+- Do not implement a clone-and-rename page.
 
 Exit evidence per entity:
-- Domain-owner acceptance of questions/evidence/workflows.
-- Full browser E2E for happy paths, invalid inputs, permissions, errors and recovery.
-- No clone-and-rename UI.
-- Immutable audit snapshot and data-isolation checks.
+- Domain-owner source/requirements review.
+- UI, RTL/LTR, responsive, accessibility, and browser E2E tests.
+- Question/evidence catalogue correctness and version tests.
+- Full unit workflow and cross-unit authorization tests.
+- Entity-specific report/export tests.
 
-College/faculty work is gated by the separate university consultation decision; do not implement it prematurely.
+College/faculty experiences remain blocked until the owner supplies the consultation outcome.
 
-## Phase 5 — AI, OCR and advanced capabilities
-
-**Purpose:** Complete optional assistive capabilities only where the university need and operating environment justify them.
-
-Work:
-- Benchmark local inference on target university hardware.
-- Align model, concurrency, queue, timeout and circuit-breaker policies.
-- Keep AI optional and advisory-only.
-- If OCR is approved, implement on-premise Arabic/English OCR with page provenance, confidence and human verification.
-- Run evaluation on controlled development and held-out datasets.
-- Do not introduce production self-modification or autonomous governance.
-
-Exit evidence:
-- Offline/degraded mode remains functional.
-- Evidence grounding and citations pass adversarial tests.
-- No AI operation can mutate official records or transitions without human action.
-- OCR precision/recall and failure limitations documented if included.
-
-## Phase 6 — Full system verification and hardening
-
-**Purpose:** Demonstrate correctness and resilience across the complete final scope.
+## Phase 5 — AI/OCR and advanced application capabilities
 
 Work:
-- Run all backend, frontend, Python, integration, browser and persistence tests.
-- Run role, scope, cross-entity and cross-user adversarial authorization tests.
-- Run data integrity, transaction, race/concurrency and migration tests.
-- Run dependency, secret, static-analysis and penetration/security tests.
-- Run load, soak, upload, report-generation and performance tests using university-agreed workloads.
-- Test crash recovery, disk-full, scanner outage, AI outage, backup, restore and rollback.
-- Fix and retest all Critical/High findings and all mandatory acceptance failures.
+- Keep AI optional, isolated, and advisory-only.
+- Benchmark the model/runtime used by the project in its controlled environment.
+- Align timeouts, bounded concurrency, circuit breaker, and degraded mode.
+- Decide whether OCR is truly needed; if approved, implement and evaluate with human verification.
+- Do not introduce production self-modifying agents or autonomous governance.
 
 Exit evidence:
-- Zero open Critical/High defects.
+- Offline/degraded mode tests.
+- Grounding/citation adversarial tests.
+- No AI mutation of formal records or audit state.
+- OCR evaluation report if OCR is included.
+
+## Phase 6 — Full application verification and hardening
+
+Work:
+- Run all backend, frontend, AI, integration, browser, persistence, and catalogue tests.
+- Run role/scope, cross-entity, and cross-user adversarial tests.
+- Test transactions/concurrency supported by the current project storage implementation.
+- Run security/static/dependency analysis.
+- Run load, soak, upload, and report-generation tests against agreed project-controlled targets.
+- Test crash recovery, disk-full, service restarts, AI outage, and storage backup/restore in isolated environments.
+- Fix all known Critical/High defects and mandatory acceptance failures.
+
+Exit evidence:
+- Zero open Critical/High application defects.
 - Zero failed mandatory release tests.
-- Complete test report with all skips explained and approved.
-- Security and performance reports.
-- Verified backup/restore and rollback evidence.
+- All skips explained and approved.
+- Security, performance, accessibility, catalogue, persistence, and recovery reports.
 
-## Phase 7 — Production-equivalent rehearsal
-
-**Purpose:** Prove the exact release artifact can be deployed and recovered before touching university production.
+## Phase 7 — Production-equivalent release rehearsal
 
 Work:
-- Build from a clean release commit in CI.
-- Deploy the exact immutable artifacts to production-equivalent staging.
-- Exercise configuration/secrets injection, identity, scanner, database, file storage, proxy/TLS, monitoring and logging.
-- Rehearse migrations, service restart, rollback and full restore.
-- Run full operational E2E using designated synthetic staging users/data.
+- Build from a clean reviewed release commit.
+- Test the exact release artifacts with production-like configuration in a project-controlled environment.
+- Verify required environment variables, startup/readiness fail-closed behavior, proxy/TLS behavior where locally reproducible, and service dependency handling.
+- Test university-managed IAM/scanner/database dependencies only through clearly labelled contract stubs/mocks. Do not claim live integration.
+- Rehearse application package upgrade/rollback against disposable project test stores, not university production.
 
 Exit evidence:
-- Reproducible build and artifact hashes.
-- Deployment, rollback and restore reports.
-- All staging acceptance gates passed.
-- Signed staging go/no-go review.
+- Reproducible artifact hashes.
+- Full test and security reports.
+- Release rehearsal and rollback report.
+- Clear list of university-owned actions required after handover.
 
-## Phase 8 — University production deployment and live verification
+## Phase 8 — Final handover
 
-**Purpose:** Test real production operations only with university authorization and controlled scope.
+Project-team deliverables:
+- Reviewed source release and artifact manifest.
+- Tested application package.
+- Full functional/security/performance/accessibility/regression test evidence.
+- ISO catalogue source/approval/import manifest and validation report.
+- Entity-specific UX/catalogue/workflow documentation.
+- Accurate configuration and integration-boundary documentation.
+- Known limitations and university-owned responsibility register.
 
-Entry conditions:
-- University infrastructure and support owner are ready.
-- Approved data, identity, scanner, standard catalogues, roles and authorization documents are supplied.
-- Exact release has passed all prior gates.
-- A formal change window and rollback plan are approved.
+University-owned post-handover work:
+- Configure IAM/SSO.
+- Configure the university security-scanning service.
+- Choose/adapt the production database platform and perform production data/schema work.
+- Deploy and operate the application on its production host.
+- Perform live production smoke/operational checks and approve go-live.
 
-Work:
-- Deploy the exact signed artifacts.
-- Execute safe non-destructive production smoke checks.
-- Verify TLS/proxy, identity, authorization, database/storage readiness, scanner connectivity, monitoring, alerts, backup schedules and capacity.
-- Conduct any production write checks only in a university-approved isolated production verification scope with explicit retention/cleanup policy; never add synthetic users or fake audit evidence to official data.
-- Obtain unit and central Quality stakeholder acceptance.
+The project team must not claim to have performed these university-owned tasks.
 
-Exit evidence:
-- Actual production deployment report with commit/artifact identity.
-- Live health/security/integration verification.
-- Approved UAT and go-live authorization.
-- Operational ownership, support and incident runbooks confirmed.
+## Current immediate inputs
 
-## Phase 9 — Final handover and release closure
-
-**Purpose:** Deliver a maintainable university-operated system.
-
-Required items:
-- Source repository and protected release tag.
-- Complete build/test/security/performance evidence bundle.
-- Database and evidence-storage runbooks.
-- Operator/admin/user guides in Arabic and English as agreed.
-- Backup/restore, disaster recovery, monitoring, and incident procedures.
-- Configuration inventory without secrets.
-- Known limitations and risk register.
-- Formal university acceptance and ownership handover.
-
-## Current immediate blockers / inputs
-
-1. University-approved inventory of supported non-college entities and unit owners.
-2. University identity-provider integration contract.
-3. University malware scanner/security service contract.
-4. Official approved checklist/question/evidence sources per entity.
-5. Confirmation of ISO standard editions and normative catalogue.
-6. Hosting/database/storage topology and operational ownership.
-7. University workload and recovery objectives.
-8. College/faculty UI decision after project-owner consultation.
-
-## What we do next
-
-Continue forensic inventory and requirements traceability on `v2/planning`. Do not begin schema migrations, production changes, or broad implementation until the high-impact decisions are closed and the requirements baseline is approved.
+1. Actual approved ISO 21001:2025 PDF or an authorized official text export.
+2. Official questions/evidence sources for each supported non-college entity.
+3. The approved list of non-college organizational units and their owners.
+4. V2 role/permission decisions.
+5. Project-owner decision on college UX after university consultation.
+6. Confirmation whether scanned-document OCR is required in the application.
