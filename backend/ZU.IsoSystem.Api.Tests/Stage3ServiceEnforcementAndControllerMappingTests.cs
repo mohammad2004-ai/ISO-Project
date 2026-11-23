@@ -1294,7 +1294,7 @@ namespace ZU.IsoSystem.Api.Tests
         }
 
         [Fact]
-        public async Task Stage3_1_RecommendationOnlyLegacyUnboundAudit_ResolvesReadOnly_InMultiCatalogueStore()
+        public async Task Stage3_2_RecommendationOnlyLegacyAudit_InMultiCatalogueStore_RequiresManualReview()
         {
             var root = CreateTempRoot();
             DualCatalogSeed seed;
@@ -1314,7 +1314,67 @@ namespace ZU.IsoSystem.Api.Tests
                     Id = Guid.NewGuid(),
                     AuditId = auditId,
                     ChecklistQuestionId = seed.V1QuestionId,
-                    RecommendationAr = "توصية مرتبطة بسؤال من V1",
+                    RecommendationAr = "توصية مرتبطة بسؤال من V1 دون مصدر استرداد معتمد",
+                    Provenance = "ChecklistLinked",
+                    IsActive = true,
+                    CreatedByUserId = seed.QmId,
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+                await db.SaveChangesAsync();
+            }
+
+            using (var freshSp = BuildProvider(root))
+            using (var scope = freshSp.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var svc = new InstitutionalChecklistService(db);
+
+                var res1 = await svc.EvaluateAuditChecklistResolutionAsync(auditId);
+                var res2 = await svc.EvaluateAuditChecklistResolutionAsync(auditId);
+                Assert.Equal(AuditChecklistResolutionOutcome.MANUAL_REVIEW_REQUIRED, res1.Outcome);
+                Assert.Equal(AuditChecklistResolutionOutcome.MANUAL_REVIEW_REQUIRED, res2.Outcome);
+                Assert.Equal("LEGACY_AUDIT_UNBOUND_IN_MULTI_CATALOGUE_STORE", res1.ErrorCode);
+                Assert.Null(res1.Checklist);
+
+                var wsEx = await Assert.ThrowsAsync<TransitionValidationException>(() =>
+                    svc.GetAuditChecklistWorkspaceAsync(auditId));
+                Assert.Equal("LEGACY_AUDIT_UNBOUND_IN_MULTI_CATALOGUE_STORE", wsEx.ErrorCode);
+
+                Assert.Null((await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId)).InstitutionalChecklistId);
+            }
+        }
+
+        [Fact]
+        public async Task Stage3_2_AuthoritativeAssessmentPlusMatchingRecommendation_ResolvesAndReadsCleanly()
+        {
+            var root = CreateTempRoot();
+            DualCatalogSeed seed;
+            Guid auditId;
+
+            using (var sp = BuildProvider(root))
+            {
+                seed = await SeedDualCatalogScenarioAsync(sp, v1Active: false, v2Active: true, includeV2: true);
+                using var scope = sp.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+
+                var a = CreateReadyAudit(seed.UnitId, seed.StdId, null, seed.QmId);
+                auditId = a.Id;
+                db.Audits.Add(a);
+                db.AuditChecklistAssessments.Add(new AuditChecklistAssessment
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = auditId,
+                    ChecklistId = seed.V1ChecklistId,
+                    ChecklistVersion = "1.0",
+                    QuestionId = seed.V1QuestionId,
+                    AssessmentStatus = "مطابق"
+                });
+                db.OfficialAuditReportRecommendations.Add(new OfficialAuditReportRecommendation
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = auditId,
+                    ChecklistQuestionId = seed.V1QuestionId,
+                    RecommendationAr = "توصية متوافقة مع التقييم المرجعي V1",
                     Provenance = "ChecklistLinked",
                     IsActive = true,
                     CreatedByUserId = seed.QmId,
@@ -1333,10 +1393,61 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal(AuditChecklistResolutionOutcome.RESOLVABLE_FROM_ARTIFACTS, res.Outcome);
                 Assert.Equal(seed.V1ChecklistId, res.Checklist!.Id);
 
-                var ws = await svc.GetAuditChecklistWorkspaceAsync(auditId);
-                Assert.Equal(seed.V1ChecklistId, ws.ChecklistId);
+                var recs = await svc.GetReportRecommendationsAsync(auditId);
+                var rec = Assert.Single(recs);
+                Assert.Equal("توصية متوافقة مع التقييم المرجعي V1", rec.RecommendationAr);
                 Assert.Null((await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId)).InstitutionalChecklistId);
             }
+        }
+
+        [Fact]
+        public async Task Stage3_2_AuthoritativeBindingPlusForeignRecommendation_FailsWithConflict()
+        {
+            await using var db = new InMemoryIsoDbContext();
+            var svc = new InstitutionalChecklistService(db);
+            var unitId = Guid.NewGuid();
+            var chk1Id = Guid.NewGuid();
+            var dom1Id = Guid.NewGuid();
+            var q1Id = Guid.NewGuid();
+            var chk2Id = Guid.NewGuid();
+            var dom2Id = Guid.NewGuid();
+            var q2Id = Guid.NewGuid();
+            var auditId = Guid.NewGuid();
+            var recId = Guid.NewGuid();
+
+            db.Store.OrganizationalUnits.Add(new OrganizationalUnit { Id = unitId, Code = "HEALTH_CENTER", NameAr = "م", NameEn = "HC", IsActive = true });
+            db.Store.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = chk1Id, ChecklistCode = "C1", Version = "1.0", Status = "Approved", IsActive = false });
+            db.Store.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = chk2Id, ChecklistCode = "C2", Version = "2.0", Status = "Approved", IsActive = true });
+            db.Store.InstitutionalAuditDomains.Add(new InstitutionalAuditDomain { Id = dom1Id, ChecklistId = chk1Id, DomainCode = "D1", DomainScope = "Shared" });
+            db.Store.InstitutionalAuditDomains.Add(new InstitutionalAuditDomain { Id = dom2Id, ChecklistId = chk2Id, DomainCode = "D2", DomainScope = "Shared" });
+            db.Store.InstitutionalChecklistQuestions.Add(new InstitutionalChecklistQuestion { Id = q1Id, DomainId = dom1Id, QuestionCode = "Q1" });
+            db.Store.InstitutionalChecklistQuestions.Add(new InstitutionalChecklistQuestion { Id = q2Id, DomainId = dom2Id, QuestionCode = "Q2" });
+            db.Store.Audits.Add(new Audit { Id = auditId, OrganizationalUnitId = unitId, InstitutionalChecklistId = null, CurrentStatus = "Ready" });
+            db.Store.AuditChecklistAssessments.Add(new AuditChecklistAssessment { Id = Guid.NewGuid(), AuditId = auditId, ChecklistId = chk1Id, ChecklistVersion = "1.0", QuestionId = q1Id, AssessmentStatus = "مطابق" });
+            db.Store.OfficialAuditReportRecommendations.Add(new OfficialAuditReportRecommendation
+            {
+                Id = recId,
+                AuditId = auditId,
+                ChecklistQuestionId = q2Id,
+                RecommendationAr = "توصية مخالفة من V2",
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            db.Store.FixupNavigations();
+
+            var res = await svc.EvaluateAuditChecklistResolutionAsync(auditId);
+            Assert.Equal(AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES, res.Outcome);
+            Assert.Equal("CHECKLIST_BINDING_CONFLICT", res.ErrorCode);
+
+            var wsEx = await Assert.ThrowsAsync<TransitionValidationException>(() => svc.GetAuditChecklistWorkspaceAsync(auditId));
+            Assert.Equal("CHECKLIST_BINDING_CONFLICT", wsEx.ErrorCode);
+
+            var recEx = await Assert.ThrowsAsync<TransitionValidationException>(() => svc.GetReportRecommendationsAsync(auditId));
+            Assert.Equal("CHECKLIST_BINDING_CONFLICT", recEx.ErrorCode);
+
+            var persistedRec = db.Store.OfficialAuditReportRecommendations.Single(r => r.Id == recId);
+            Assert.True(persistedRec.IsActive);
+            Assert.Equal(q2Id, persistedRec.ChecklistQuestionId);
         }
 
         public void Dispose()
