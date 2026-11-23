@@ -140,6 +140,30 @@ namespace ZU.IsoSystem.Api.Tests
             await File.WriteAllTextAsync(path, JsonSerializer.Serialize(env, JsonEntitySerializer.SerializerOptions));
         }
 
+        private static async Task MutateAuthorizationGateOnDiskAsync(string root, Guid auditId, Action<AuditAuthorizationGate> mutate)
+        {
+            var path = Path.Combine(root, "state", JsonCollectionNames.GetCollectionFileName(JsonCollectionNames.AuditAuthorizationGates));
+            var json = await File.ReadAllTextAsync(path);
+            using var doc = JsonDocument.Parse(json);
+            var gates = JsonSerializer.Deserialize<List<AuditAuthorizationGate>>(
+                doc.RootElement.GetProperty("records").GetRawText(),
+                JsonEntitySerializer.SerializerOptions)!;
+            var target = gates.Single(g => g.AuditId == auditId);
+            mutate(target);
+
+            var recBytes = JsonSerializer.SerializeToUtf8Bytes(gates, JsonEntitySerializer.SerializerOptions);
+            var env = new
+            {
+                schemaVersion = "1.0.0",
+                collectionName = JsonCollectionNames.AuditAuthorizationGates,
+                updatedAtUtc = DateTime.UtcNow,
+                recordCount = gates.Count,
+                recordsSha256 = JsonEntitySerializer.ComputeSha256Hex(recBytes),
+                records = gates
+            };
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(env, JsonEntitySerializer.SerializerOptions));
+        }
+
         private async Task<(Guid qmId, Guid unitId, Guid stdId, Guid chkId, Guid auditId)> SeedAndFinalizeRealAuditAsync(string root)
         {
             Guid qmId = Guid.NewGuid();
@@ -942,13 +966,18 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal(gate.DocumentTitle, persistedBefore.AuthorizationDocTitleSnapshot);
                 Assert.Equal(gate.SourceDocumentId, persistedBefore.AuthorizationSourceDocIdSnapshot);
 
-                var liveAudit = await db.Audits.SingleAsync(a => a.Id == auditId);
-                liveAudit.CurrentStatus = "Closed";
+                var liveAudit = await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId);
                 beforeAuditChkId = liveAudit.InstitutionalChecklistId;
-                var liveGate = await db.AuditAuthorizationGates.AsNoTracking().SingleAsync(g => g.AuditId == auditId);
-                beforeGateStatus = liveGate.AuthorizationStatus;
-                await db.SaveChangesAsync();
             }
+
+            await MutateAuthorizationGateOnDiskAsync(root, auditId, liveGate =>
+            {
+                liveGate.ProgrammeReferenceCode = "MUTATED-REF-999";
+                liveGate.IssuingAuthority = "Mutated Authority";
+                liveGate.DocumentTitle = "Mutated Title";
+                liveGate.SourceDocumentId = "DOC-MUTATED-999";
+            });
+            beforeGateStatus = gate.AuthorizationStatus;
 
             // Fresh service provider verifies Build, Preview(null), PDF, and DOCX all succeed from frozen snapshot
             using (var sp2 = BuildProvider(root))
@@ -972,18 +1001,68 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal(gate.IssuingAuthority, built.Section1GeneralInfo.AuthorizationIssuingAuthority);
                 Assert.Equal(gate.DocumentTitle, built.Section1GeneralInfo.AuthorizationDocumentTitle);
                 Assert.Equal(gate.SourceDocumentId, built.Section1GeneralInfo.AuthorizationSourceDocumentId);
+                Assert.Equal(gate.AuthorizationStatus, preview.Section1GeneralInfo.AuthorizationGateStatus);
+                Assert.Equal(gate.ProgrammeReferenceCode, preview.Section1GeneralInfo.AuthorizationProgrammeRef);
+                Assert.Equal(gate.CycleLabel, preview.Section1GeneralInfo.AuthorizationCycleLabel);
+                Assert.Equal(gate.ProvenanceStatus, preview.Section1GeneralInfo.AuthorizationProvenanceStatus);
+                Assert.Equal(gate.IssuingAuthority, preview.Section1GeneralInfo.AuthorizationIssuingAuthority);
+                Assert.Equal(gate.DocumentTitle, preview.Section1GeneralInfo.AuthorizationDocumentTitle);
+                Assert.Equal(gate.SourceDocumentId, preview.Section1GeneralInfo.AuthorizationSourceDocumentId);
                 Assert.Equal(AuditReportService.ComputeCanonicalContentSha256(built, qmId), persisted.ContentSha256);
                 Assert.Equal(built.ReportNumber, preview.ReportNumber);
                 Assert.NotEmpty(pdf.Content);
                 Assert.NotEmpty(docx.Content);
 
-                // Read-only invariant: report, snapshot, audit binding, and gate remain untouched
+                // Read-only invariant: report, snapshot, audit binding, and mutated live gate remain untouched by reads
                 var afterReport = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
                 var afterAudit = await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId);
                 var afterGate = await db.AuditAuthorizationGates.AsNoTracking().SingleAsync(g => g.AuditId == auditId);
                 Assert.Equal(beforeSnapshotJson, afterReport.SnapshotPayloadJson);
                 Assert.Equal(beforeAuditChkId, afterAudit.InstitutionalChecklistId);
                 Assert.Equal(beforeGateStatus, afterGate.AuthorizationStatus);
+                Assert.Equal("MUTATED-REF-999", afterGate.ProgrammeReferenceCode);
+            }
+
+            // Also verify AuthorizationStatus mutation on live gate (including StatusPending) does not affect snapshot-only reads
+            using (var spRead = BuildProvider(root))
+            using (var scope = spRead.CreateScope())
+            {
+                var jsonDb = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                using var memDb = new InMemoryIsoDbContext();
+                memDb.Users.Add(await jsonDb.Users.AsNoTracking().SingleAsync(u => u.Id == qmId));
+                memDb.UserRoleAssignments.Add(new UserRoleAssignment { Id = Guid.NewGuid(), UserId = qmId, RoleName = "ROLE_QUALITY_MANAGER" });
+                memDb.OrganizationalUnits.Add(await jsonDb.OrganizationalUnits.AsNoTracking().SingleAsync(u => u.Id == unitId));
+                memDb.IsoStandards.Add(await jsonDb.IsoStandards.AsNoTracking().SingleAsync(s => s.Id == stdId));
+                memDb.Audits.Add(await jsonDb.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId));
+                memDb.OfficialAuditReports.Add(await jsonDb.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId));
+                var memGate = await jsonDb.AuditAuthorizationGates.AsNoTracking().SingleAsync(g => g.AuditId == auditId);
+                memGate.AuthorizationStatus = AuditAuthorizationGatePolicy.StatusPending;
+                memGate.ProgrammeReferenceCode = "MEM-MUTATED-REF";
+                memGate.CycleLabel = "2099/2100";
+                memGate.ProvenanceStatus = AuditAuthorizationGatePolicy.ProvenanceUnverified;
+                memGate.IssuingAuthority = "Mem Mutated Authority";
+                memGate.DocumentTitle = "Mem Mutated Title";
+                memGate.SourceDocumentId = "MEM-DOC-MUTATED";
+                memDb.AuditAuthorizationGates.Add(memGate);
+                await memDb.SaveChangesAsync();
+
+                var memSvc = CreateInMemoryReportService(memDb);
+                var memBuilt = await memSvc.BuildOfficialReportAsync(auditId, qmId);
+                var memPreview = await memSvc.PreviewOfficialReportAsync(auditId, null, qmId);
+                var memPdf = await memSvc.ExportOfficialReportAsync(auditId, "pdf", ReportExportLanguage.Ar, qmId);
+                var memDocx = await memSvc.ExportOfficialReportAsync(auditId, "docx", ReportExportLanguage.En, qmId);
+                Assert.Equal(gate.AuthorizationStatus, memBuilt.Section1GeneralInfo.AuthorizationGateStatus);
+                Assert.Equal(gate.ProgrammeReferenceCode, memBuilt.Section1GeneralInfo.AuthorizationProgrammeRef);
+                Assert.Equal(gate.CycleLabel, memBuilt.Section1GeneralInfo.AuthorizationCycleLabel);
+                Assert.Equal(gate.ProvenanceStatus, memBuilt.Section1GeneralInfo.AuthorizationProvenanceStatus);
+                Assert.Equal(gate.IssuingAuthority, memBuilt.Section1GeneralInfo.AuthorizationIssuingAuthority);
+                Assert.Equal(gate.DocumentTitle, memBuilt.Section1GeneralInfo.AuthorizationDocumentTitle);
+                Assert.Equal(gate.SourceDocumentId, memBuilt.Section1GeneralInfo.AuthorizationSourceDocumentId);
+                Assert.Equal(gate.AuthorizationStatus, memPreview.Section1GeneralInfo.AuthorizationGateStatus);
+                Assert.Equal(gate.CycleLabel, memPreview.Section1GeneralInfo.AuthorizationCycleLabel);
+                Assert.Equal(gate.ProvenanceStatus, memPreview.Section1GeneralInfo.AuthorizationProvenanceStatus);
+                Assert.NotEmpty(memPdf.Content);
+                Assert.NotEmpty(memDocx.Content);
             }
         }
     }

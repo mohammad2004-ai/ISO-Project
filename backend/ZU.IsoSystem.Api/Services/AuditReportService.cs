@@ -141,6 +141,8 @@ namespace ZU.IsoSystem.Api.Services
                     !string.Equals(app.AuthorizationDocumentTitle, verifiedGate.DocumentTitle, StringComparison.Ordinal) ||
                     !string.Equals(app.AuthorizationSourceDocumentId, verifiedGate.SourceDocumentId, StringComparison.Ordinal) ||
                     !string.Equals(app.AuthorizationSourceDocumentSha256, verifiedGate.SourceDocumentSha256, StringComparison.Ordinal) ||
+                    !string.Equals(app.HistoricalReferenceCode, verifiedGate.HistoricalReferenceCode, StringComparison.Ordinal) ||
+                    !AreNullableUtcTimestampsEqual(app.AuthorizationIssueDate, verifiedGate.IssueDate) ||
                     !AreNullableUtcTimestampsEqual(app.AuthorizationAttestedAtUtc, verifiedGate.AttestedAtUtc))
                 {
                     throw new TransitionValidationException(
