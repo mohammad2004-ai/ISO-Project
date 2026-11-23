@@ -678,5 +678,160 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Null((await db.Audits.AsNoTracking().SingleAsync(a => a.Id == a2Id)).InstitutionalChecklistId);
             }
         }
+
+        // Scenario 26 (Stage 5.1): Context-owned transaction durable persistence across disposed & reopened FileSystemJsonStore
+        [Fact]
+        public async Task Scenario_26_DurablePersistenceAcrossReopenedStore_PreservesUnrelatedCollectionsAndSnapshots()
+        {
+            var root = CreateTempRoot();
+            Guid qmId, chkId, unitId, stdId, aArtifactId, aSoleId, aFinalizedId;
+            DateTime startDate = new(2026, 1, 10, 0, 0, 0, DateTimeKind.Utc);
+            DateTime endDate = new(2026, 1, 20, 0, 0, 0, DateTimeKind.Utc);
+            string finalizedSnapJson;
+            string finalizedSha;
+
+            using (var sp1 = BuildProvider(root))
+            {
+                await sp1.GetRequiredService<IJsonStore>().EnsureInitializedAsync();
+                using var scope = sp1.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var seeded = SeedBaseCatalog(db, "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK", "1.0", includeChecklist: true);
+                unitId = seeded.unitId;
+                stdId = seeded.stdId;
+                qmId = seeded.qmId;
+                chkId = seeded.chkId;
+
+                aArtifactId = Guid.NewGuid();
+                aSoleId = Guid.NewGuid();
+                aFinalizedId = Guid.NewGuid();
+
+                db.Audits.AddRange(
+                    new Audit { Id = aArtifactId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = null, CurrentStatus = "Draft", StartDate = startDate, EndDate = endDate },
+                    new Audit { Id = aSoleId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = null, CurrentStatus = "Draft", StartDate = startDate, EndDate = endDate },
+                    new Audit { Id = aFinalizedId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = startDate, EndDate = endDate });
+                db.AuditChecklistAssessments.Add(new AuditChecklistAssessment
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = aArtifactId,
+                    ChecklistId = chkId,
+                    ChecklistVersion = "1.0",
+                    QuestionId = seeded.qId,
+                    AssessmentStatus = "مطابق"
+                });
+
+                finalizedSnapJson = BuildFinalizedSnapshotWithAppendix(aFinalizedId, chkId, "1.0");
+                finalizedSha = new string('a', 64);
+                db.AuditAuthorizationGates.Add(new AuditAuthorizationGate
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = aFinalizedId,
+                    AuthorizationStatus = AuditAuthorizationGatePolicy.StatusAuthorized,
+                    ProvenanceStatus = AuditAuthorizationGatePolicy.ProvenanceQmAttestedWithSupportingDocument,
+                    CycleLabel = "2026/2027",
+                    ApplicableUnitCode = "HEALTH_CENTER",
+                    ProgrammeReferenceCode = "TOP-2026-S5",
+                    HistoricalReferenceCode = "TOP-0365",
+                    AuthorizedByUserId = qmId,
+                    AuthorizedAtUtc = new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc),
+                    IssuingAuthority = "Presidency",
+                    DocumentTitle = "Decree",
+                    IssueDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    SourceDocumentId = "DOC-S5",
+                    SourceDocumentSha256 = new string('f', 64),
+                    AttestedByUserId = qmId,
+                    AttestedAtUtc = new DateTime(2026, 1, 6, 0, 0, 0, DateTimeKind.Utc),
+                    AttestationStatement = "Verified",
+                    RevisionNumber = 1,
+                    UpdatedAtUtc = new DateTime(2026, 1, 6, 0, 0, 0, DateTimeKind.Utc)
+                });
+                db.InstitutionalCycleConfigs.Add(new InstitutionalCycleConfig
+                {
+                    ConfigKey = "ACTIVE_ACADEMIC_CYCLE",
+                    ConfigValue = "2026/2027",
+                    IsActive = true
+                });
+                db.OfficialAuditReports.Add(new OfficialAuditReport
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = aFinalizedId,
+                    ReportNumber = "ZU-HC-2026-S5",
+                    ReportStatus = "Finalized",
+                    ChecklistId = chkId,
+                    ChecklistVersion = "1.0",
+                    FinalizedByUserId = qmId,
+                    FinalizedAtUtc = new DateTime(2026, 1, 15, 0, 0, 0, DateTimeKind.Utc),
+                    ContentSha256 = finalizedSha,
+                    SnapshotPayloadJson = finalizedSnapJson
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var beforeBytes = CaptureStoreStateBytes(root);
+            string fingerprint;
+            using (var spExec = BuildProvider(root))
+            using (var scope = spExec.CreateScope())
+            {
+                var svc = scope.ServiceProvider.GetRequiredService<ILegacyAuditChecklistBackfillService>();
+                var dry = await svc.RunDryRunAsync();
+                Assert.Equal(3, dry.TotalAudits);
+                Assert.Equal(1, dry.AlreadyBound);
+                Assert.Equal(1, dry.ResolvableFromArtifacts);
+                Assert.Equal(1, dry.ResolvableBySoleV1Rule);
+                fingerprint = dry.DryRunFingerprint;
+
+                var exec = await svc.ExecuteApprovedBackfillAsync(new AuditChecklistBackfillApprovalRequest
+                {
+                    ExplicitlyApproved = true,
+                    ExpectedDryRunFingerprint = fingerprint,
+                    ApprovingUserId = qmId,
+                    ApprovalJustification = "Stage 5.1 durable persistence verification"
+                });
+
+                Assert.True(exec.Executed);
+                Assert.True(exec.PostCommitIntegrityPassed);
+                Assert.Equal(new[] { aArtifactId, aSoleId }.OrderBy(x => x), exec.BoundAuditIds);
+            }
+
+            var afterBytes = CaptureStoreStateBytes(root);
+            Assert.False(beforeBytes["state/audits.json"].AsSpan().SequenceEqual(afterBytes["state/audits.json"]));
+            Assert.Equal(beforeBytes["state/official_audit_reports.json"], afterBytes["state/official_audit_reports.json"]);
+            Assert.Equal(beforeBytes["state/audit_checklist_assessments.json"], afterBytes["state/audit_checklist_assessments.json"]);
+            Assert.Equal(beforeBytes["state/institutional_checklists.json"], afterBytes["state/institutional_checklists.json"]);
+
+            // Dispose original provider/store and reopen completely new provider & FileSystemJsonStore
+            using (var spReopened = BuildProvider(root))
+            {
+                var store2 = spReopened.GetRequiredService<IJsonStore>();
+                await store2.EnsureInitializedAsync();
+                Assert.Equal("Verified", store2.Manifest.IntegrityVerificationStatus);
+
+                using var scope2 = spReopened.CreateScope();
+                var svc2 = scope2.ServiceProvider.GetRequiredService<ILegacyAuditChecklistBackfillService>();
+                var dryReopened = await svc2.RunDryRunAsync();
+                Assert.Equal(3, dryReopened.TotalAudits);
+                Assert.Equal(3, dryReopened.AlreadyBound);
+                Assert.Equal(0, dryReopened.ResolvableFromArtifacts);
+                Assert.Equal(0, dryReopened.ResolvableBySoleV1Rule);
+
+                var db2 = scope2.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var persistedAudits = await db2.Audits.AsNoTracking().ToDictionaryAsync(a => a.Id);
+                Assert.Equal(chkId, persistedAudits[aArtifactId].InstitutionalChecklistId);
+                Assert.Equal(chkId, persistedAudits[aSoleId].InstitutionalChecklistId);
+                Assert.Equal(chkId, persistedAudits[aFinalizedId].InstitutionalChecklistId);
+
+                foreach (var id in new[] { aArtifactId, aSoleId })
+                {
+                    Assert.Equal("Draft", persistedAudits[id].CurrentStatus);
+                    Assert.Equal(unitId, persistedAudits[id].OrganizationalUnitId);
+                    Assert.Equal(stdId, persistedAudits[id].IsoStandardId);
+                    Assert.Equal(startDate, persistedAudits[id].StartDate);
+                    Assert.Equal(endDate, persistedAudits[id].EndDate);
+                }
+
+                var persistedReport = await db2.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == aFinalizedId);
+                Assert.Equal(finalizedSnapJson, persistedReport.SnapshotPayloadJson);
+                Assert.Equal(finalizedSha, persistedReport.ContentSha256);
+            }
+        }
     }
 }
