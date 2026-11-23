@@ -106,6 +106,7 @@ builder.Services.AddHttpClient<IAiAnalysisClient, AiAnalysisClient>((sp, client)
 builder.Services.AddScoped<IAiAdvisoryService, AiAdvisoryService>();
 builder.Services.AddScoped<IAuditReportService, AuditReportService>();
 builder.Services.AddScoped<IInstitutionalChecklistService, InstitutionalChecklistService>();
+builder.Services.AddScoped<ZU.IsoSystem.Api.Services.Compliance.ILegacyAuditChecklistBackfillService, ZU.IsoSystem.Api.Services.Compliance.LegacyAuditChecklistBackfillService>();
 builder.Services.AddScoped<IResourceAuthorizationService, ResourceAuthorizationService>();
 builder.Services.AddScoped<ISubmissionService, SubmissionService>();
 builder.Services.AddScoped<IHealthCenterRepService, HealthCenterRepService>();
