@@ -1681,18 +1681,7 @@ namespace ZU.IsoSystem.Api.Services
                     "التقدير المؤسسي في سجل التقرير المعتمد لا يطابق اللقطة المحفوظة.");
             }
 
-            if ((persistedReport.AuthorizationStatusSnapshot != null &&
-                 !string.Equals(frozen.Section1GeneralInfo.AuthorizationGateStatus, persistedReport.AuthorizationStatusSnapshot, StringComparison.Ordinal)) ||
-                (persistedReport.AuthorizationRefSnapshot != null &&
-                 !string.Equals(frozen.Section1GeneralInfo.AuthorizationProgrammeRef, persistedReport.AuthorizationRefSnapshot, StringComparison.Ordinal)) ||
-                (persistedReport.EntityRepresentativeSignOffName != null &&
-                 frozen.Section10Approvals.Signatures.Count > 2 &&
-                 !string.Equals(frozen.Section10Approvals.Signatures[2].NameAr, persistedReport.EntityRepresentativeSignOffName, StringComparison.Ordinal)))
-            {
-                throw new TransitionValidationException(
-                    "FINALIZED_REPORT_METADATA_MISMATCH",
-                    "بيانات الاعتماد أو ممثل الجهة في سجل التقرير المعتمد لا تطابق اللقطة المحفوظة.");
-            }
+            ValidateAuthorizationAndRepresentativeMetadata(persistedReport, frozen);
 
             if (persistedReport.ChecklistId.HasValue)
             {
@@ -1714,6 +1703,70 @@ namespace ZU.IsoSystem.Api.Services
             }
 
             return frozen;
+        }
+
+        private static void ValidateAuthorizationAndRepresentativeMetadata(
+            OfficialAuditReport persistedReport,
+            OfficialAuditReportDto frozen)
+        {
+            var s1 = frozen.Section1GeneralInfo;
+            if (!string.Equals(s1.AuthorizationGateStatus, persistedReport.AuthorizationStatusSnapshot, StringComparison.Ordinal) ||
+                !string.Equals(s1.AuthorizationProgrammeRef, persistedReport.AuthorizationRefSnapshot, StringComparison.Ordinal) ||
+                !string.Equals(s1.AuthorizationCycleLabel, persistedReport.AuthorizationCycleSnapshot, StringComparison.Ordinal) ||
+                !string.Equals(s1.AuthorizationProvenanceStatus, persistedReport.AuthorizationProvenanceSnapshot, StringComparison.Ordinal) ||
+                !string.Equals(s1.AuthorizationIssuingAuthority, persistedReport.AuthorizationIssuingAuthoritySnapshot, StringComparison.Ordinal) ||
+                !string.Equals(s1.AuthorizationDocumentTitle, persistedReport.AuthorizationDocTitleSnapshot, StringComparison.Ordinal) ||
+                !string.Equals(s1.AuthorizationSourceDocumentId, persistedReport.AuthorizationSourceDocIdSnapshot, StringComparison.Ordinal))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "بيانات بوابة التفويض في القسم الأول لا تطابق سجل التقرير الرسمي المعتمد.");
+            }
+
+            if (frozen.ChecklistAppendix != null)
+            {
+                var app = frozen.ChecklistAppendix;
+                if (!string.Equals(app.AuthorizationGateStatus, persistedReport.AuthorizationStatusSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationProgrammeRef, persistedReport.AuthorizationRefSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationCycleLabel, persistedReport.AuthorizationCycleSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationUnitCode, persistedReport.AuthorizationUnitSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationProvenanceStatus, persistedReport.AuthorizationProvenanceSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationIssuingAuthority, persistedReport.AuthorizationIssuingAuthoritySnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationDocumentTitle, persistedReport.AuthorizationDocTitleSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationSourceDocumentId, persistedReport.AuthorizationSourceDocIdSnapshot, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationSourceDocumentSha256, persistedReport.AuthorizationSourceSha256Snapshot, StringComparison.Ordinal) ||
+                    !AreNullableUtcTimestampsEqual(app.AuthorizationAttestedAtUtc, persistedReport.AuthorizationAttestedAtSnapshot) ||
+                    !string.Equals(s1.AuthorizationGateStatus, app.AuthorizationGateStatus, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationProgrammeRef, app.AuthorizationProgrammeRef, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationCycleLabel, app.AuthorizationCycleLabel, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationProvenanceStatus, app.AuthorizationProvenanceStatus, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationIssuingAuthority, app.AuthorizationIssuingAuthority, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationDocumentTitle, app.AuthorizationDocumentTitle, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationSourceDocumentId, app.AuthorizationSourceDocumentId, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "بيانات بوابة التفويض في ملحق القائمة المؤسسية لا تطابق سجل التقرير المعتمد أو القسم الأول.");
+                }
+            }
+
+            if (persistedReport.EntityRepresentativeSignOffName != null)
+            {
+                if (frozen.Section10Approvals.Signatures.Count < 3 ||
+                    !string.Equals(frozen.Section10Approvals.Signatures[2].NameAr, persistedReport.EntityRepresentativeSignOffName, StringComparison.Ordinal))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "بيانات ممثل الجهة في سجل التقرير المعتمد لا تطابق توقيع ممثل الجهة في اللقطة المحفوظة.");
+                }
+            }
+        }
+
+        private static bool AreNullableUtcTimestampsEqual(DateTime? a, DateTime? b)
+        {
+            if (!a.HasValue && !b.HasValue) return true;
+            if (!a.HasValue || !b.HasValue) return false;
+            return Math.Abs((a.Value.ToUniversalTime() - b.Value.ToUniversalTime()).Ticks) <= 10;
         }
 
         private static bool AreNullableDoublesEqual(double? a, double? b)

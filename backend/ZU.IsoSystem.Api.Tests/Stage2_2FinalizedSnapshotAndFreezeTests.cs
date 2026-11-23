@@ -226,6 +226,7 @@ namespace ZU.IsoSystem.Api.Tests
                     TeamLeadSignOffName = "مدير الجودة",
                     ChecklistId = chkId,
                     ChecklistVersion = "1.0",
+                    AuthorizationStatusSnapshot = "PendingCurrentAuthorization",
                     FinalizedByUserId = qmId,
                     FinalizedAtUtc = finalizedAtUtc,
                     ContentSha256 = snapSha,

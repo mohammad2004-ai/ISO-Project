@@ -572,5 +572,264 @@ namespace ZU.IsoSystem.Api.Tests
                 svc.PreviewOfficialReportAsync(auditId, new FinalizeOfficialReportRequest { ConclusionSummaryAr = "تعديل" }, qmId));
             Assert.Equal("REPORT_ALREADY_FINALIZED", ex.ErrorCode);
         }
+
+        // Test H: All 10 authorization metadata mappings (persisted tamper, snapshot tamper, Section1 vs Appendix disagreement, null/null, and read-only invariant)
+        [Fact]
+        public async Task TestH_AuthorizationMetadata_PersistedAndSnapshotAndCrossDtoTampers_FailClosed()
+        {
+            // 1. Every persisted authorization property tamper (including non-null -> null) fails with FINALIZED_REPORT_METADATA_MISMATCH
+            var persistedTampers = new Action<OfficialAuditReport>[]
+            {
+                r => r.AuthorizationStatusSnapshot = "TamperedStatus",
+                r => r.AuthorizationStatusSnapshot = null,
+                r => r.AuthorizationRefSnapshot = "TAMPERED-REF",
+                r => r.AuthorizationRefSnapshot = null,
+                r => r.AuthorizationCycleSnapshot = "2099/2100",
+                r => r.AuthorizationCycleSnapshot = null,
+                r => r.AuthorizationUnitSnapshot = "OTHER_UNIT",
+                r => r.AuthorizationUnitSnapshot = null,
+                r => r.AuthorizationProvenanceSnapshot = "TamperedProvenance",
+                r => r.AuthorizationProvenanceSnapshot = null,
+                r => r.AuthorizationIssuingAuthoritySnapshot = "Tampered Authority",
+                r => r.AuthorizationIssuingAuthoritySnapshot = null,
+                r => r.AuthorizationDocTitleSnapshot = "Tampered Decree",
+                r => r.AuthorizationDocTitleSnapshot = null,
+                r => r.AuthorizationSourceDocIdSnapshot = "DOC-TAMPERED",
+                r => r.AuthorizationSourceDocIdSnapshot = null,
+                r => r.AuthorizationSourceSha256Snapshot = new string('9', 64),
+                r => r.AuthorizationSourceSha256Snapshot = null,
+                r => r.AuthorizationAttestedAtSnapshot = r.AuthorizationAttestedAtSnapshot!.Value.AddMinutes(5),
+                r => r.AuthorizationAttestedAtSnapshot = null
+            };
+
+            foreach (var tamper in persistedTampers)
+            {
+                var root = CreateTempRoot();
+                var (qmId, _, _, _, auditId) = await SeedAndFinalizeRealAuditAsync(root);
+                await MutatePersistedReportOnDiskAsync(root, auditId, tamper);
+
+                using var sp = BuildProvider(root);
+                using var scope = sp.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var beforeReport = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
+                var beforeAudit = await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId);
+
+                var svc = CreateReportService(db);
+                await AssertAllReadAndExportPathsFailClosedAsync(svc, auditId, qmId, "FINALIZED_REPORT_METADATA_MISMATCH");
+
+                var afterReport = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
+                var afterAudit = await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId);
+                Assert.Equal(beforeReport.SnapshotPayloadJson, afterReport.SnapshotPayloadJson);
+                Assert.Equal(beforeAudit.InstitutionalChecklistId, afterAudit.InstitutionalChecklistId);
+            }
+
+            // 2. Snapshot-only tampers (with recomputed canonical SHA-256 so metadata check is isolated)
+            //    Covers Section1-only tamper, Appendix-only tamper, and Section1 vs Appendix disagreement
+            var snapshotTampers = new Action<OfficialAuditReportDto>[]
+            {
+                d => d.Section1GeneralInfo.AuthorizationGateStatus = "TamperedStatus",
+                d => d.Section1GeneralInfo.AuthorizationProgrammeRef = "TAMPERED-REF",
+                d => d.Section1GeneralInfo.AuthorizationProgrammeRef = null,
+                d => d.Section1GeneralInfo.AuthorizationCycleLabel = "2099/2100",
+                d => d.Section1GeneralInfo.AuthorizationProvenanceStatus = "TamperedProv",
+                d => d.Section1GeneralInfo.AuthorizationIssuingAuthority = "TamperedAuth",
+                d => d.Section1GeneralInfo.AuthorizationDocumentTitle = "TamperedTitle",
+                d => d.Section1GeneralInfo.AuthorizationSourceDocumentId = "DOC-TAMPER",
+                d => d.ChecklistAppendix!.AuthorizationGateStatus = "TamperedStatus",
+                d => d.ChecklistAppendix!.AuthorizationProgrammeRef = "TAMPERED-REF",
+                d => d.ChecklistAppendix!.AuthorizationCycleLabel = "2099/2100",
+                d => d.ChecklistAppendix!.AuthorizationUnitCode = "OTHER_UNIT",
+                d => d.ChecklistAppendix!.AuthorizationUnitCode = null,
+                d => d.ChecklistAppendix!.AuthorizationProvenanceStatus = "TamperedProv",
+                d => d.ChecklistAppendix!.AuthorizationIssuingAuthority = "TamperedAuth",
+                d => d.ChecklistAppendix!.AuthorizationDocumentTitle = "TamperedTitle",
+                d => d.ChecklistAppendix!.AuthorizationSourceDocumentId = "DOC-TAMPER",
+                d => d.ChecklistAppendix!.AuthorizationSourceDocumentSha256 = new string('9', 64),
+                d => d.ChecklistAppendix!.AuthorizationSourceDocumentSha256 = null,
+                d => d.ChecklistAppendix!.AuthorizationAttestedAtUtc = d.ChecklistAppendix.AuthorizationAttestedAtUtc!.Value.AddSeconds(30),
+                d => d.ChecklistAppendix!.AuthorizationAttestedAtUtc = null
+            };
+
+            foreach (var tamperDto in snapshotTampers)
+            {
+                var root = CreateTempRoot();
+                var (qmId, _, _, _, auditId) = await SeedAndFinalizeRealAuditAsync(root);
+                await MutatePersistedReportOnDiskAsync(root, auditId, r =>
+                {
+                    var dto = JsonSerializer.Deserialize<OfficialAuditReportDto>(
+                        r.SnapshotPayloadJson,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+                    tamperDto(dto);
+                    var newSha = AuditReportService.ComputeCanonicalContentSha256(dto, r.FinalizedByUserId!.Value);
+                    dto.Section10Approvals.ContentSha256 = newSha;
+                    r.ContentSha256 = newSha;
+                    r.SnapshotPayloadJson = JsonSerializer.Serialize(dto);
+                });
+
+                using var sp = BuildProvider(root);
+                using var scope = sp.CreateScope();
+                var svc = CreateReportService(scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>());
+                await AssertAllReadAndExportPathsFailClosedAsync(svc, auditId, qmId, "FINALIZED_REPORT_METADATA_MISMATCH");
+            }
+
+            // 3. Valid null/null nullable authorization properties remain accepted across Build, Preview(null), PDF, and DOCX
+            var nullRoot = CreateTempRoot();
+            var (nullQmId, _, _, _, nullAuditId) = await SeedAndFinalizeRealAuditAsync(nullRoot);
+            await MutatePersistedReportOnDiskAsync(nullRoot, nullAuditId, r =>
+            {
+                r.AuthorizationRefSnapshot = null;
+                r.AuthorizationIssuingAuthoritySnapshot = null;
+                r.AuthorizationDocTitleSnapshot = null;
+                r.AuthorizationSourceDocIdSnapshot = null;
+                r.AuthorizationSourceSha256Snapshot = null;
+                r.AuthorizationAttestedAtSnapshot = null;
+
+                var dto = JsonSerializer.Deserialize<OfficialAuditReportDto>(
+                    r.SnapshotPayloadJson,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+                dto.Section1GeneralInfo.AuthorizationProgrammeRef = null;
+                dto.Section1GeneralInfo.AuthorizationIssuingAuthority = null;
+                dto.Section1GeneralInfo.AuthorizationDocumentTitle = null;
+                dto.Section1GeneralInfo.AuthorizationSourceDocumentId = null;
+                dto.ChecklistAppendix!.AuthorizationProgrammeRef = null;
+                dto.ChecklistAppendix.AuthorizationIssuingAuthority = null;
+                dto.ChecklistAppendix.AuthorizationDocumentTitle = null;
+                dto.ChecklistAppendix.AuthorizationSourceDocumentId = null;
+                dto.ChecklistAppendix.AuthorizationSourceDocumentSha256 = null;
+                dto.ChecklistAppendix.AuthorizationAttestedAtUtc = null;
+
+                var newSha = AuditReportService.ComputeCanonicalContentSha256(dto, r.FinalizedByUserId!.Value);
+                dto.Section10Approvals.ContentSha256 = newSha;
+                r.ContentSha256 = newSha;
+                r.SnapshotPayloadJson = JsonSerializer.Serialize(dto);
+            });
+
+            using (var spNull = BuildProvider(nullRoot))
+            using (var scope = spNull.CreateScope())
+            {
+                var svc = CreateReportService(scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>());
+                var built = await svc.BuildOfficialReportAsync(nullAuditId, nullQmId);
+                var preview = await svc.PreviewOfficialReportAsync(nullAuditId, null, nullQmId);
+                var pdf = await svc.ExportOfficialReportAsync(nullAuditId, "pdf", ReportExportLanguage.Ar, nullQmId);
+                var docx = await svc.ExportOfficialReportAsync(nullAuditId, "docx", ReportExportLanguage.En, nullQmId);
+
+                Assert.Null(built.Section1GeneralInfo.AuthorizationProgrammeRef);
+                Assert.Null(built.ChecklistAppendix!.AuthorizationAttestedAtUtc);
+                Assert.Equal(built.ReportNumber, preview.ReportNumber);
+                Assert.NotEmpty(pdf.Content);
+                Assert.NotEmpty(docx.Content);
+            }
+        }
+
+        // Test I: EntityRepresentativeSignOffName strict third-signature validation & null fallback preservation
+        [Fact]
+        public async Task TestI_EntityRepresentativeSignature_EnforcesThirdRowWhenNonNull_AndAllowsFallbackWhenNull()
+        {
+            // 1. Non-null persisted EntityRepresentativeSignOffName + different 3rd signature -> FINALIZED_REPORT_METADATA_MISMATCH
+            var rootDiff = CreateTempRoot();
+            var (qmDiff, _, _, _, auditDiff) = await SeedAndFinalizeRealAuditAsync(rootDiff);
+            await MutatePersistedReportOnDiskAsync(rootDiff, auditDiff, r =>
+            {
+                var dto = JsonSerializer.Deserialize<OfficialAuditReportDto>(
+                    r.SnapshotPayloadJson,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+                dto.Section10Approvals.Signatures[2].NameAr = "ممثل آخر غير مطابق";
+                var newSha = AuditReportService.ComputeCanonicalContentSha256(dto, r.FinalizedByUserId!.Value);
+                dto.Section10Approvals.ContentSha256 = newSha;
+                r.ContentSha256 = newSha;
+                r.SnapshotPayloadJson = JsonSerializer.Serialize(dto);
+            });
+            using (var sp = BuildProvider(rootDiff))
+            using (var scope = sp.CreateScope())
+            {
+                var svc = CreateReportService(scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>());
+                await AssertAllReadAndExportPathsFailClosedAsync(svc, auditDiff, qmDiff, "FINALIZED_REPORT_METADATA_MISMATCH");
+            }
+
+            // 2. Non-null persisted EntityRepresentativeSignOffName + only 2 signatures -> FINALIZED_REPORT_METADATA_MISMATCH
+            var rootShort = CreateTempRoot();
+            var (qmShort, _, _, _, auditShort) = await SeedAndFinalizeRealAuditAsync(rootShort);
+            await MutatePersistedReportOnDiskAsync(rootShort, auditShort, r =>
+            {
+                var dto = JsonSerializer.Deserialize<OfficialAuditReportDto>(
+                    r.SnapshotPayloadJson,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+                dto.Section10Approvals.Signatures.RemoveAt(2);
+                var newSha = AuditReportService.ComputeCanonicalContentSha256(dto, r.FinalizedByUserId!.Value);
+                dto.Section10Approvals.ContentSha256 = newSha;
+                r.ContentSha256 = newSha;
+                r.SnapshotPayloadJson = JsonSerializer.Serialize(dto);
+            });
+            using (var sp = BuildProvider(rootShort))
+            using (var scope = sp.CreateScope())
+            {
+                var svc = CreateReportService(scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>());
+                await AssertAllReadAndExportPathsFailClosedAsync(svc, auditShort, qmShort, "FINALIZED_REPORT_METADATA_MISMATCH");
+            }
+
+            // 3. Non-null persisted EntityRepresentativeSignOffName + invalid/missing nameAr in 3rd signature -> FINALIZED_REPORT_SNAPSHOT_CORRUPT
+            var rootCorrupt = CreateTempRoot();
+            var (qmCorrupt, _, _, _, auditCorrupt) = await SeedAndFinalizeRealAuditAsync(rootCorrupt);
+            await MutatePersistedReportOnDiskAsync(rootCorrupt, auditCorrupt, r =>
+            {
+                var node = JsonNode.Parse(r.SnapshotPayloadJson)!.AsObject();
+                node["Section10Approvals"]!["Signatures"]![2]!.AsObject().Remove("NameAr");
+                r.SnapshotPayloadJson = node.ToJsonString();
+            });
+            using (var sp = BuildProvider(rootCorrupt))
+            using (var scope = sp.CreateScope())
+            {
+                var svc = CreateReportService(scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>());
+                await AssertAllReadAndExportPathsFailClosedAsync(svc, auditCorrupt, qmCorrupt, "FINALIZED_REPORT_SNAPSHOT_CORRUPT");
+            }
+
+            // 4. Null persisted EntityRepresentativeSignOffName + legitimate snapshot fallback display name -> succeeds
+            var rootNullRep = CreateTempRoot();
+            Guid qmNullRep = Guid.NewGuid(), unitId = Guid.NewGuid(), stdId = Guid.NewGuid(), chkId = Guid.NewGuid(), auditNullRep = Guid.NewGuid();
+            using (var sp = BuildProvider(rootNullRep))
+            {
+                await sp.GetRequiredService<IJsonStore>().EnsureInitializedAsync();
+                using var scope = sp.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                db.Users.Add(new User { Id = qmNullRep, Username = "qm.nullrep", Email = "qm.nullrep@zu.edu.jo", FullNameAr = "مدير الجودة", FullNameEn = "QM", IsActive = true });
+                db.UserRoleAssignments.Add(new UserRoleAssignment { Id = Guid.NewGuid(), UserId = qmNullRep, RoleName = "ROLE_QUALITY_MANAGER" });
+                db.OrganizationalUnits.Add(new OrganizationalUnit { Id = unitId, Code = "HEALTH_CENTER", NameAr = "المركز", NameEn = "HC", UnitType = "Unit", IsActive = true });
+                db.IsoStandards.Add(new IsoStandard { Id = stdId, Code = "ISO_21001_2025", TitleAr = "آيزو", TitleEn = "ISO", VersionYear = 2025, IsActive = true });
+                db.InstitutionalCycleConfigs.Add(new InstitutionalCycleConfig { ConfigKey = "ACTIVE_ACADEMIC_CYCLE", ConfigValue = "2026/2027", IsActive = true });
+                db.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = chkId, ChecklistCode = "ZU_BOOK", Version = "1.0", TitleAr = "ق", TitleEn = "C", Status = "Approved", IsActive = true });
+                var audit = new Audit { Id = auditNullRep, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow.AddDays(-1), EndDate = DateTime.UtcNow, LeadAuditorUserId = qmNullRep };
+                db.Audits.Add(audit);
+                db.AuditAuthorizationGates.Add(MakeAuthorizedGate(auditNullRep, qmNullRep));
+                await db.SaveChangesAsync();
+                audit.CurrentStatus = "ReadyForClosure";
+                await db.SaveChangesAsync();
+
+                var svc = CreateReportService(db);
+                await svc.FinalizeOfficialReportAsync(auditNullRep, new FinalizeOfficialReportRequest
+                {
+                    EntityRepresentativeName = null,
+                    ConclusionSummaryAr = "خلاصة بدون ممثل"
+                }, qmNullRep);
+            }
+
+            using (var sp2 = BuildProvider(rootNullRep))
+            using (var scope = sp2.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var persisted = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditNullRep);
+                Assert.Null(persisted.EntityRepresentativeSignOffName);
+
+                var svc = CreateReportService(db);
+                var built = await svc.BuildOfficialReportAsync(auditNullRep, qmNullRep);
+                var preview = await svc.PreviewOfficialReportAsync(auditNullRep, null, qmNullRep);
+                var pdf = await svc.ExportOfficialReportAsync(auditNullRep, "pdf", ReportExportLanguage.Ar, qmNullRep);
+                var docx = await svc.ExportOfficialReportAsync(auditNullRep, "docx", ReportExportLanguage.En, qmNullRep);
+
+                Assert.Equal("غير محدد (الجهة الخاضعة للتدقيق)", built.Section10Approvals.Signatures[2].NameAr);
+                Assert.Equal(built.ReportNumber, preview.ReportNumber);
+                Assert.NotEmpty(pdf.Content);
+                Assert.NotEmpty(docx.Content);
+            }
+        }
     }
 }
