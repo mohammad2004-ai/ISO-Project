@@ -1385,6 +1385,7 @@ namespace ZU.IsoSystem.Api.Services
                 discoveredChecklistIds.Add(dom.ChecklistId);
             }
 
+            var recommendationChecklistIds = new HashSet<Guid>();
             foreach (var rec in recommendations)
             {
                 if (!rec.ChecklistQuestionId.HasValue) continue;
@@ -1398,7 +1399,7 @@ namespace ZU.IsoSystem.Api.Services
                         "CHECKLIST_CHILD_MISSING",
                         $"سؤال قائمة التدقيق '{rec.ChecklistQuestionId.Value}' المشار إليه في التوصية '{rec.Id}' غير موجود.");
                 }
-                discoveredChecklistIds.Add(dom.ChecklistId);
+                recommendationChecklistIds.Add(dom.ChecklistId);
             }
 
             foreach (var rpt in finalizedReports)
@@ -1482,6 +1483,14 @@ namespace ZU.IsoSystem.Api.Services
             if (discoveredChecklistIds.Count == 1)
             {
                 var resolved = checklistsById[discoveredChecklistIds.Single()];
+                if (recommendationChecklistIds.Any(id => id != resolved.Id))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                        null,
+                        "CHECKLIST_BINDING_CONFLICT",
+                        "تعارض في مراجع قائمة التدقيق المؤسسية بين التوصيات والمرجع المعتمد لعملية التدقيق.");
+                }
                 var outcome = audit.InstitutionalChecklistId.HasValue
                     ? AuditChecklistResolutionOutcome.ALREADY_BOUND
                     : AuditChecklistResolutionOutcome.RESOLVABLE_FROM_ARTIFACTS;
@@ -1512,6 +1521,14 @@ namespace ZU.IsoSystem.Api.Services
                 if (string.Equals(sole.ChecklistCode, "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK", StringComparison.Ordinal) &&
                     string.Equals(sole.Version, "1.0", StringComparison.Ordinal))
                 {
+                    if (recommendationChecklistIds.Any(id => id != sole.Id))
+                    {
+                        return new AuditChecklistResolutionResult(
+                            AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                            null,
+                            "CHECKLIST_BINDING_CONFLICT",
+                            "تعارض في مراجع قائمة التدقيق المؤسسية بين التوصيات وقائمة التدقيق الوحيدة المعتمدة.");
+                    }
                     return new AuditChecklistResolutionResult(
                         AuditChecklistResolutionOutcome.RESOLVABLE_BY_VERIFIED_SOLE_V1_RULE,
                         sole,
