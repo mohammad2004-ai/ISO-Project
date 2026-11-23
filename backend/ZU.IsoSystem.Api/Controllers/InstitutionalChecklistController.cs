@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ZU.IsoSystem.Api.Infrastructure.JsonStorage;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Services;
 using ZU.IsoSystem.Api.Services.Security;
@@ -60,7 +61,11 @@ namespace ZU.IsoSystem.Api.Controllers
                 return Forbid();
             }
 
-            return Ok(await _service.GetActiveCatalogAsync(unitCode));
+            try
+            {
+                return Ok(await _service.GetActiveCatalogAsync(unitCode));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
         }
 
         [HttpGet("api/v1/checklist/health-center-guide")]
@@ -81,7 +86,11 @@ namespace ZU.IsoSystem.Api.Controllers
                 return Forbid();
             }
 
-            return Ok(await _service.GetActiveCatalogAsync(QualityManagerAuthorizationGuard.V1PilotUnitCode));
+            try
+            {
+                return Ok(await _service.GetActiveCatalogAsync(QualityManagerAuthorizationGuard.V1PilotUnitCode));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
         }
 
         [HttpGet("api/v1/audits/{auditId:guid}/checklist")]
@@ -94,10 +103,7 @@ namespace ZU.IsoSystem.Api.Controllers
             {
                 return Ok(await _service.GetAuditChecklistWorkspaceAsync(auditId));
             }
-            catch (AuditNotFoundException ex)
-            {
-                return NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = ex.Message });
-            }
+            catch (Exception ex) { return HandleMutationException(ex); }
         }
 
         [HttpPut("api/v1/audits/{auditId:guid}/checklist/questions/{questionId:guid}/assessment")]
@@ -213,10 +219,7 @@ namespace ZU.IsoSystem.Api.Controllers
             {
                 return Ok(await _service.GetAuthorizationGateHistoryAsync(auditId));
             }
-            catch (AuditNotFoundException ex)
-            {
-                return NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = ex.Message });
-            }
+            catch (Exception ex) { return HandleMutationException(ex); }
         }
 
         [HttpGet("api/v1/audits/{auditId:guid}/report/recommendations")]
@@ -229,10 +232,7 @@ namespace ZU.IsoSystem.Api.Controllers
             {
                 return Ok(await _service.GetReportRecommendationsAsync(auditId));
             }
-            catch (AuditNotFoundException ex)
-            {
-                return NotFound(new ErrorResponseDto { ErrorCode = AuditTransitionErrorCodes.AuditNotFound, Message = ex.Message });
-            }
+            catch (Exception ex) { return HandleMutationException(ex); }
         }
 
         [HttpPost("api/v1/audits/{auditId:guid}/report/recommendations")]
@@ -273,6 +273,24 @@ namespace ZU.IsoSystem.Api.Controllers
                 AuditScopeException scopeEx => StatusCode(403, new ErrorResponseDto { ErrorCode = scopeEx.ErrorCode, Message = scopeEx.Message }),
                 ArgumentException argEx => BadRequest(new ErrorResponseDto { ErrorCode = "CHECKLIST_VALIDATION_ERROR", Message = argEx.Message }),
                 TransitionValidationException trEx => Conflict(new ErrorResponseDto { ErrorCode = trEx.ErrorCode, Message = trEx.Message }),
+                JsonStorageConstraintException jsEx when jsEx.SqlState is "23505" or "23503" or "23514" =>
+                    Conflict(new ErrorResponseDto
+                    {
+                        ErrorCode = string.IsNullOrWhiteSpace(jsEx.ErrorCode) ? "STORAGE_INTEGRITY_CONFLICT" : jsEx.ErrorCode,
+                        Message = "تعذر إتمام العملية بسبب تعارض في قيود تكامل البيانات."
+                    }),
+                JsonStorageConstraintException =>
+                    StatusCode(500, new ErrorResponseDto
+                    {
+                        ErrorCode = "STORAGE_CONSTRAINT_ERROR",
+                        Message = "حدث خطأ داخلي في طبقة تخزين البيانات."
+                    }),
+                InvalidOperationException invEx when invEx.Message.Contains("قائمة تدقيق") || invEx.Message.Contains("checklist", StringComparison.OrdinalIgnoreCase) =>
+                    Conflict(new ErrorResponseDto
+                    {
+                        ErrorCode = "NO_CATALOGUE_APPLICABLE",
+                        Message = "لا توجد قائمة تدقيق مؤسسية معتمدة ونشطة متاحة لهذه العملية."
+                    }),
                 _ => throw ex
             };
         }

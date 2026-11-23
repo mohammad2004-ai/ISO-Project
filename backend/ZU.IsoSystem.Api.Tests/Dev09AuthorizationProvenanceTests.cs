@@ -309,7 +309,7 @@ namespace ZU.IsoSystem.Api.Tests
             // Post-finalization freeze: ANY change to gate (even notes or another ref!) MUST FAIL!
             var freezeEx = await Assert.ThrowsAsync<TransitionValidationException>(() =>
                 checklistSvc.UpdateAuthorizationGateAsync(audit.Id, ValidHealthCenterGateRequest("ZU-PRG-2026-TAMPER", "2026/2027"), qmId));
-            Assert.Equal(AuditTransitionErrorCodes.AuditAuthorizationRequired, freezeEx.ErrorCode);
+            Assert.Equal("POST_FINALIZATION_CHECKLIST_IMMUTABLE", freezeEx.ErrorCode);
 
             // PDF & DOCX export succeed and include provenance & disclosure notice
             var pdf = await reportSvc.ExportOfficialReportAsync(audit.Id, "pdf", ReportExportLanguage.Bilingual, qmId);
