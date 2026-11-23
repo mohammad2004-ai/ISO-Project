@@ -999,17 +999,21 @@ namespace ZU.IsoSystem.Api.Services
         {
             var audit = await LoadAuditWithUnitAsync(auditId);
 
+            var hasAnyLinkedRecommendation = await _db.OfficialAuditReportRecommendations
+                .AsNoTracking()
+                .AnyAsync(r => r.AuditId == auditId && r.ChecklistQuestionId.HasValue);
+
+            if (hasAnyLinkedRecommendation)
+            {
+                await ResolveRequiredAuditBoundChecklistAsync(audit);
+            }
+
             var rows = await _db.OfficialAuditReportRecommendations
                 .Include(r => r.ChecklistQuestion)
                 .AsNoTracking()
                 .Where(r => r.AuditId == auditId && r.IsActive)
                 .OrderBy(r => r.CreatedAtUtc)
                 .ToListAsync();
-
-            if (rows.Any(r => r.ChecklistQuestionId.HasValue))
-            {
-                await ResolveRequiredAuditBoundChecklistAsync(audit);
-            }
 
             return rows.Select((r, idx) => new ReportRecommendationItemDto
             {
@@ -1482,6 +1486,15 @@ namespace ZU.IsoSystem.Api.Services
                     ? AuditChecklistResolutionOutcome.ALREADY_BOUND
                     : AuditChecklistResolutionOutcome.RESOLVABLE_FROM_ARTIFACTS;
                 return new AuditChecklistResolutionResult(outcome, resolved, null, null);
+            }
+
+            if (finalizedReports.Count > 0)
+            {
+                return new AuditChecklistResolutionResult(
+                    AuditChecklistResolutionOutcome.MANUAL_REVIEW_REQUIRED,
+                    null,
+                    "FINALIZED_REPORT_CHECKLIST_UNBOUND",
+                    "يوجد تقرير رسمي معتمد لعملية التدقيق دون مرجع قائمة تدقيق موثق؛ يُمنع الاستنتاج التاريخي التلقائي ويتطلب مراجعة يدوية.");
             }
 
             if (checklistsById.Count == 0)
