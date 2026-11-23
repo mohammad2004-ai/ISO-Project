@@ -111,6 +111,44 @@ namespace ZU.IsoSystem.Api.Services
             reportDto.Audit.IsOfficialReportFinalized = true;
             reportDto.Audit.OfficialReportNumber = reportDto.ReportNumber;
 
+            if (reportDto.ChecklistAppendix == null)
+            {
+                reportDto.Section1GeneralInfo.AuthorizationGateStatus = verifiedGate.AuthorizationStatus;
+                reportDto.Section1GeneralInfo.AuthorizationProgrammeRef = verifiedGate.ProgrammeReferenceCode;
+                reportDto.Section1GeneralInfo.AuthorizationCycleLabel = verifiedGate.CycleLabel;
+                reportDto.Section1GeneralInfo.AuthorizationProvenanceStatus = verifiedGate.ProvenanceStatus;
+                reportDto.Section1GeneralInfo.AuthorizationIssuingAuthority = verifiedGate.IssuingAuthority;
+                reportDto.Section1GeneralInfo.AuthorizationDocumentTitle = verifiedGate.DocumentTitle;
+                reportDto.Section1GeneralInfo.AuthorizationSourceDocumentId = verifiedGate.SourceDocumentId;
+            }
+            else
+            {
+                var s1 = reportDto.Section1GeneralInfo;
+                var app = reportDto.ChecklistAppendix;
+                if (!string.Equals(s1.AuthorizationGateStatus, app.AuthorizationGateStatus, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationProgrammeRef, app.AuthorizationProgrammeRef, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationCycleLabel, app.AuthorizationCycleLabel, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationProvenanceStatus, app.AuthorizationProvenanceStatus, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationIssuingAuthority, app.AuthorizationIssuingAuthority, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationDocumentTitle, app.AuthorizationDocumentTitle, StringComparison.Ordinal) ||
+                    !string.Equals(s1.AuthorizationSourceDocumentId, app.AuthorizationSourceDocumentId, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationGateStatus, verifiedGate.AuthorizationStatus, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationProgrammeRef, verifiedGate.ProgrammeReferenceCode, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationCycleLabel, verifiedGate.CycleLabel, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationUnitCode, verifiedGate.ApplicableUnitCode, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationProvenanceStatus, verifiedGate.ProvenanceStatus, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationIssuingAuthority, verifiedGate.IssuingAuthority, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationDocumentTitle, verifiedGate.DocumentTitle, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationSourceDocumentId, verifiedGate.SourceDocumentId, StringComparison.Ordinal) ||
+                    !string.Equals(app.AuthorizationSourceDocumentSha256, verifiedGate.SourceDocumentSha256, StringComparison.Ordinal) ||
+                    !AreNullableUtcTimestampsEqual(app.AuthorizationAttestedAtUtc, verifiedGate.AttestedAtUtc))
+                {
+                    throw new TransitionValidationException(
+                        "FINALIZED_REPORT_METADATA_MISMATCH",
+                        "بيانات بوابة التفويض في ملحق القائمة المؤسسية تتعارض مع بوابة التفويض المعتمدة أثناء اعتماد التقرير.");
+                }
+            }
+
             var sha256 = ComputeCanonicalContentSha256(reportDto, callerUserId);
             reportDto.Section10Approvals.ContentSha256 = sha256;
             var frozenSnapshotJson = JsonSerializer.Serialize(reportDto);

@@ -831,5 +831,160 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.NotEmpty(docx.Content);
             }
         }
+
+        // Test J: No-Checklist-Appendix Finalization Consistency (0 InstitutionalChecklist records -> Section1 populated from verifiedGate)
+        [Fact]
+        public async Task TestJ_NoChecklistAppendixFinalization_PopulatesSection1FromVerifiedGateAndReadsAcrossProviders()
+        {
+            var root = CreateTempRoot();
+            Guid qmId = Guid.NewGuid(), unitId = Guid.NewGuid(), stdId = Guid.NewGuid(), auditId = Guid.NewGuid();
+            AuditAuthorizationGate gate;
+
+            using (var sp1 = BuildProvider(root))
+            {
+                await sp1.GetRequiredService<IJsonStore>().EnsureInitializedAsync();
+                using var scope = sp1.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+
+                db.Users.Add(new User
+                {
+                    Id = qmId,
+                    Username = "qm.nochk",
+                    Email = "qm.nochk@zu.edu.jo",
+                    FullNameAr = "مدير الجودة",
+                    FullNameEn = "Quality Manager",
+                    IsActive = true
+                });
+                db.UserRoleAssignments.Add(new UserRoleAssignment
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = qmId,
+                    RoleName = "ROLE_QUALITY_MANAGER"
+                });
+                db.OrganizationalUnits.Add(new OrganizationalUnit
+                {
+                    Id = unitId,
+                    Code = "HEALTH_CENTER",
+                    NameAr = "المركز الصحي",
+                    NameEn = "Health Center",
+                    UnitType = "Unit",
+                    IsActive = true
+                });
+                db.IsoStandards.Add(new IsoStandard
+                {
+                    Id = stdId,
+                    Code = "ISO_21001_2025",
+                    TitleAr = "آيزو 21001",
+                    TitleEn = "ISO 21001",
+                    VersionYear = 2025,
+                    IsActive = true
+                });
+                db.InstitutionalCycleConfigs.Add(new InstitutionalCycleConfig
+                {
+                    ConfigKey = "ACTIVE_ACADEMIC_CYCLE",
+                    ConfigValue = "2026/2027",
+                    IsActive = true
+                });
+
+                // Deliberately zero InstitutionalChecklist records
+                var audit = new Audit
+                {
+                    Id = auditId,
+                    OrganizationalUnitId = unitId,
+                    IsoStandardId = stdId,
+                    InstitutionalChecklistId = null,
+                    CurrentStatus = "Draft",
+                    StartDate = DateTime.UtcNow.AddDays(-3),
+                    EndDate = DateTime.UtcNow.AddDays(3),
+                    LeadAuditorUserId = qmId
+                };
+                db.Audits.Add(audit);
+                gate = MakeAuthorizedGate(auditId, qmId);
+                db.AuditAuthorizationGates.Add(gate);
+                await db.SaveChangesAsync();
+
+                audit.CurrentStatus = "ReadyForClosure";
+                await db.SaveChangesAsync();
+
+                var svc = CreateReportService(db);
+                var finalized = await svc.FinalizeOfficialReportAsync(auditId, new FinalizeOfficialReportRequest
+                {
+                    EntityRepresentativeName = "ممثل المركز الصحي",
+                    ConclusionSummaryAr = "خلاصة التقرير بدون قائمة مؤسسية",
+                    ConclusionSummaryEn = "No-appendix report conclusion"
+                }, qmId);
+
+                Assert.Null(finalized.ChecklistAppendix);
+                Assert.Equal(gate.AuthorizationStatus, finalized.Section1GeneralInfo.AuthorizationGateStatus);
+                Assert.Equal(gate.ProgrammeReferenceCode, finalized.Section1GeneralInfo.AuthorizationProgrammeRef);
+                Assert.Equal(gate.CycleLabel, finalized.Section1GeneralInfo.AuthorizationCycleLabel);
+                Assert.Equal(gate.ProvenanceStatus, finalized.Section1GeneralInfo.AuthorizationProvenanceStatus);
+                Assert.Equal(gate.IssuingAuthority, finalized.Section1GeneralInfo.AuthorizationIssuingAuthority);
+                Assert.Equal(gate.DocumentTitle, finalized.Section1GeneralInfo.AuthorizationDocumentTitle);
+                Assert.Equal(gate.SourceDocumentId, finalized.Section1GeneralInfo.AuthorizationSourceDocumentId);
+            }
+
+            // Mutate live audit & gate after finalization to prove reads remain strictly snapshot-derived
+            string? beforeSnapshotJson;
+            Guid? beforeAuditChkId;
+            string? beforeGateStatus;
+            using (var spMutate = BuildProvider(root))
+            using (var scope = spMutate.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var persistedBefore = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
+                beforeSnapshotJson = persistedBefore.SnapshotPayloadJson;
+                Assert.Equal(gate.AuthorizationStatus, persistedBefore.AuthorizationStatusSnapshot);
+                Assert.Equal(gate.ProgrammeReferenceCode, persistedBefore.AuthorizationRefSnapshot);
+                Assert.Equal(gate.CycleLabel, persistedBefore.AuthorizationCycleSnapshot);
+                Assert.Equal(gate.ProvenanceStatus, persistedBefore.AuthorizationProvenanceSnapshot);
+                Assert.Equal(gate.IssuingAuthority, persistedBefore.AuthorizationIssuingAuthoritySnapshot);
+                Assert.Equal(gate.DocumentTitle, persistedBefore.AuthorizationDocTitleSnapshot);
+                Assert.Equal(gate.SourceDocumentId, persistedBefore.AuthorizationSourceDocIdSnapshot);
+
+                var liveAudit = await db.Audits.SingleAsync(a => a.Id == auditId);
+                liveAudit.CurrentStatus = "Closed";
+                beforeAuditChkId = liveAudit.InstitutionalChecklistId;
+                var liveGate = await db.AuditAuthorizationGates.AsNoTracking().SingleAsync(g => g.AuditId == auditId);
+                beforeGateStatus = liveGate.AuthorizationStatus;
+                await db.SaveChangesAsync();
+            }
+
+            // Fresh service provider verifies Build, Preview(null), PDF, and DOCX all succeed from frozen snapshot
+            using (var sp2 = BuildProvider(root))
+            using (var scope = sp2.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                var persisted = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
+                var svc = CreateReportService(db);
+
+                var built = await svc.BuildOfficialReportAsync(auditId, qmId);
+                var preview = await svc.PreviewOfficialReportAsync(auditId, null, qmId);
+                var pdf = await svc.ExportOfficialReportAsync(auditId, "pdf", ReportExportLanguage.Ar, qmId);
+                var docx = await svc.ExportOfficialReportAsync(auditId, "docx", ReportExportLanguage.En, qmId);
+
+                Assert.Null(built.ChecklistAppendix);
+                Assert.Equal("ReadyForClosure", built.Audit.CurrentStatus);
+                Assert.Equal(gate.AuthorizationStatus, built.Section1GeneralInfo.AuthorizationGateStatus);
+                Assert.Equal(gate.ProgrammeReferenceCode, built.Section1GeneralInfo.AuthorizationProgrammeRef);
+                Assert.Equal(gate.CycleLabel, built.Section1GeneralInfo.AuthorizationCycleLabel);
+                Assert.Equal(gate.ProvenanceStatus, built.Section1GeneralInfo.AuthorizationProvenanceStatus);
+                Assert.Equal(gate.IssuingAuthority, built.Section1GeneralInfo.AuthorizationIssuingAuthority);
+                Assert.Equal(gate.DocumentTitle, built.Section1GeneralInfo.AuthorizationDocumentTitle);
+                Assert.Equal(gate.SourceDocumentId, built.Section1GeneralInfo.AuthorizationSourceDocumentId);
+                Assert.Equal(AuditReportService.ComputeCanonicalContentSha256(built, qmId), persisted.ContentSha256);
+                Assert.Equal(built.ReportNumber, preview.ReportNumber);
+                Assert.NotEmpty(pdf.Content);
+                Assert.NotEmpty(docx.Content);
+
+                // Read-only invariant: report, snapshot, audit binding, and gate remain untouched
+                var afterReport = await db.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
+                var afterAudit = await db.Audits.AsNoTracking().SingleAsync(a => a.Id == auditId);
+                var afterGate = await db.AuditAuthorizationGates.AsNoTracking().SingleAsync(g => g.AuditId == auditId);
+                Assert.Equal(beforeSnapshotJson, afterReport.SnapshotPayloadJson);
+                Assert.Equal(beforeAuditChkId, afterAudit.InstitutionalChecklistId);
+                Assert.Equal(beforeGateStatus, afterGate.AuthorizationStatus);
+            }
+        }
     }
 }
