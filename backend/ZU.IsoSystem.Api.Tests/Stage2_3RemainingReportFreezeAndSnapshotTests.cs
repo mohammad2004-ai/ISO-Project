@@ -81,31 +81,61 @@ namespace ZU.IsoSystem.Api.Tests
             UpdatedAtUtc = new DateTime(2026, 2, 11, 0, 0, 0, DateTimeKind.Utc)
         };
 
-        private static string BuildCompleteReportSnapshotJson(Guid auditId, Guid? checklistId = null, string? checklistVersion = null, string reportNumber = "ZU-HC-2026-001", string? contentSha256 = null)
+        private static readonly DateTime DefaultFinalizedAtUtc = new(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc);
+
+        private static readonly JsonSerializerOptions CamelCaseTestOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        private static (string Json, string Sha256) BuildCanonicalSnapshotWithSha(
+            Guid auditId,
+            Guid finalizedByUserId,
+            Guid? checklistId = null,
+            string? checklistVersion = null,
+            string reportNumber = "ZU-HC-2026-001",
+            string? contentSha256 = null)
         {
-            var sha = contentSha256 ?? new string('c', 64);
             var dto = new OfficialAuditReportDto
             {
                 ReportNumber = reportNumber,
                 ReportStatus = "Finalized",
                 Audit = new AuditDetailDto { Id = auditId, OrganizationalUnitCode = "HEALTH_CENTER", CurrentStatus = "ReadyForClosure" },
                 SectionsCatalog = new[] { new ReportSectionDescriptor { SectionNumber = 1, Key = "s1", TitleAr = "معلومات", TitleEn = "Info" } },
-                Section1GeneralInfo = new ReportSection1GeneralInfoDto { ReportNumber = reportNumber, AuditedEntityCode = "HEALTH_CENTER", AuditedEntityAr = "المركز", AuditedEntityEn = "HC", CurrentAuditStatus = "ReadyForClosure" },
+                Section1GeneralInfo = new ReportSection1GeneralInfoDto
+                {
+                    ReportNumber = reportNumber,
+                    AuditTypeCode = "Periodic",
+                    AuditedEntityCode = "HEALTH_CENTER",
+                    AuditedEntityAr = "المركز",
+                    AuditedEntityEn = "HC",
+                    AuditorNameAr = "المدقق",
+                    CurrentAuditStatus = "ReadyForClosure"
+                },
                 Section2AuditScope = new ReportSection2AuditScopeDto { ScopeNarrativeAr = "نطاق", ScopeNarrativeEn = "Scope" },
                 Section3Methodology = new ReportSection3MethodologyDto { ExecutionTraceSummaryAr = "منهجية", ExecutionTraceSummaryEn = "Methodology" },
-                Section8OverallAssessment = new ReportSection8OverallAssessmentDto { ComplianceLevelAr = "مقبول", ComplianceLevelEn = "Acceptable" },
+                Section8OverallAssessment = new ReportSection8OverallAssessmentDto
+                {
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low"
+                },
                 Section9Conclusion = new ReportSection9ConclusionDto { ConclusionAr = "خلاصة", ConclusionEn = "Conclusion" },
                 Section10Approvals = new ReportSection10ApprovalsDto
                 {
-                    ContentSha256 = sha,
+                    FinalizedByNameAr = "مدير الجودة",
+                    FinalizedAtUtc = DefaultFinalizedAtUtc,
                     Signatures = new List<ReportSignatureRowDto> { new() { RoleAr = "مدير الجودة", RoleEn = "QM", NameAr = "QM", NameEn = "QM" } }
                 },
                 ChecklistAppendix = checklistId.HasValue
                     ? new ReportChecklistAppendixDto { ChecklistId = checklistId.Value, ChecklistVersion = checklistVersion ?? "1.0" }
                     : null
             };
-            return JsonSerializer.Serialize(dto, JsonEntitySerializer.SerializerOptions);
+            var sha = contentSha256 ?? AuditReportService.ComputeCanonicalContentSha256(dto, finalizedByUserId);
+            dto.Section10Approvals.ContentSha256 = sha;
+            return (JsonSerializer.Serialize(dto, CamelCaseTestOptions), sha);
         }
+
+        private static string BuildCompleteReportSnapshotJson(Guid auditId, Guid? checklistId = null, string? checklistVersion = null, string reportNumber = "ZU-HC-2026-001", string? contentSha256 = null)
+            => BuildCanonicalSnapshotWithSha(auditId, Guid.Empty, checklistId, checklistVersion, reportNumber, contentSha256).Json;
 
         private async Task<(Guid userId, Guid unitId, Guid stdId, Guid chkId, Guid auditId, Guid transitionId)> SeedAuditAsync(
             ServiceProvider sp,
@@ -207,17 +237,33 @@ namespace ZU.IsoSystem.Api.Tests
 
             if (includeFinalizedReport)
             {
-                var sha = new string('c', 64);
+                var (snapJson, sha) = BuildCanonicalSnapshotWithSha(
+                    auditId,
+                    userId,
+                    bindChecklist ? chkId : null,
+                    bindChecklist ? "1.0" : null,
+                    "ZU-HC-2026-001");
                 db.OfficialAuditReports.Add(new OfficialAuditReport
                 {
                     Id = Guid.NewGuid(),
                     AuditId = auditId,
                     ReportNumber = "ZU-HC-2026-001",
+                    AuditType = "Periodic",
                     ReportStatus = "Finalized",
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low",
+                    ConclusionSummaryAr = "خلاصة",
+                    ConclusionSummaryEn = "Conclusion",
+                    AuditorSignOffName = "المدقق",
+                    TeamLeadSignOffName = "مدير الجودة",
                     ChecklistId = bindChecklist ? chkId : null,
                     ChecklistVersion = bindChecklist ? "1.0" : null,
+                    FinalizedByUserId = userId,
+                    FinalizedAtUtc = DefaultFinalizedAtUtc,
                     ContentSha256 = sha,
-                    SnapshotPayloadJson = BuildCompleteReportSnapshotJson(auditId, bindChecklist ? chkId : null, bindChecklist ? "1.0" : null, "ZU-HC-2026-001", sha)
+                    SnapshotPayloadJson = snapJson
                 });
             }
 

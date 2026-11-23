@@ -80,6 +80,51 @@ namespace ZU.IsoSystem.Api.Tests
             UpdatedAtUtc = new DateTime(2026, 2, 11, 0, 0, 0, DateTimeKind.Utc)
         };
 
+        private static (string Json, string Sha256, DateTime FinalizedAtUtc) BuildCanonicalFinalizedSnapshot(
+            Guid auditId, Guid? checklistId, string? checklistVersion, Guid finalizedByUserId)
+        {
+            var finalizedAtUtc = new DateTime(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc);
+            var dto = new OfficialAuditReportDto
+            {
+                ReportNumber = "ZU-HC-2026-001",
+                ReportStatus = "Finalized",
+                Audit = new AuditDetailDto { Id = auditId, OrganizationalUnitCode = "HEALTH_CENTER", CurrentStatus = "ReadyForClosure" },
+                SectionsCatalog = new[] { new ReportSectionDescriptor { SectionNumber = 1, Key = "s1", TitleAr = "معلومات", TitleEn = "Info" } },
+                Section1GeneralInfo = new ReportSection1GeneralInfoDto
+                {
+                    ReportNumber = "ZU-HC-2026-001",
+                    AuditTypeCode = "Periodic",
+                    AuditedEntityCode = "HEALTH_CENTER",
+                    AuditedEntityAr = "المركز",
+                    AuditedEntityEn = "HC",
+                    AuditorNameAr = "المدقق",
+                    CurrentAuditStatus = "ReadyForClosure"
+                },
+                Section2AuditScope = new ReportSection2AuditScopeDto { ScopeNarrativeAr = "نطاق", ScopeNarrativeEn = "Scope" },
+                Section3Methodology = new ReportSection3MethodologyDto { ExecutionTraceSummaryAr = "منهجية", ExecutionTraceSummaryEn = "Methodology" },
+                Section8OverallAssessment = new ReportSection8OverallAssessmentDto
+                {
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low"
+                },
+                Section9Conclusion = new ReportSection9ConclusionDto { ConclusionAr = "خلاصة", ConclusionEn = "Conclusion" },
+                Section10Approvals = new ReportSection10ApprovalsDto
+                {
+                    FinalizedByNameAr = "مدير الجودة",
+                    FinalizedAtUtc = finalizedAtUtc,
+                    Signatures = new List<ReportSignatureRowDto> { new() { RoleAr = "مدير الجودة", RoleEn = "QM", NameAr = "QM", NameEn = "QM" } }
+                },
+                ChecklistAppendix = checklistId.HasValue
+                    ? new ReportChecklistAppendixDto { ChecklistId = checklistId.Value, ChecklistVersion = checklistVersion ?? "1.0" }
+                    : null
+            };
+            var sha = AuditReportService.ComputeCanonicalContentSha256(dto, finalizedByUserId);
+            dto.Section10Approvals.ContentSha256 = sha;
+            return (JsonSerializer.Serialize(dto), sha, finalizedAtUtc);
+        }
+
         private static string BuildCompleteReportSnapshotJson(Guid auditId, Guid? checklistId, string? checklistVersion)
         {
             var dto = new OfficialAuditReportDto
@@ -163,11 +208,28 @@ namespace ZU.IsoSystem.Api.Tests
                 await db.SaveChangesAsync();
                 a1.CurrentStatus = "ReadyForClosure";
                 db.AuditAuthorizationGates.Add(MakeAuthorizedGate(auditId, qmId));
+                var (snapJson, snapSha, finalizedAtUtc) = BuildCanonicalFinalizedSnapshot(auditId, chkId, "1.0", qmId);
                 db.OfficialAuditReports.Add(new OfficialAuditReport
                 {
-                    Id = Guid.NewGuid(), AuditId = auditId, ReportNumber = "ZU-HC-2026-001", ReportStatus = "Finalized",
-                    ChecklistId = chkId, ChecklistVersion = "1.0", ContentSha256 = new string('c', 64),
-                    SnapshotPayloadJson = BuildCompleteReportSnapshotJson(auditId, chkId, "1.0")
+                    Id = Guid.NewGuid(),
+                    AuditId = auditId,
+                    ReportNumber = "ZU-HC-2026-001",
+                    AuditType = "Periodic",
+                    ReportStatus = "Finalized",
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low",
+                    ConclusionSummaryAr = "خلاصة",
+                    ConclusionSummaryEn = "Conclusion",
+                    AuditorSignOffName = "المدقق",
+                    TeamLeadSignOffName = "مدير الجودة",
+                    ChecklistId = chkId,
+                    ChecklistVersion = "1.0",
+                    FinalizedByUserId = qmId,
+                    FinalizedAtUtc = finalizedAtUtc,
+                    ContentSha256 = snapSha,
+                    SnapshotPayloadJson = snapJson
                 });
                 await db.SaveChangesAsync();
 

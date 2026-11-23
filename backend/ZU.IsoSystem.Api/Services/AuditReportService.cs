@@ -111,27 +111,7 @@ namespace ZU.IsoSystem.Api.Services
             reportDto.Audit.IsOfficialReportFinalized = true;
             reportDto.Audit.OfficialReportNumber = reportDto.ReportNumber;
 
-            var canonicalPayload = JsonSerializer.Serialize(new
-            {
-                reportDto.ReportNumber,
-                reportDto.Audit.Id,
-                reportDto.Audit.OrganizationalUnitCode,
-                reportDto.Audit.CurrentStatus,
-                reportDto.Section1GeneralInfo,
-                reportDto.Section2AuditScope,
-                reportDto.Section3Methodology,
-                reportDto.Section4Strengths,
-                reportDto.Section5NonConformities,
-                reportDto.Section6OpportunitiesForImprovement,
-                reportDto.Section7Recommendations,
-                reportDto.Section8OverallAssessment,
-                reportDto.Section9Conclusion,
-                reportDto.ChecklistAppendix,
-                Signatures = reportDto.Section10Approvals.Signatures,
-                FinalizedBy = callerUserId
-            });
-
-            var sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPayload))).ToLowerInvariant();
+            var sha256 = ComputeCanonicalContentSha256(reportDto, callerUserId);
             reportDto.Section10Approvals.ContentSha256 = sha256;
             var frozenSnapshotJson = JsonSerializer.Serialize(reportDto);
 
@@ -153,8 +133,7 @@ namespace ZU.IsoSystem.Api.Services
                 _db.OfficialAuditReports.Add(existing);
             }
 
-            var validDbInstitutionalRatings = new HashSet<string>(StringComparer.Ordinal) { "ممتاز", "جيد جداً", "جيد", "مقبول", "ضعيف" };
-            var ratingArForDb = validDbInstitutionalRatings.Contains(reportDto.Section8OverallAssessment.InstitutionalRatingAr)
+            var ratingArForDb = ValidDbInstitutionalRatings.Contains(reportDto.Section8OverallAssessment.InstitutionalRatingAr)
                 ? reportDto.Section8OverallAssessment.InstitutionalRatingAr
                 : null;
             var ratingEnForDb = ratingArForDb != null ? reportDto.Section8OverallAssessment.InstitutionalRatingEn : null;
@@ -1629,6 +1608,92 @@ namespace ZU.IsoSystem.Api.Services
                     "تعذر فك تسلسل لقطة التقرير الرسمي المعتمد.");
             }
 
+            if (persistedReport.AuditId != auditId)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "معرف التدقيق في سجل التقرير المعتمد لا يطابق عملية التدقيق المطلوبة.");
+            }
+
+            if (!persistedReport.FinalizedByUserId.HasValue || persistedReport.FinalizedByUserId.Value == Guid.Empty)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "معرف المستخدم الذي اعتمد التقرير الرسمي مفقود أو غير صالح.");
+            }
+
+            if (!persistedReport.FinalizedAtUtc.HasValue || !frozen.Section10Approvals.FinalizedAtUtc.HasValue)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "تاريخ اعتماد التقرير الرسمي مفقود في السجل أو في اللقطة المحفوظة.");
+            }
+
+            var finalizedAtDiffTicks = Math.Abs(
+                (frozen.Section10Approvals.FinalizedAtUtc.Value.ToUniversalTime() -
+                 persistedReport.FinalizedAtUtc.Value.ToUniversalTime()).Ticks);
+            if (finalizedAtDiffTicks > 10)
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "تاريخ اعتماد التقرير في اللقطة المحفوظة لا يطابق سجل التقرير المعتمد.");
+            }
+
+            var recomputedSha256 = ComputeCanonicalContentSha256(frozen, persistedReport.FinalizedByUserId.Value);
+            if (!string.Equals(recomputedSha256, persistedReport.ContentSha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(recomputedSha256, frozen.Section10Approvals.ContentSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "البصمة المعيارية للمحتوى (ContentSha256) المعاد حسابها لا تطابق التقرير الرسمي المعتمد.");
+            }
+
+            if (!string.Equals(frozen.ReportStatus, persistedReport.ReportStatus, StringComparison.Ordinal) ||
+                !string.Equals(frozen.ReportStatus, "Finalized", StringComparison.Ordinal) ||
+                !string.Equals(frozen.ReportNumber, persistedReport.ReportNumber, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section1GeneralInfo.AuditTypeCode, persistedReport.AuditType, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section8OverallAssessment.ComplianceLevelAr, persistedReport.ComplianceLevelAr, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section8OverallAssessment.ComplianceLevelEn, persistedReport.ComplianceLevelEn, StringComparison.Ordinal) ||
+                !AreNullableDoublesEqual(persistedReport.CompliancePercentage, frozen.Section8OverallAssessment.CompliancePercentage) ||
+                !string.Equals(frozen.Section8OverallAssessment.RiskLevelAr, persistedReport.RiskLevelAr, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section8OverallAssessment.RiskLevelEn, persistedReport.RiskLevelEn, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section9Conclusion.ConclusionAr, persistedReport.ConclusionSummaryAr, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section9Conclusion.ConclusionEn, persistedReport.ConclusionSummaryEn, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section1GeneralInfo.AuditorNameAr, persistedReport.AuditorSignOffName, StringComparison.Ordinal) ||
+                !string.Equals(frozen.Section10Approvals.FinalizedByNameAr, persistedReport.TeamLeadSignOffName, StringComparison.Ordinal))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "البيانات الوصفية الملخصة في سجل التقرير المعتمد لا تطابق اللقطة المحفوظة.");
+            }
+
+            var expectedRatingAr = ValidDbInstitutionalRatings.Contains(frozen.Section8OverallAssessment.InstitutionalRatingAr)
+                ? frozen.Section8OverallAssessment.InstitutionalRatingAr
+                : null;
+            var expectedRatingEn = expectedRatingAr != null
+                ? frozen.Section8OverallAssessment.InstitutionalRatingEn
+                : null;
+            if (!string.Equals(expectedRatingAr, persistedReport.InstitutionalRatingAr, StringComparison.Ordinal) ||
+                !string.Equals(expectedRatingEn, persistedReport.InstitutionalRatingEn, StringComparison.Ordinal))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "التقدير المؤسسي في سجل التقرير المعتمد لا يطابق اللقطة المحفوظة.");
+            }
+
+            if ((persistedReport.AuthorizationStatusSnapshot != null &&
+                 !string.Equals(frozen.Section1GeneralInfo.AuthorizationGateStatus, persistedReport.AuthorizationStatusSnapshot, StringComparison.Ordinal)) ||
+                (persistedReport.AuthorizationRefSnapshot != null &&
+                 !string.Equals(frozen.Section1GeneralInfo.AuthorizationProgrammeRef, persistedReport.AuthorizationRefSnapshot, StringComparison.Ordinal)) ||
+                (persistedReport.EntityRepresentativeSignOffName != null &&
+                 frozen.Section10Approvals.Signatures.Count > 2 &&
+                 !string.Equals(frozen.Section10Approvals.Signatures[2].NameAr, persistedReport.EntityRepresentativeSignOffName, StringComparison.Ordinal)))
+            {
+                throw new TransitionValidationException(
+                    "FINALIZED_REPORT_METADATA_MISMATCH",
+                    "بيانات الاعتماد أو ممثل الجهة في سجل التقرير المعتمد لا تطابق اللقطة المحفوظة.");
+            }
+
             if (persistedReport.ChecklistId.HasValue)
             {
                 if (frozen.ChecklistAppendix == null ||
@@ -1649,6 +1714,41 @@ namespace ZU.IsoSystem.Api.Services
             }
 
             return frozen;
+        }
+
+        private static bool AreNullableDoublesEqual(double? a, double? b)
+        {
+            if (!a.HasValue && !b.HasValue) return true;
+            if (!a.HasValue || !b.HasValue) return false;
+            return Math.Abs(a.Value - b.Value) <= 1e-6;
+        }
+
+        private static readonly HashSet<string> ValidDbInstitutionalRatings =
+            new(StringComparer.Ordinal) { "ممتاز", "جيد جداً", "جيد", "مقبول", "ضعيف" };
+
+        internal static string ComputeCanonicalContentSha256(OfficialAuditReportDto reportDto, Guid finalizedByUserId)
+        {
+            var canonicalPayload = JsonSerializer.Serialize(new
+            {
+                reportDto.ReportNumber,
+                reportDto.Audit.Id,
+                reportDto.Audit.OrganizationalUnitCode,
+                reportDto.Audit.CurrentStatus,
+                reportDto.Section1GeneralInfo,
+                reportDto.Section2AuditScope,
+                reportDto.Section3Methodology,
+                reportDto.Section4Strengths,
+                reportDto.Section5NonConformities,
+                reportDto.Section6OpportunitiesForImprovement,
+                reportDto.Section7Recommendations,
+                reportDto.Section8OverallAssessment,
+                reportDto.Section9Conclusion,
+                reportDto.ChecklistAppendix,
+                Signatures = reportDto.Section10Approvals.Signatures,
+                FinalizedBy = finalizedByUserId
+            });
+
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPayload))).ToLowerInvariant();
         }
 
         private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)

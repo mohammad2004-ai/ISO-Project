@@ -168,13 +168,17 @@ namespace ZU.IsoSystem.Api.Tests
             UpdatedAtUtc = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc)
         };
 
-        private static string BuildCompleteReportSnapshotJson(
+        private static readonly DateTime DefaultFinalizedAtUtc = new(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc);
+
+        private static readonly JsonSerializerOptions CamelCaseTestOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        private static (string Json, string Sha256) BuildCanonicalSnapshotWithSha(
             Guid auditId,
+            Guid finalizedByUserId,
             Guid chkId,
             bool includeAiDraft = true,
             bool includePolicy = true)
         {
-            var sha = new string('c', 64);
             var dto = new OfficialAuditReportDto
             {
                 ReportNumber = "ZU-HC-2026-001",
@@ -182,22 +186,47 @@ namespace ZU.IsoSystem.Api.Tests
                 GeneratedAtUtc = new DateTime(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc),
                 Audit = new AuditDetailDto { Id = auditId, OrganizationalUnitCode = "HEALTH_CENTER", CurrentStatus = "ReadyForClosure" },
                 SectionsCatalog = new[] { new ReportSectionDescriptor { SectionNumber = 1, Key = "s1", TitleAr = "معلومات", TitleEn = "Info" } },
-                Section1GeneralInfo = new ReportSection1GeneralInfoDto { ReportNumber = "ZU-HC-2026-001", AuditedEntityCode = "HEALTH_CENTER", AuditedEntityAr = "المركز", AuditedEntityEn = "HC", CurrentAuditStatus = "ReadyForClosure" },
+                Section1GeneralInfo = new ReportSection1GeneralInfoDto
+                {
+                    ReportNumber = "ZU-HC-2026-001",
+                    AuditTypeCode = "Periodic",
+                    AuditedEntityCode = "HEALTH_CENTER",
+                    AuditedEntityAr = "المركز",
+                    AuditedEntityEn = "HC",
+                    AuditorNameAr = "المدقق",
+                    CurrentAuditStatus = "ReadyForClosure"
+                },
                 Section2AuditScope = new ReportSection2AuditScopeDto { ScopeNarrativeAr = "نطاق", ScopeNarrativeEn = "Scope" },
                 Section3Methodology = new ReportSection3MethodologyDto { ExecutionTraceSummaryAr = "منهجية", ExecutionTraceSummaryEn = "Methodology" },
                 ApplicablePolicies = includePolicy ? new List<PolicyDto> { MakeValidPolicy() } : new List<PolicyDto>(),
                 ReviewedAiDrafts = includeAiDraft ? new List<AiFindingDraftDto> { MakeValidAiDraft(auditId) } : new List<AiFindingDraftDto>(),
-                Section8OverallAssessment = new ReportSection8OverallAssessmentDto { ComplianceLevelAr = "مقبول", ComplianceLevelEn = "Acceptable" },
+                Section8OverallAssessment = new ReportSection8OverallAssessmentDto
+                {
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low"
+                },
                 Section9Conclusion = new ReportSection9ConclusionDto { ConclusionAr = "خلاصة", ConclusionEn = "Conclusion" },
                 Section10Approvals = new ReportSection10ApprovalsDto
                 {
-                    ContentSha256 = sha,
+                    FinalizedByNameAr = "مدير الجودة",
+                    FinalizedAtUtc = DefaultFinalizedAtUtc,
                     Signatures = new List<ReportSignatureRowDto> { new() { RoleAr = "مدير الجودة", RoleEn = "QM", NameAr = "QM", NameEn = "QM" } }
                 },
                 ChecklistAppendix = new ReportChecklistAppendixDto { ChecklistId = chkId, ChecklistVersion = "1.0" }
             };
-            return JsonSerializer.Serialize(dto, JsonEntitySerializer.SerializerOptions);
+            var sha = AuditReportService.ComputeCanonicalContentSha256(dto, finalizedByUserId);
+            dto.Section10Approvals.ContentSha256 = sha;
+            return (JsonSerializer.Serialize(dto, CamelCaseTestOptions), sha);
         }
+
+        private static string BuildCompleteReportSnapshotJson(
+            Guid auditId,
+            Guid chkId,
+            bool includeAiDraft = true,
+            bool includePolicy = true)
+            => BuildCanonicalSnapshotWithSha(auditId, Guid.Empty, chkId, includeAiDraft, includePolicy).Json;
 
         private async Task<(Guid userId, Guid unitId, Guid stdId, Guid chkId)> SeedBaseAsync(ServiceProvider sp)
         {
@@ -234,16 +263,28 @@ namespace ZU.IsoSystem.Api.Tests
                 var a = await db.Audits.SingleAsync(x => x.Id == auditId);
                 a.CurrentStatus = "ReadyForClosure";
                 db.WorkflowTransitions.Add(new WorkflowTransition { Id = Guid.NewGuid(), AuditId = auditId, FromStatus = "Draft", ToStatus = "ReadyForClosure", TriggeredByUserId = userId, TransitionedAtUtc = DateTime.UtcNow, Reason = "ReadyForClosure" });
+                var (defaultSnap, defaultSha) = BuildCanonicalSnapshotWithSha(auditId, userId, chkId);
                 db.OfficialAuditReports.Add(new OfficialAuditReport
                 {
                     Id = Guid.NewGuid(),
                     AuditId = auditId,
                     ReportNumber = "ZU-HC-2026-001",
+                    AuditType = "Periodic",
                     ReportStatus = "Finalized",
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low",
+                    ConclusionSummaryAr = "خلاصة",
+                    ConclusionSummaryEn = "Conclusion",
+                    AuditorSignOffName = "المدقق",
+                    TeamLeadSignOffName = "مدير الجودة",
                     ChecklistId = chkId,
                     ChecklistVersion = "1.0",
-                    ContentSha256 = new string('c', 64),
-                    SnapshotPayloadJson = snapshotJson ?? BuildCompleteReportSnapshotJson(auditId, chkId)
+                    FinalizedByUserId = userId,
+                    FinalizedAtUtc = DefaultFinalizedAtUtc,
+                    ContentSha256 = defaultSha,
+                    SnapshotPayloadJson = snapshotJson ?? defaultSnap
                 });
                 await db.SaveChangesAsync();
             }
@@ -260,7 +301,7 @@ namespace ZU.IsoSystem.Api.Tests
             return node.ToJsonString();
         }
 
-        private static async Task RewriteReportSnapshotOnDiskAsync(string root, Guid auditId, string snapshotJson)
+        private static async Task RewriteReportSnapshotOnDiskAsync(string root, Guid auditId, string snapshotJson, string? contentSha256 = null)
         {
             var path = Path.Combine(root, "state", JsonCollectionNames.GetCollectionFileName(JsonCollectionNames.OfficialAuditReports));
             var json = await File.ReadAllTextAsync(path);
@@ -268,6 +309,10 @@ namespace ZU.IsoSystem.Api.Tests
             var reports = JsonSerializer.Deserialize<List<OfficialAuditReport>>(doc.RootElement.GetProperty("records").GetRawText(), JsonEntitySerializer.SerializerOptions)!;
             var target = reports.Single(r => r.AuditId == auditId);
             target.SnapshotPayloadJson = snapshotJson;
+            if (contentSha256 != null)
+            {
+                target.ContentSha256 = contentSha256;
+            }
 
             var recBytes = JsonSerializer.SerializeToUtf8Bytes(reports, JsonEntitySerializer.SerializerOptions);
             var env = new
@@ -546,7 +591,10 @@ namespace ZU.IsoSystem.Api.Tests
                 d["decisionHistory"] = new JsonArray();
                 obj["applicablePolicies"] = new JsonArray();
             });
-            await RewriteReportSnapshotOnDiskAsync(root2, auditId2, nullableJson);
+            var nullableDto = JsonSerializer.Deserialize<OfficialAuditReportDto>(nullableJson, JsonEntitySerializer.SerializerOptions)!;
+            var nullableSha = AuditReportService.ComputeCanonicalContentSha256(nullableDto, userId2);
+            nullableDto.Section10Approvals.ContentSha256 = nullableSha;
+            await RewriteReportSnapshotOnDiskAsync(root2, auditId2, JsonSerializer.Serialize(nullableDto, CamelCaseTestOptions), nullableSha);
 
             using (var sp2 = BuildProvider(root2))
             using (var scope = sp2.CreateScope())

@@ -81,15 +81,20 @@ namespace ZU.IsoSystem.Api.Tests
             UpdatedAtUtc = new DateTime(2026, 2, 11, 0, 0, 0, DateTimeKind.Utc)
         };
 
-        private static string BuildCompleteReportSnapshotJson(
+        private static readonly DateTime DefaultFinalizedAtUtc = new(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc);
+
+        private static readonly JsonSerializerOptions CamelCaseTestOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        private static (string Json, string Sha256) BuildCanonicalSnapshotWithSha(
             Guid auditId,
+            Guid finalizedByUserId,
             Guid? checklistId = null,
             string? checklistVersion = null,
             string reportNumber = "ZU-HC-2026-001",
             string? contentSha256 = null,
-            DateTime? generatedAtUtc = null)
+            DateTime? generatedAtUtc = null,
+            bool uppercaseShaInSnap = false)
         {
-            var sha = contentSha256 ?? new string('c', 64);
             var dto = new OfficialAuditReportDto
             {
                 ReportNumber = reportNumber,
@@ -97,7 +102,16 @@ namespace ZU.IsoSystem.Api.Tests
                 GeneratedAtUtc = generatedAtUtc ?? new DateTime(2026, 3, 1, 10, 30, 0, DateTimeKind.Utc),
                 Audit = new AuditDetailDto { Id = auditId, OrganizationalUnitCode = "HEALTH_CENTER", CurrentStatus = "ReadyForClosure" },
                 SectionsCatalog = new[] { new ReportSectionDescriptor { SectionNumber = 1, Key = "s1", TitleAr = "معلومات", TitleEn = "Info" } },
-                Section1GeneralInfo = new ReportSection1GeneralInfoDto { ReportNumber = reportNumber, AuditedEntityCode = "HEALTH_CENTER", AuditedEntityAr = "المركز", AuditedEntityEn = "HC", CurrentAuditStatus = "ReadyForClosure" },
+                Section1GeneralInfo = new ReportSection1GeneralInfoDto
+                {
+                    ReportNumber = reportNumber,
+                    AuditTypeCode = "Periodic",
+                    AuditedEntityCode = "HEALTH_CENTER",
+                    AuditedEntityAr = "المركز",
+                    AuditedEntityEn = "HC",
+                    AuditorNameAr = "المدقق",
+                    CurrentAuditStatus = "ReadyForClosure"
+                },
                 Section2AuditScope = new ReportSection2AuditScopeDto
                 {
                     ScopeNarrativeAr = "نطاق",
@@ -113,18 +127,25 @@ namespace ZU.IsoSystem.Api.Tests
                     ExecutionTraceSummaryEn = "Methodology",
                     WorkflowHistory = new List<AuditTransitionHistoryDto>
                     {
-                        new() { Id = Guid.NewGuid(), FromStatus = "None", ToStatus = "Draft", TriggeredByNameAr = "مدير الجودة", TransitionedAtUtc = new DateTime(2026, 2, 12, 0, 0, 0, DateTimeKind.Utc), Reason = "Init", IdempotencyKey = "k1" }
+                        new() { Id = new Guid("11111111-1111-1111-1111-111111111111"), FromStatus = "None", ToStatus = "Draft", TriggeredByNameAr = "مدير الجودة", TransitionedAtUtc = new DateTime(2026, 2, 12, 0, 0, 0, DateTimeKind.Utc), Reason = "Init", IdempotencyKey = "k1" }
                     }
                 },
                 Section4Strengths = new List<ReportStrengthItemDto>
                 {
                     new() { Index = 1, ClauseNumber = "4.1", RequirementCode = "REQ-1", DescriptionAr = "قوة", DescriptionEn = "Strength", EvidenceCitation = "EV-1" }
                 },
-                Section8OverallAssessment = new ReportSection8OverallAssessmentDto { ComplianceLevelAr = "مقبول", ComplianceLevelEn = "Acceptable" },
+                Section8OverallAssessment = new ReportSection8OverallAssessmentDto
+                {
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low"
+                },
                 Section9Conclusion = new ReportSection9ConclusionDto { ConclusionAr = "خلاصة", ConclusionEn = "Conclusion" },
                 Section10Approvals = new ReportSection10ApprovalsDto
                 {
-                    ContentSha256 = sha,
+                    FinalizedByNameAr = "مدير الجودة",
+                    FinalizedAtUtc = DefaultFinalizedAtUtc,
                     Signatures = new List<ReportSignatureRowDto> { new() { RoleAr = "مدير الجودة", RoleEn = "QM", NameAr = "QM", NameEn = "QM", SignedAtUtc = null } }
                 },
                 ChecklistAppendix = checklistId.HasValue
@@ -139,8 +160,19 @@ namespace ZU.IsoSystem.Api.Tests
                     }
                     : null
             };
-            return JsonSerializer.Serialize(dto, JsonEntitySerializer.SerializerOptions);
+            var sha = contentSha256 ?? AuditReportService.ComputeCanonicalContentSha256(dto, finalizedByUserId);
+            dto.Section10Approvals.ContentSha256 = uppercaseShaInSnap ? sha.ToUpperInvariant() : sha;
+            return (JsonSerializer.Serialize(dto, CamelCaseTestOptions), sha);
         }
+
+        private static string BuildCompleteReportSnapshotJson(
+            Guid auditId,
+            Guid? checklistId = null,
+            string? checklistVersion = null,
+            string reportNumber = "ZU-HC-2026-001",
+            string? contentSha256 = null,
+            DateTime? generatedAtUtc = null)
+            => BuildCanonicalSnapshotWithSha(auditId, Guid.Empty, checklistId, checklistVersion, reportNumber, contentSha256, generatedAtUtc).Json;
 
         private async Task<(Guid userId, Guid unitId, Guid stdId, Guid chkId, Guid auditId)> SeedAuditAsync(
             ServiceProvider sp,
@@ -241,23 +273,34 @@ namespace ZU.IsoSystem.Api.Tests
 
             if (includeFinalizedReport)
             {
-                var sha = new string('c', 64);
+                var (snapJson, sha) = BuildCanonicalSnapshotWithSha(
+                    auditId,
+                    userId,
+                    bindChecklist ? chkId : null,
+                    bindChecklist ? "1.0" : null,
+                    "ZU-HC-2026-001",
+                    generatedAtUtc: generatedAtUtc);
                 db.OfficialAuditReports.Add(new OfficialAuditReport
                 {
                     Id = Guid.NewGuid(),
                     AuditId = auditId,
                     ReportNumber = "ZU-HC-2026-001",
+                    AuditType = "Periodic",
                     ReportStatus = "Finalized",
+                    ComplianceLevelAr = "مقبول",
+                    ComplianceLevelEn = "Acceptable",
+                    RiskLevelAr = "منخفض",
+                    RiskLevelEn = "Low",
+                    ConclusionSummaryAr = "خلاصة",
+                    ConclusionSummaryEn = "Conclusion",
+                    AuditorSignOffName = "المدقق",
+                    TeamLeadSignOffName = "مدير الجودة",
                     ChecklistId = bindChecklist ? chkId : null,
                     ChecklistVersion = bindChecklist ? "1.0" : null,
+                    FinalizedByUserId = userId,
+                    FinalizedAtUtc = DefaultFinalizedAtUtc,
                     ContentSha256 = sha,
-                    SnapshotPayloadJson = BuildCompleteReportSnapshotJson(
-                        auditId,
-                        bindChecklist ? chkId : null,
-                        bindChecklist ? "1.0" : null,
-                        "ZU-HC-2026-001",
-                        sha,
-                        generatedAtUtc)
+                    SnapshotPayloadJson = snapJson
                 });
             }
 
@@ -323,7 +366,7 @@ namespace ZU.IsoSystem.Api.Tests
                     (userId, _, _, chkId, auditId) = await SeedAuditAsync(sp1);
                 }
 
-                var mutated = MutateSnapshotJson(BuildCompleteReportSnapshotJson(auditId, chkId, "1.0"), mutate);
+                var mutated = MutateSnapshotJson(BuildCanonicalSnapshotWithSha(auditId, userId, chkId, "1.0").Json, mutate);
                 await RewriteReportOnDiskAsync(root, auditId, r => r.SnapshotPayloadJson = mutated);
 
                 using var sp2 = BuildProvider(root);
@@ -363,7 +406,7 @@ namespace ZU.IsoSystem.Api.Tests
             {
                 (userIdGood, _, _, chkIdGood, auditIdGood) = await SeedAuditAsync(sp1);
             }
-            var upperSnap = BuildCompleteReportSnapshotJson(auditIdGood, chkIdGood, "1.0", contentSha256: new string('C', 64));
+            var (upperSnap, expectedSha) = BuildCanonicalSnapshotWithSha(auditIdGood, userIdGood, chkIdGood, "1.0", uppercaseShaInSnap: true);
             await RewriteReportOnDiskAsync(rootGood, auditIdGood, r => r.SnapshotPayloadJson = upperSnap);
 
             using (var sp2 = BuildProvider(rootGood))
@@ -372,7 +415,7 @@ namespace ZU.IsoSystem.Api.Tests
                 var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
                 var svc = BuildReportService(db);
                 var dto = await svc.BuildOfficialReportAsync(auditIdGood, userIdGood);
-                Assert.Equal(new string('C', 64), dto.Section10Approvals.ContentSha256);
+                Assert.Equal(expectedSha.ToUpperInvariant(), dto.Section10Approvals.ContentSha256);
             }
         }
 
@@ -471,7 +514,7 @@ namespace ZU.IsoSystem.Api.Tests
                 {
                     (userId, _, _, chkId, auditId) = await SeedAuditAsync(sp1);
                 }
-                var mutated = MutateSnapshotJson(BuildCompleteReportSnapshotJson(auditId, chkId, "1.0"), mutate);
+                var mutated = MutateSnapshotJson(BuildCanonicalSnapshotWithSha(auditId, userId, chkId, "1.0").Json, mutate);
                 await RewriteReportOnDiskAsync(root, auditId, r => r.SnapshotPayloadJson = mutated);
 
                 using var sp2 = BuildProvider(root);
@@ -501,7 +544,15 @@ namespace ZU.IsoSystem.Api.Tests
                 obj["section3Methodology"]!["workflowHistory"] = new JsonArray();
                 obj["checklistAppendix"]!["items"] = new JsonArray();
             });
-            await RewriteReportOnDiskAsync(validRoot, validAuditId, r => r.SnapshotPayloadJson = validEmptyJson);
+            var validEmptyDto = JsonSerializer.Deserialize<OfficialAuditReportDto>(validEmptyJson, CamelCaseTestOptions)!;
+            var validEmptySha = AuditReportService.ComputeCanonicalContentSha256(validEmptyDto, validUserId);
+            validEmptyDto.Section10Approvals.ContentSha256 = validEmptySha;
+            var finalEmptyJson = JsonSerializer.Serialize(validEmptyDto, CamelCaseTestOptions);
+            await RewriteReportOnDiskAsync(validRoot, validAuditId, r =>
+            {
+                r.ContentSha256 = validEmptySha;
+                r.SnapshotPayloadJson = finalEmptyJson;
+            });
 
             using (var sp2 = BuildProvider(validRoot))
             using (var scope = sp2.CreateScope())
