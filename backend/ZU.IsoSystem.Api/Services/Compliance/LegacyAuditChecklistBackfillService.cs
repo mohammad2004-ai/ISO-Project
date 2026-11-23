@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using ZU.IsoSystem.Api.Data;
 using ZU.IsoSystem.Api.Infrastructure.JsonStorage;
 using ZU.IsoSystem.Api.Models.DTOs;
@@ -21,7 +22,6 @@ namespace ZU.IsoSystem.Api.Services.Compliance
         private const string SoleV1ChecklistVersion = "1.0";
 
         private readonly IsoDbContext _db;
-        private readonly IJsonTransactionManager? _transactionManager;
         private readonly IJsonStore? _jsonStore;
         private readonly IJsonIntegrityValidator? _integrityValidator;
 
@@ -32,7 +32,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
             IJsonIntegrityValidator? integrityValidator = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
-            _transactionManager = transactionManager;
+            _ = transactionManager;
             _jsonStore = jsonStore;
             _integrityValidator = integrityValidator;
         }
@@ -69,90 +69,116 @@ namespace ZU.IsoSystem.Api.Services.Compliance
 
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, request.ApprovingUserId);
 
-            if (_transactionManager == null)
+            if (!_db.IsJsonStorage || !_db.SupportsTransactions)
             {
-                throw new InvalidOperationException("IJsonTransactionManager is required for atomic backfill execution.");
+                throw new InvalidOperationException("LegacyAuditChecklistBackfillService requires a native JSON storage context with transaction support.");
             }
 
-            var preCommitSnapshot = _jsonStore?.CommittedState;
-            await using var tx = await _transactionManager.BeginTransactionAsync(cancellationToken);
-
-            var freshPlan = await BuildDryRunReportInternalAsync(cancellationToken);
-            if (!string.Equals(freshPlan.DryRunFingerprint, request.ExpectedDryRunFingerprint.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (_jsonStore == null || _integrityValidator == null)
             {
-                await tx.RollbackAsync(cancellationToken);
-                throw new TransitionValidationException(
-                    "BACKFILL_FINGERPRINT_MISMATCH",
-                    "تغيرت حالة البيانات منذ الفحص المسبق؛ البصمة المعتمدة لا تطابق الحالة الحالية.");
+                throw new InvalidOperationException("IJsonStore and IJsonIntegrityValidator are required for fail-closed post-commit integrity verification.");
             }
 
-            if (freshPlan.HasBlockingOutcomes)
+            await using IDbContextTransaction? dbTx = await _db.BeginStorageTransactionAsync(cancellationToken);
+            if (dbTx is not IJsonTransactionSession tx || !_db.HasActiveStorageTransaction)
             {
-                await tx.RollbackAsync(cancellationToken);
-                throw new TransitionValidationException(
-                    "BACKFILL_BLOCKING_OUTCOMES_EXIST",
-                    "لا يمكن تنفيذ الربط الآلي مع وجود حالات تعارض أو عناصر مفقودة أو حالات تتطلب مراجعة يدوية.");
-            }
-
-            var eligibleItems = freshPlan.Audits
-                .Where(a => (a.Outcome == AuditChecklistResolutionOutcome.RESOLVABLE_FROM_ARTIFACTS ||
-                             a.Outcome == AuditChecklistResolutionOutcome.RESOLVABLE_BY_VERIFIED_SOLE_V1_RULE) &&
-                            a.CurrentInstitutionalChecklistId == null &&
-                            a.CandidateChecklistId.HasValue)
-                .OrderBy(a => a.AuditId)
-                .ToList();
-
-            var boundIds = new List<Guid>(eligibleItems.Count);
-            if (eligibleItems.Count == 0)
-            {
-                // Idempotent no-op: roll back empty transaction without writing WAL or collection files
-                await tx.RollbackAsync(cancellationToken);
-            }
-            else
-            {
-                var targetMap = eligibleItems.ToDictionary(x => x.AuditId, x => x.CandidateChecklistId!.Value);
-                var targetAuditIds = targetMap.Keys.ToList();
-                var auditsToBind = await _db.Audits
-                    .Where(a => targetAuditIds.Contains(a.Id))
-                    .OrderBy(a => a.Id)
-                    .ToListAsync(cancellationToken);
-
-                foreach (var audit in auditsToBind)
+                if (dbTx != null)
                 {
-                    if (audit.InstitutionalChecklistId.HasValue)
+                    await dbTx.RollbackAsync(CancellationToken.None);
+                }
+                throw new InvalidOperationException("Context-owned IJsonTransactionSession could not be established.");
+            }
+
+            JsonIsoStateSnapshot detachedPreCommitSnapshot = CloneDetachedSnapshot(_jsonStore.CommittedState);
+            List<Guid> boundIds;
+            AuditChecklistBackfillDryRunReport freshPlan;
+            List<AuditChecklistBackfillItem> eligibleItems;
+
+            try
+            {
+                // Revalidate active Quality Manager authorization inside the transaction against WorkingState
+                await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, request.ApprovingUserId);
+
+                freshPlan = await BuildDryRunReportInternalAsync(cancellationToken);
+                if (!string.Equals(freshPlan.DryRunFingerprint, request.ExpectedDryRunFingerprint.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync(cancellationToken);
+                    throw new TransitionValidationException(
+                        "BACKFILL_FINGERPRINT_MISMATCH",
+                        "تغيرت حالة البيانات منذ الفحص المسبق؛ البصمة المعتمدة لا تطابق الحالة الحالية.");
+                }
+
+                if (freshPlan.HasBlockingOutcomes)
+                {
+                    await tx.RollbackAsync(cancellationToken);
+                    throw new TransitionValidationException(
+                        "BACKFILL_BLOCKING_OUTCOMES_EXIST",
+                        "لا يمكن تنفيذ الربط الآلي مع وجود حالات تعارض أو عناصر مفقودة أو حالات تتطلب مراجعة يدوية.");
+                }
+
+                eligibleItems = freshPlan.Audits
+                    .Where(a => (a.Outcome == AuditChecklistResolutionOutcome.RESOLVABLE_FROM_ARTIFACTS ||
+                                 a.Outcome == AuditChecklistResolutionOutcome.RESOLVABLE_BY_VERIFIED_SOLE_V1_RULE) &&
+                                a.CurrentInstitutionalChecklistId == null &&
+                                a.CandidateChecklistId.HasValue)
+                    .OrderBy(a => a.AuditId)
+                    .ToList();
+
+                boundIds = new List<Guid>(eligibleItems.Count);
+                if (eligibleItems.Count == 0)
+                {
+                    // Idempotent no-op: roll back empty transaction without writing WAL or collection files
+                    await tx.RollbackAsync(cancellationToken);
+                }
+                else
+                {
+                    var targetMap = eligibleItems.ToDictionary(x => x.AuditId, x => x.CandidateChecklistId!.Value);
+                    var targetAuditIds = targetMap.Keys.ToList();
+                    var auditsToBind = await _db.Audits
+                        .Where(a => targetAuditIds.Contains(a.Id))
+                        .OrderBy(a => a.Id)
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var audit in auditsToBind)
                     {
-                        await tx.RollbackAsync(cancellationToken);
-                        throw new TransitionValidationException(
-                            "BACKFILL_UNEXPECTED_EXISTING_BINDING",
-                            $"عملية التدقيق '{audit.Id}' مرتبطة مسبقاً بقائمة تدقيق.");
+                        if (audit.InstitutionalChecklistId.HasValue)
+                        {
+                            await tx.RollbackAsync(cancellationToken);
+                            throw new TransitionValidationException(
+                                "BACKFILL_UNEXPECTED_EXISTING_BINDING",
+                                $"عملية التدقيق '{audit.Id}' مرتبطة مسبقاً بقائمة تدقيق.");
+                        }
+
+                        audit.InstitutionalChecklistId = targetMap[audit.Id];
+                        boundIds.Add(audit.Id);
                     }
 
-                    audit.InstitutionalChecklistId = targetMap[audit.Id];
-                    boundIds.Add(audit.Id);
+                    await _db.SaveChangesAsync(cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
                 }
-
-                await _db.SaveChangesAsync(cancellationToken);
-                await tx.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                if (!tx.IsCompleted)
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                }
+                throw;
             }
 
-            var integrityPassed = true;
-            var integritySummary = "Post-commit integrity check not configured.";
-            if (_jsonStore != null && _integrityValidator != null)
+            var committedAfter = _jsonStore.CommittedState;
+            if (boundIds.Count > 0)
             {
-                var committedAfter = _jsonStore.CommittedState;
-                if (boundIds.Count > 0 && preCommitSnapshot != null)
-                {
-                    _integrityValidator.ValidateCommit(preCommitSnapshot, committedAfter);
-                }
-                var report = _integrityValidator.InspectIntegrity(committedAfter);
-                integrityPassed = report.IsValid;
-                integritySummary = report.IsValid
-                    ? "OK (0 integrity errors)"
-                    : string.Join(" | ", report.Errors);
-                if (!report.IsValid)
-                {
-                    throw new InvalidOperationException($"Post-commit integrity inspection failed: {integritySummary}");
-                }
+                _integrityValidator.ValidateCommit(detachedPreCommitSnapshot, committedAfter);
+            }
+
+            var report = _integrityValidator.InspectIntegrity(committedAfter);
+            var integritySummary = report.IsValid
+                ? "OK (0 integrity errors)"
+                : string.Join(" | ", report.Errors);
+            if (!report.IsValid)
+            {
+                throw new InvalidOperationException($"Post-commit integrity inspection failed: {integritySummary}");
             }
 
             return new AuditChecklistBackfillExecutionResult
@@ -167,9 +193,16 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                 BoundBySoleV1RuleCount = eligibleItems.Count(i => i.Outcome == AuditChecklistResolutionOutcome.RESOLVABLE_BY_VERIFIED_SOLE_V1_RULE),
                 NoCatalogueApplicableCount = freshPlan.NoCatalogueApplicable,
                 BoundAuditIds = boundIds.OrderBy(id => id).ToList(),
-                PostCommitIntegrityPassed = integrityPassed,
+                PostCommitIntegrityPassed = report.IsValid,
                 PostCommitIntegritySummary = integritySummary
             };
+        }
+
+        private static JsonIsoStateSnapshot CloneDetachedSnapshot(JsonIsoStateSnapshot source)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(source, JsonEntitySerializer.SerializerOptions);
+            return JsonSerializer.Deserialize<JsonIsoStateSnapshot>(bytes, JsonEntitySerializer.SerializerOptions)
+                ?? throw new InvalidOperationException("Failed to materialize detached pre-commit JSON snapshot.");
         }
 
         private async Task<AuditChecklistBackfillDryRunReport> BuildDryRunReportInternalAsync(CancellationToken cancellationToken)
