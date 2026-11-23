@@ -124,6 +124,10 @@ namespace ZU.IsoSystem.Api.Services.Reporting
                     $"{s1.AuthorizationSourceDocumentId ?? "-"} | {s1.AuthorizationIssuingAuthority ?? "-"}",
                     rtl);
             }
+            b.AddKeyValue(
+                Pick(lang, "عنوان وثيقة التفويض", "Authorization Document Title"),
+                string.IsNullOrWhiteSpace(s1.AuthorizationDocumentTitle) ? "-" : s1.AuthorizationDocumentTitle,
+                rtl);
             b.AddParagraph(Pick(lang, s1.ManualReferenceNoteAr, s1.ManualReferenceNoteEn), 8.5, false, rtl, 6, 4);
         }
 

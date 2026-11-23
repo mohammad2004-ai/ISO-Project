@@ -21,6 +21,7 @@ using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
 using ZU.IsoSystem.Api.Services;
 using ZU.IsoSystem.Api.Services.Compliance;
+using ZU.IsoSystem.Api.Services.Reporting;
 using ZU.IsoSystem.Api.Services.Security;
 using ZU.IsoSystem.Api.Services.Storage;
 using ZU.IsoSystem.Api.Services.Validation;
@@ -1131,6 +1132,57 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal("Mem Mutated Title", memAfterGate.DocumentTitle);
                 Assert.Equal("MEM-DOC-MUTATED", memAfterGate.SourceDocumentId);
             }
+        }
+
+        // Test K: PDF Exporter Section 1 AuthorizationDocumentTitle sensitivity (and independence from AuthorizationSourceDocumentId)
+        [Fact]
+        public async Task TestK_PdfExport_ChangesOutputWhenOnlyAuthorizationDocumentTitleChanges()
+        {
+            var root = CreateTempRoot();
+            var (qmId, _, _, _, auditId) = await SeedAndFinalizeRealAuditAsync(root);
+
+            OfficialAuditReportDto baseDto;
+            using (var sp = BuildProvider(root))
+            using (var scope = sp.CreateScope())
+            {
+                var svc = CreateReportService(scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>());
+                baseDto = await svc.BuildOfficialReportAsync(auditId, qmId);
+            }
+
+            var cloneJson = JsonSerializer.Serialize(baseDto);
+            var modifiedDto = JsonSerializer.Deserialize<OfficialAuditReportDto>(cloneJson)!;
+            modifiedDto.Section1GeneralInfo.AuthorizationDocumentTitle = "Different Authorization Decree 2027";
+
+            foreach (var lang in new[] { ReportExportLanguage.En, ReportExportLanguage.Ar })
+            {
+                var pdf1 = OfficialAuditReportPdfExporter.Generate(baseDto, lang);
+                var pdf2 = OfficialAuditReportPdfExporter.Generate(modifiedDto, lang);
+
+                Assert.NotEmpty(pdf1);
+                Assert.NotEmpty(pdf2);
+                Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdf1, 0, Math.Min(5, pdf1.Length)));
+                Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdf2, 0, Math.Min(5, pdf2.Length)));
+                Assert.False(pdf1.AsSpan().SequenceEqual(pdf2));
+            }
+
+            // Also verify rendering is independent of AuthorizationSourceDocumentId / AuthorizationIssuingAuthority
+            var noSrcDto1 = JsonSerializer.Deserialize<OfficialAuditReportDto>(cloneJson)!;
+            noSrcDto1.Section1GeneralInfo.AuthorizationSourceDocumentId = null;
+            noSrcDto1.Section1GeneralInfo.AuthorizationIssuingAuthority = null;
+            noSrcDto1.Section1GeneralInfo.AuthorizationDocumentTitle = null;
+
+            var noSrcDto2 = JsonSerializer.Deserialize<OfficialAuditReportDto>(cloneJson)!;
+            noSrcDto2.Section1GeneralInfo.AuthorizationSourceDocumentId = null;
+            noSrcDto2.Section1GeneralInfo.AuthorizationIssuingAuthority = null;
+            noSrcDto2.Section1GeneralInfo.AuthorizationDocumentTitle = "Standalone Title Without Source Doc";
+
+            var pdfFallback = OfficialAuditReportPdfExporter.Generate(noSrcDto1, ReportExportLanguage.En);
+            var pdfWithTitle = OfficialAuditReportPdfExporter.Generate(noSrcDto2, ReportExportLanguage.En);
+            Assert.NotEmpty(pdfFallback);
+            Assert.NotEmpty(pdfWithTitle);
+            Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdfFallback, 0, Math.Min(5, pdfFallback.Length)));
+            Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdfWithTitle, 0, Math.Min(5, pdfWithTitle.Length)));
+            Assert.False(pdfFallback.AsSpan().SequenceEqual(pdfWithTitle));
         }
     }
 }
