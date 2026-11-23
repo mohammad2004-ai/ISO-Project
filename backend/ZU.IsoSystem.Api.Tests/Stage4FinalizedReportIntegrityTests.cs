@@ -1031,9 +1031,11 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Contains(gate.CycleLabel!, docxXml, StringComparison.Ordinal);
                 Assert.Contains(gate.ProvenanceStatus!, docxXml, StringComparison.Ordinal);
                 Assert.Contains(gate.IssuingAuthority!, docxXml, StringComparison.Ordinal);
+                Assert.Contains(gate.DocumentTitle!, docxXml, StringComparison.Ordinal);
                 Assert.Contains(gate.SourceDocumentId!, docxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("MUTATED-REF-999", docxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Mutated Authority", docxXml, StringComparison.Ordinal);
+                Assert.DoesNotContain("Mutated Title", docxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("DOC-MUTATED-999", docxXml, StringComparison.Ordinal);
 
                 // Read-only invariant: report, hash, audit binding, and all 4 mutated live gate fields remain untouched by reads
@@ -1105,10 +1107,13 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Contains(gate.CycleLabel!, memDocxXml, StringComparison.Ordinal);
                 Assert.Contains(gate.ProvenanceStatus!, memDocxXml, StringComparison.Ordinal);
                 Assert.Contains(gate.IssuingAuthority!, memDocxXml, StringComparison.Ordinal);
+                Assert.Contains(gate.DocumentTitle!, memDocxXml, StringComparison.Ordinal);
                 Assert.Contains(gate.SourceDocumentId!, memDocxXml, StringComparison.Ordinal);
+                Assert.DoesNotContain(AuditAuthorizationGatePolicy.StatusPending, memDocxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("MEM-MUTATED-REF", memDocxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("2099/2100", memDocxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("Mem Mutated Authority", memDocxXml, StringComparison.Ordinal);
+                Assert.DoesNotContain("Mem Mutated Title", memDocxXml, StringComparison.Ordinal);
                 Assert.DoesNotContain("MEM-DOC-MUTATED", memDocxXml, StringComparison.Ordinal);
 
                 var memAfterReport = await memDb.OfficialAuditReports.AsNoTracking().SingleAsync(r => r.AuditId == auditId);
