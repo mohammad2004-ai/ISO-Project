@@ -63,7 +63,10 @@ namespace ZU.IsoSystem.Api.Tests
             var map = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
-                map[Path.GetRelativePath(root, file)] = File.ReadAllBytes(file);
+                var rel = Path.GetRelativePath(root, file)
+                    .Replace(Path.DirectorySeparatorChar, '/')
+                    .Replace(Path.AltDirectorySeparatorChar, '/');
+                map[rel] = File.ReadAllBytes(file);
             }
             return map;
         }

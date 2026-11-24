@@ -512,7 +512,10 @@ namespace ZU.IsoSystem.Api.Tests
             var map = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
-                map[Path.GetRelativePath(root, file)] = File.ReadAllBytes(file);
+                var rel = Path.GetRelativePath(root, file)
+                    .Replace(Path.DirectorySeparatorChar, '/')
+                    .Replace(Path.AltDirectorySeparatorChar, '/');
+                map[rel] = File.ReadAllBytes(file);
             }
             return map;
         }
@@ -530,9 +533,9 @@ namespace ZU.IsoSystem.Api.Tests
             await Task.Delay(25);
             var beforeBytes = CaptureAllRootBytes(root);
             Assert.True(beforeBytes.ContainsKey("manifest.json"));
-            Assert.True(beforeBytes.ContainsKey(Path.Combine("indexes", "users_by_identifier.json")));
-            Assert.True(beforeBytes.ContainsKey(Path.Combine("indexes", "active_hc_rep.json")));
-            Assert.True(beforeBytes.ContainsKey(Path.Combine("indexes", "audits_by_unit_status.json")));
+            Assert.True(beforeBytes.ContainsKey("indexes/users_by_identifier.json"));
+            Assert.True(beforeBytes.ContainsKey("indexes/active_hc_rep.json"));
+            Assert.True(beforeBytes.ContainsKey("indexes/audits_by_unit_status.json"));
 
             using (var sp2 = BuildIsolatedStorageProvider(root))
             {
