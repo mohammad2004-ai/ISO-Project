@@ -26,6 +26,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
         public const string ExpectedCatalogueId = "ZU_INTERNAL_AUDIT_CATALOGUE_ISO21001_2025";
         public const string ExpectedPdfFileName = "كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf";
         public const string ExpectedPdfSha256 = "b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3";
+        public const string ExpectedSourceJsonSha256 = "92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a";
         public const int ExpectedPdfPageCount = 10;
         public const long ExpectedPdfFileSizeBytes = 396258;
         public const string DefaultRelativeSourceJsonPath = "docs/v2/source-data/zu_university_internal_audit_catalogue_iso21001_2025.json";
@@ -65,9 +66,9 @@ namespace ZU.IsoSystem.Api.Services.Compliance
             var hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
             var bytes = new byte[16];
             Array.Copy(hash, bytes, 16);
-            bytes[6] = (byte)((bytes[6] & 0x0F) | 0x50);
+            bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80);
             bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
-            return new Guid(bytes);
+            return new Guid(bytes, bigEndian: true);
         }
 
         public async Task<V2CatalogueImportDryRunReport> RunDryRunAsync(
@@ -247,6 +248,11 @@ namespace ZU.IsoSystem.Api.Services.Compliance
             {
                 var rawBytes = await File.ReadAllBytesAsync(resolvedPath, cancellationToken);
                 sourceJsonSha256 = Convert.ToHexString(SHA256.HashData(rawBytes)).ToLowerInvariant();
+                if (!string.Equals(sourceJsonSha256, ExpectedSourceJsonSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    validationErrors.Add(
+                        $"Source JSON SHA-256 mismatch: expected '{ExpectedSourceJsonSha256}', actual '{sourceJsonSha256}'.");
+                }
                 try
                 {
                     source = JsonSerializer.Deserialize<SourceCatalogueRoot>(rawBytes, new JsonSerializerOptions
@@ -272,6 +278,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
             bool allIsoNull = true;
             bool libraryAnomalyPreserved = false;
             var hcV2Proj = new V2HealthCenterProjectionSummary();
+            var collegesV2Proj = new V2HealthCenterProjectionSummary();
 
             if (source != null)
             {
@@ -285,7 +292,8 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                     ref missingEnQ, ref missingEnEv,
                     ref allIsoNull,
                     ref libraryAnomalyPreserved,
-                    out hcV2Proj);
+                    out hcV2Proj,
+                    out collegesV2Proj);
             }
 
             var existingChecklists = await _db.InstitutionalChecklists
@@ -429,8 +437,9 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                 InstitutionalRatificationReference = source?.Source?.InstitutionalRatificationReference,
                 EnglishTranslationStatus = source?.ImportRules?.EnglishTranslationStatus ?? "NOT_PROVIDED_BY_SOURCE",
                 QuestionEvidenceMappingStatus = source?.ImportRules?.QuestionEvidenceRelationship ?? "EVIDENCE_BUNDLE_AT_DOMAIN_LEVEL; per-question expansion requires validation",
-                DeferredCollegeUxStatus = source?.Entities?.FirstOrDefault(e => e.UnitCode == "COLLEGES")?.UiStatus ?? "DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION",
-                IdDerivationScheme = "SHA-256('ZU_ISO_V2_CATALOGUE|ZU_OFFICIAL_INTERNAL_AUDIT_BOOK|2.0|<EntityType>|<SourceCode>') first 16 bytes with RFC 4122 version/variant bits",
+                CollegeUxDecisionStatus = "REQUIRED_PER_SUPERVISOR_DIRECTION",
+                SourceHistoricalCollegeUiStatus = source?.Entities?.FirstOrDefault(e => e.UnitCode == "COLLEGES")?.UiStatus,
+                IdDerivationScheme = "RFC 9562 UUIDv8 (big-endian) from SHA-256('ZU_ISO_V2_CATALOGUE|ZU_OFFICIAL_INTERNAL_AUDIT_BOOK|2.0|<EntityType>|<SourceCode>') first 16 bytes; uniqueness guaranteed by deterministic naming scheme over the catalogue inventory",
                 SourceJsonSha256 = sourceJsonSha256,
                 SourcePdfSha256 = source?.Source?.Sha256 ?? string.Empty
             };
@@ -474,6 +483,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                 LibraryAnomalyPreserved = libraryAnomalyPreserved,
                 InferredQuestionEvidenceLinksCount = 0,
                 HealthCenterV2Projection = hcV2Proj,
+                CollegesV2Projection = collegesV2Proj,
                 HealthCenterV1Projection = hcV1Proj,
                 AuditInventory = auditInventory,
                 ActivationGatePassed = blockingReasons.Count == 0 && !v2ExactMatch,
@@ -587,10 +597,12 @@ namespace ZU.IsoSystem.Api.Services.Compliance
             ref int missingEnQ, ref int missingEnEv,
             ref bool allIsoNull,
             ref bool libraryAnomalyPreserved,
-            out V2HealthCenterProjectionSummary hcProj)
+            out V2HealthCenterProjectionSummary hcProj,
+            out V2HealthCenterProjectionSummary collegesProj)
         {
             materialized = null;
             hcProj = new V2HealthCenterProjectionSummary();
+            collegesProj = new V2HealthCenterProjectionSummary();
 
             if (!string.Equals(source.CatalogueId, ExpectedCatalogueId, StringComparison.Ordinal))
                 errors.Add($"Unexpected catalogue_id '{source.CatalogueId}'.");
@@ -773,6 +785,15 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                     if (string.Equals(actualProf.UnitCode, "HEALTH_CENTER", StringComparison.Ordinal))
                     {
                         hcProj = new V2HealthCenterProjectionSummary
+                        {
+                            DomainCount = commonDom + pDom,
+                            QuestionCount = commonQ + pQ,
+                            EvidenceItemCount = commonEv + pEv
+                        };
+                    }
+                    else if (string.Equals(actualProf.UnitCode, "COLLEGES", StringComparison.Ordinal))
+                    {
+                        collegesProj = new V2HealthCenterProjectionSummary
                         {
                             DomainCount = commonDom + pDom,
                             QuestionCount = commonQ + pQ,

@@ -253,6 +253,7 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.True(dry1.SourceValidationPassed);
             Assert.Empty(dry1.ValidationErrors);
             Assert.Equal(V2CatalogueImportService.ExpectedPdfSha256, dry1.SourcePdfSha256);
+            Assert.Equal(V2CatalogueImportService.ExpectedSourceJsonSha256, dry1.SourceJsonSha256);
             Assert.Equal(9, dry1.CommonDomainsCount);
             Assert.Equal(24, dry1.CommonQuestionsCount);
             Assert.Equal(28, dry1.CommonEvidenceItemsCount);
@@ -280,7 +281,12 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.True(dry1.AllIsoClauseHintsNull);
             Assert.True(dry1.LibraryAnomalyPreserved);
             Assert.Equal(0, dry1.InferredQuestionEvidenceLinksCount);
-            Assert.Equal("DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION", dry1.ImportManifest.DeferredCollegeUxStatus);
+            Assert.Equal("REQUIRED_PER_SUPERVISOR_DIRECTION", dry1.ImportManifest.CollegeUxDecisionStatus);
+            Assert.NotEqual("DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION", dry1.ImportManifest.CollegeUxDecisionStatus);
+            Assert.Equal("DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION", dry1.ImportManifest.SourceHistoricalCollegeUiStatus);
+            Assert.Equal(13, dry1.CollegesV2Projection.DomainCount);
+            Assert.Equal(32, dry1.CollegesV2Projection.QuestionCount);
+            Assert.Equal(36, dry1.CollegesV2Projection.EvidenceItemCount);
             Assert.Equal("PROJECT_OWNER_SELECTED", dry1.ImportManifest.SourceSelectionStatus);
             Assert.Null(dry1.ImportManifest.InstitutionalRatificationReference);
             Assert.Equal(13, dry1.HealthCenterV2Projection.DomainCount);
@@ -591,6 +597,145 @@ namespace ZU.IsoSystem.Api.Tests
                     ApprovingUserId = qmId
                 }));
                 Assert.Equal("V2_ACTIVATION_GATE_BLOCKED", ex.ErrorCode);
+            }
+        }
+
+        // Stage 6.1 Correction A: RFC 9562 UUIDv8 known-answer tests, nibble/variant checks, and full inventory uniqueness
+        [Fact]
+        public void Stage6_1_CorrectionA_Rfc9562UuidV8KnownAnswerAndUniquenessTests()
+        {
+            var chkGuid = V2CatalogueImportService.DeriveDeterministicGuid("CHECKLIST", "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK");
+            var domGuid = V2CatalogueImportService.DeriveDeterministicGuid("DOMAIN", "COM-01");
+            var qGuid = V2CatalogueImportService.DeriveDeterministicGuid("QUESTION", "COM-01-Q01");
+            var evGuid = V2CatalogueImportService.DeriveDeterministicGuid("EVIDENCE", "COM-01-E01");
+
+            Assert.Equal(Guid.Parse("74d0daaf-1061-89ce-a660-4ae49e58e51e"), chkGuid);
+            Assert.Equal(Guid.Parse("dccdb052-a395-80f9-9e36-bf6852e3fb9c"), domGuid);
+            Assert.Equal(Guid.Parse("eeae6aba-33b0-8169-ab9d-c0b4ef6bf8b7"), qGuid);
+            Assert.Equal(Guid.Parse("066c59da-f4fb-841b-91b0-1774bab99efb"), evGuid);
+
+            foreach (var g in new[] { chkGuid, domGuid, qGuid, evGuid })
+            {
+                var be = g.ToByteArray(bigEndian: true);
+                Assert.Equal(8, be[6] >> 4); // RFC 9562 UUIDv8 version nibble
+                Assert.Equal(2, be[8] >> 6); // RFC 9562 variant 10xx
+            }
+
+            // Determinism across repeated calls
+            Assert.Equal(chkGuid, V2CatalogueImportService.DeriveDeterministicGuid("CHECKLIST", "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK"));
+            Assert.Equal(domGuid, V2CatalogueImportService.DeriveDeterministicGuid("DOMAIN", "COM-01"));
+
+            // Uniqueness across all 1 + 39 + 72 + 83 = 195 actual catalogue identifiers
+            var jsonPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", V2CatalogueImportService.DefaultRelativeSourceJsonPath));
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(jsonPath));
+            var allIds = new HashSet<Guid> { chkGuid };
+
+            void CollectDomains(JsonElement domainsEl)
+            {
+                foreach (var d in domainsEl.EnumerateArray())
+                {
+                    Assert.True(allIds.Add(V2CatalogueImportService.DeriveDeterministicGuid("DOMAIN", d.GetProperty("code").GetString()!)));
+                    foreach (var q in d.GetProperty("questions").EnumerateArray())
+                    {
+                        Assert.True(allIds.Add(V2CatalogueImportService.DeriveDeterministicGuid("QUESTION", q.GetProperty("code").GetString()!)));
+                    }
+                    foreach (var e in d.GetProperty("evidence_items").EnumerateArray())
+                    {
+                        Assert.True(allIds.Add(V2CatalogueImportService.DeriveDeterministicGuid("EVIDENCE", e.GetProperty("code").GetString()!)));
+                    }
+                }
+            }
+
+            CollectDomains(doc.RootElement.GetProperty("common_domains"));
+            foreach (var ent in doc.RootElement.GetProperty("entities").EnumerateArray())
+            {
+                CollectDomains(ent.GetProperty("domains"));
+            }
+            Assert.Equal(1 + 39 + 72 + 83, allIds.Count);
+        }
+
+        // Stage 6.1 Correction B: Pinned Source JSON SHA-256 rejects Arabic content tampering & metadata tampering with zero writes
+        [Fact]
+        public async Task Stage6_1_CorrectionB_PinnedSourceJsonSha256_RejectsTamperedContentAndMetadataWithZeroWrites()
+        {
+            var root = CreateTempRoot();
+            Guid qmId;
+            using (var spSeed = BuildProvider(root))
+            {
+                (qmId, _, _, _, _, _, _, _) = await SeedV1BaselineAsync(spSeed, bindAudit: true);
+            }
+
+            var bytesBefore = CaptureStoreBytes(root);
+            var approvedJsonPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", V2CatalogueImportService.DefaultRelativeSourceJsonPath));
+            var approvedText = await File.ReadAllTextAsync(approvedJsonPath);
+
+            // Test 1: Exact approved JSON passes pinned hash check
+            using (var sp1 = BuildProvider(root))
+            using (var scope = sp1.CreateScope())
+            {
+                var importer = scope.ServiceProvider.GetRequiredService<IV2CatalogueImportService>();
+                var dry = await importer.RunDryRunAsync(new V2CatalogueImportRequest { SourceJsonPath = approvedJsonPath });
+                Assert.True(dry.SourceValidationPassed);
+                Assert.Equal(V2CatalogueImportService.ExpectedSourceJsonSha256, dry.SourceJsonSha256);
+                Assert.True(dry.ActivationGatePassed);
+            }
+
+            // Test 2: Arabic content tampering (same valid JSON & counts) -> rejected even with matching dry-run fingerprint
+            var tamperedContentPath = Path.Combine(CreateTempRoot(), "tampered_arabic.json");
+            var tamperedArabic = approvedText.Replace("هل يوجد هيكل تنظيمي معتمد ومحدث؟", "هل يوجد هيكل تنظيمي معدل؟");
+            Assert.NotEqual(approvedText, tamperedArabic);
+            await File.WriteAllTextAsync(tamperedContentPath, tamperedArabic);
+
+            using (var sp2 = BuildProvider(root))
+            using (var scope = sp2.CreateScope())
+            {
+                var importer = scope.ServiceProvider.GetRequiredService<IV2CatalogueImportService>();
+                var dryTampered = await importer.RunDryRunAsync(new V2CatalogueImportRequest { SourceJsonPath = tamperedContentPath });
+                Assert.False(dryTampered.SourceValidationPassed);
+                Assert.False(dryTampered.ActivationGatePassed);
+                Assert.Contains(dryTampered.ValidationErrors, e => e.Contains("Source JSON SHA-256 mismatch"));
+
+                var ex = await Assert.ThrowsAsync<TransitionValidationException>(() => importer.ExecuteApprovedImportAndActivationAsync(new V2CatalogueImportApprovalRequest
+                {
+                    ExplicitlyApproved = true,
+                    ExpectedDryRunFingerprint = dryTampered.DryRunFingerprint,
+                    ApprovingUserId = qmId,
+                    SourceJsonPath = tamperedContentPath
+                }));
+                Assert.Equal("V2_ACTIVATION_GATE_BLOCKED", ex.ErrorCode);
+            }
+
+            // Test 3: Metadata tampering (same counts & structure) -> rejected
+            var tamperedMetaPath = Path.Combine(CreateTempRoot(), "tampered_meta.json");
+            var tamperedMeta = approvedText.Replace("نسخة رسمية للاعتماد", "نسخة معدلة");
+            Assert.NotEqual(approvedText, tamperedMeta);
+            await File.WriteAllTextAsync(tamperedMetaPath, tamperedMeta);
+
+            using (var sp3 = BuildProvider(root))
+            using (var scope = sp3.CreateScope())
+            {
+                var importer = scope.ServiceProvider.GetRequiredService<IV2CatalogueImportService>();
+                var dryMeta = await importer.RunDryRunAsync(new V2CatalogueImportRequest { SourceJsonPath = tamperedMetaPath });
+                Assert.False(dryMeta.SourceValidationPassed);
+                Assert.False(dryMeta.ActivationGatePassed);
+                Assert.Contains(dryMeta.ValidationErrors, e => e.Contains("Source JSON SHA-256 mismatch"));
+
+                var ex = await Assert.ThrowsAsync<TransitionValidationException>(() => importer.ExecuteApprovedImportAndActivationAsync(new V2CatalogueImportApprovalRequest
+                {
+                    ExplicitlyApproved = true,
+                    ExpectedDryRunFingerprint = dryMeta.DryRunFingerprint,
+                    ApprovingUserId = qmId,
+                    SourceJsonPath = tamperedMetaPath
+                }));
+                Assert.Equal("V2_ACTIVATION_GATE_BLOCKED", ex.ErrorCode);
+            }
+
+            // Test 4: Byte-for-byte zero-write guarantee across all rejected Dry-Runs and rejected executions
+            var bytesAfter = CaptureStoreBytes(root);
+            Assert.Equal(bytesBefore.Keys, bytesAfter.Keys);
+            foreach (var kv in bytesBefore)
+            {
+                Assert.Equal(kv.Value, bytesAfter[kv.Key]);
             }
         }
     }

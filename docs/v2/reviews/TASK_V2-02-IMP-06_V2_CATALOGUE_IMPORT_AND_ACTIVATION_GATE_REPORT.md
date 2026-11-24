@@ -19,7 +19,7 @@ Stage 6 implements the deterministic, idempotent Zarqa University Internal Audit
 Verified inventory counts:
 - **Common layer:** `9` domains (`DomainScope = "Shared"`, `ApplicableUnitCode = null`), `24` questions, `28` evidence items.
 - **Entity-specific layer:** `30` domains (`DomainScope = "UnitSpecific"`), `48` questions, `55` evidence items across 8 profiles in exact source order:
-  - `COLLEGES`: `4` / `8` / `8` (`ui_status = DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION`)
+  - `COLLEGES`: `4` / `8` / `8` (historical source `ui_status = DEFERRED_PENDING_PROJECT_OWNER_COLLEGE_UX_DECISION`; current supervisor direction `CollegeUxDecisionStatus = REQUIRED_PER_SUPERVISOR_DIRECTION` — shared React app with distinct per-college workspace using the shared `13/32/36` `COLLEGES` projection; UX not yet implemented in Stage 6)
   - `LIBRARY`: `4` / `7` / `7` (duplicate labels `"اشتراكات"` and `"تقارير التحديث"` preserved separately under `LIB-03` and `LIB-04`)
   - `COMPUTER_CENTER`: `3` / `6` / `6`
   - `HEALTH_CENTER`: `4` / `7` / `8` (Common + Health Center projection = `13` / `31` / `36`)
@@ -33,7 +33,7 @@ Verified inventory counts:
 ---
 
 ## 3. Deterministic ID Derivation, Dry-Run & Activation Gate
-- **ID Derivation (`DeriveDeterministicGuid`):** SHA-256 over `"ZU_ISO_V2_CATALOGUE|ZU_OFFICIAL_INTERNAL_AUDIT_BOOK|2.0|<EntityType>|<SourceCode>"` (first 16 bytes with RFC 4122 version/variant bits). Zero `Guid.NewGuid()` calls; stable across repeated imports and process restarts with zero cross-entity collisions.
+- **ID Derivation (`DeriveDeterministicGuid`):** RFC 9562 UUIDv8 (explicit big-endian `.NET Guid(bytes, bigEndian: true)`) over SHA-256(`"ZU_ISO_V2_CATALOGUE|ZU_OFFICIAL_INTERNAL_AUDIT_BOOK|2.0|<EntityType>|<SourceCode>"`) first 16 bytes. Zero `Guid.NewGuid()` calls; stable across repeated imports and process restarts with uniqueness guaranteed by the deterministic naming scheme over the catalogue inventory.
 - **Dry-Run (`RunDryRunAsync`):** Read-only; produces complete inventory counts, per-profile validation, translation/ISO/Library/Health-Center checks, `ILegacyAuditChecklistBackfillService` audit inventory, activation gate result, `V2CatalogueImportManifest`, and deterministic `DryRunFingerprint`. Verified byte-for-byte zero writes on a disposable `FileSystemJsonStore`.
 - **Full Activation Gate:** Reuses `ILegacyAuditChecklistBackfillService.RunDryRunAsync` across **all** audits (bound and unbound) and requires:
   - `ConflictingReferences == 0`, `MissingChild == 0`, `ManualReviewRequired == 0`
@@ -61,8 +61,8 @@ Verified inventory counts:
 
 ## 6. Verification Results
 - **Build:** `dotnet build backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj --no-restore` — **Succeeded** (`0 Error(s)`, `1 Warning(s)` — pre-existing `SqlPayloadLexicalScannerTests.cs(180,54): warning CS8625`; 0 new warnings).
-- **Stage 6 Focused Tests** (`Stage6V2CatalogueImportAndActivationTests`): **5 passed, 0 failed, 0 skipped**.
-- **12-Class Backend Regression Suite** (`Dev04`, `Dev07`, `Dev08`, `Dev09`, `Stage2_2`–`Stage2_5`, `Stage3`, `Stage4`, `Stage5`, `Stage6`): **110 passed, 0 failed, 0 skipped**.
+- **Stage 6 Focused Tests** (`Stage6V2CatalogueImportAndActivationTests`): **7 passed, 0 failed, 0 skipped**.
+- **12-Class Backend Regression Suite** (`Dev04`, `Dev07`, `Dev08`, `Dev09`, `Stage2_2`–`Stage2_5`, `Stage3`, `Stage4`, `Stage5`, `Stage6`): **112 passed, 0 failed, 0 skipped**.
 
 ---
 
