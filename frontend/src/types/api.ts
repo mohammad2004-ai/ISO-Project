@@ -1756,4 +1756,61 @@ export interface ReplaceHealthCenterRepPayload {
   reason: string;
 }
 
+export interface V2EntityProfileDescriptor {
+  unitCode: string;
+  nameAr: string;
+  nameEn: string;
+  categoryAr: string;
+  categoryEn: string;
+  workflowFocusAr: string;
+  workflowFocusEn: string;
+  sharedDomainsCount: number;
+  unitSpecificDomainsCount: number;
+  expectedTotalDomains: number;
+  expectedTotalQuestions: number;
+  expectedTotalEvidenceItems: number;
+  uxActivationStatus: string;
+  sourcePagePdf: number;
+}
+
+export interface V2CatalogueImportDryRunReport {
+  sourceJsonPath: string;
+  sourceJsonSha256: string;
+  sourceCatalogueId: string;
+  sourcePdfFileName: string;
+  sourcePdfSha256: string;
+  targetChecklistCode: string;
+  targetVersion: string;
+  sourceValidationPassed: boolean;
+  validationErrors: string[];
+  commonDomainsCount: number;
+  commonQuestionsCount: number;
+  commonEvidenceItemsCount: number;
+  entitySpecificDomainsCount: number;
+  entitySpecificQuestionsCount: number;
+  entitySpecificEvidenceItemsCount: number;
+  uniqueDomainsCount: number;
+  uniqueQuestionsCount: number;
+  uniqueEvidenceItemsCount: number;
+  questionsWithMissingEnTranslation: number;
+  evidenceItemsWithMissingEnTranslation: number;
+  activationGatePassed: boolean;
+  activationGateBlockingReasons: string[];
+  v2AlreadyActiveAndExactMatch: boolean;
+  dryRunFingerprint: string;
+}
+
+export interface AuditChecklistBackfillDryRunReport {
+  totalAudits: number;
+  alreadyBound: number;
+  resolvableFromArtifacts: number;
+  resolvableBySoleV1Rule: number;
+  conflictingReferences: number;
+  missingChild: number;
+  manualReviewRequired: number;
+  noCatalogueApplicable: number;
+  dryRunFingerprint: string;
+}
+
+
 

@@ -86,7 +86,10 @@ import type {
   HealthCenterRepHistoryItemDto,
   AssignHealthCenterRepPayload,
   RevokeHealthCenterRepPayload,
-  ReplaceHealthCenterRepPayload
+  ReplaceHealthCenterRepPayload,
+  V2EntityProfileDescriptor,
+  V2CatalogueImportDryRunReport,
+  AuditChecklistBackfillDryRunReport
 } from '../types/api';
 
 const API_BASE = '/api/v1';
@@ -1372,4 +1375,35 @@ export async function replaceHealthCenterRep(
   if (!res.ok) await throwApiError(res, 'Failed to replace Health Center representative');
   return res.json();
 }
+
+export async function fetchV2EntityProfiles(): Promise<V2EntityProfileDescriptor[]> {
+  const res = await authFetch(`${API_BASE}/checklist/entity-profiles`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch V2 entity profiles');
+  return res.json();
+}
+
+export async function fetchEntityRequirementsGuide(
+  unitCode: string
+): Promise<InstitutionalChecklistCatalogDto> {
+  const res = await authFetch(`${API_BASE}/checklist/entities/${encodeURIComponent(unitCode)}/guide`);
+  if (!res.ok) await throwApiError(res, `Failed to fetch requirements guide for ${unitCode}`);
+  return res.json();
+}
+
+export async function runV2CatalogueImportDryRun(): Promise<V2CatalogueImportDryRunReport> {
+  const res = await authFetch(`${API_BASE}/checklist/v2-import/dry-run`, {
+    method: 'POST'
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to execute V2 catalogue import dry-run');
+  return res.json();
+}
+
+export async function runLegacyBackfillDryRun(): Promise<AuditChecklistBackfillDryRunReport> {
+  const res = await authFetch(`${API_BASE}/checklist/backfill/dry-run`, {
+    method: 'POST'
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to execute legacy audit backfill dry-run');
+  return res.json();
+}
+
 
