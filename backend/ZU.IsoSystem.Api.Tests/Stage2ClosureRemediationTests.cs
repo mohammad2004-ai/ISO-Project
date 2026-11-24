@@ -131,7 +131,10 @@ namespace ZU.IsoSystem.Api.Tests
                 db.QualityPolicies.Add(new QualityPolicy { Id = policyId, PolicyCode = "QP-1", OrganizationalUnitId = unitId, CreatedByUserId = userId, Status = "Active" });
                 db.QualityPolicyVersions.Add(new QualityPolicyVersion { Id = policyVerId, QualityPolicyId = policyId, VersionNumber = 1, TitleAr = "سياسة", TitleEn = "Policy", OriginalFileName = "p.pdf", Sha256Hash = new string('p', 64), StoragePath = "attachments/policies/p.bin", FileSizeBytes = 10, MimeType = "application/pdf", CreatedByUserId = userId });
 
-                db.Audits.Add(new Audit { Id = finalizedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow.AddDays(-5), EndDate = DateTime.UtcNow });
+                var finalizedAudit = new Audit { Id = finalizedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow.AddDays(-5), EndDate = DateTime.UtcNow };
+                db.Audits.Add(finalizedAudit);
+                await db.SaveChangesAsync();
+                finalizedAudit.CurrentStatus = "ReadyForClosure";
                 var scanSha = new string('a', 64);
                 var scanCorrId = "SCAN-REM-A-1";
                 db.EvidenceDocuments.Add(new EvidenceDocument { Id = docId, DocumentCode = "EV-1", Title = "Doc", OrganizationalUnitId = unitId });
@@ -251,10 +254,16 @@ namespace ZU.IsoSystem.Api.Tests
                 db.InstitutionalRequiredEvidenceItems.Add(new InstitutionalRequiredEvidenceItem { Id = ev1Id, DomainId = domId, EvidenceCode = "A01-E01", SequenceInDomain = 1, EvidenceNameAr = "د1" });
                 db.InstitutionalRequiredEvidenceItems.Add(new InstitutionalRequiredEvidenceItem { Id = ev2Id, DomainId = domId, EvidenceCode = "A01-E02", SequenceInDomain = 2, EvidenceNameAr = "د2" });
 
-                db.Audits.Add(new Audit { Id = openAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Assessment", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) });
-                var closedAudit = new Audit { Id = closedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow.AddDays(-2), EndDate = DateTime.UtcNow };
+                var openAudit = new Audit { Id = openAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
+                var closedAudit = new Audit { Id = closedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow.AddDays(-2), EndDate = DateTime.UtcNow };
+                var finalizedAudit = new Audit { Id = finalizedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow.AddDays(-2), EndDate = DateTime.UtcNow };
+                db.Audits.Add(openAudit);
                 db.Audits.Add(closedAudit);
-                db.Audits.Add(new Audit { Id = finalizedAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow.AddDays(-2), EndDate = DateTime.UtcNow });
+                db.Audits.Add(finalizedAudit);
+                await db.SaveChangesAsync();
+                openAudit.CurrentStatus = "Assessment";
+                closedAudit.CurrentStatus = "ReadyForClosure";
+                finalizedAudit.CurrentStatus = "ReadyForClosure";
 
                 db.AuditAuthorizationGates.Add(MakeAuthorizedGate(closedAuditId, userId));
                 db.AuditAuthorizationGates.Add(MakeAuthorizedGate(finalizedAuditId, userId));
@@ -351,7 +360,10 @@ namespace ZU.IsoSystem.Api.Tests
                 db.InstitutionalAuditDomains.Add(new InstitutionalAuditDomain { Id = domId, ChecklistId = chkId, DomainCode = "A01", DomainScope = "Shared", SequenceOrder = 1, TitleAr = "م" });
                 db.InstitutionalChecklistQuestions.Add(new InstitutionalChecklistQuestion { Id = qId, DomainId = domId, QuestionCode = "A01-Q01", SequenceInDomain = 1, SequenceGlobal = 1, QuestionTextAr = "س" });
                 db.InstitutionalRequiredEvidenceItems.Add(new InstitutionalRequiredEvidenceItem { Id = evItemId, DomainId = domId, EvidenceCode = "A01-E01", SequenceInDomain = 1, EvidenceNameAr = "د" });
-                db.Audits.Add(new Audit { Id = auditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Assessment", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) });
+                var auditC = new Audit { Id = auditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
+                db.Audits.Add(auditC);
+                await db.SaveChangesAsync();
+                auditC.CurrentStatus = "Assessment";
                 db.AuditChecklistAssessments.Add(new AuditChecklistAssessment { Id = assessId, AuditId = auditId, ChecklistId = chkId, ChecklistVersion = "1.0", QuestionId = qId, AssessmentStatus = "مطابق" });
                 await db.SaveChangesAsync();
             }
@@ -426,8 +438,13 @@ namespace ZU.IsoSystem.Api.Tests
                 db.InstitutionalCycleConfigs.Add(new InstitutionalCycleConfig { ConfigKey = "ACTIVE_ACADEMIC_CYCLE", ConfigValue = "2026/2027", IsActive = true });
                 db.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = chkId, ChecklistCode = "ZU_BOOK", Version = "1.0", TitleAr = "1", TitleEn = "V1", Status = "Approved", IsActive = true });
 
-                db.Audits.Add(new Audit { Id = unboundAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = null, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) });
-                db.Audits.Add(new Audit { Id = boundAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "ReadyForClosure", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) });
+                var unboundAudit = new Audit { Id = unboundAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = null, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
+                var boundAudit = new Audit { Id = boundAuditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = chkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
+                db.Audits.Add(unboundAudit);
+                db.Audits.Add(boundAudit);
+                await db.SaveChangesAsync();
+                unboundAudit.CurrentStatus = "ReadyForClosure";
+                boundAudit.CurrentStatus = "ReadyForClosure";
 
                 // Valid Finalized report with no checklist on an unbound audit
                 db.AuditAuthorizationGates.Add(MakeAuthorizedGate(unboundAuditId, userId));

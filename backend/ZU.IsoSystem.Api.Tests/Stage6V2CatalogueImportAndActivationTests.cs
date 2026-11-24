@@ -327,23 +327,34 @@ namespace ZU.IsoSystem.Api.Tests
             }
 
             // 2. Bound audit with conflicting artifact (gate checks ALL audits, not only unbound!) blocks activation
-            var rootConflict = CreateTempRoot();
-            Guid qmConflict;
-            using (var sp = BuildProvider(rootConflict))
+            using (var dbConflict = new ZU.IsoSystem.Api.Tests.Infrastructure.InMemoryIsoDbContext())
             {
-                var seeded = await SeedV1BaselineAsync(sp, bindAudit: true, includeFinalizedReport: false);
-                qmConflict = seeded.qmId;
-                using var scope = sp.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<JsonIsoDbContext>();
+                dbConflict.Store.InstitutionalChecklists.Clear();
+                dbConflict.Store.InstitutionalAuditDomains.Clear();
+                dbConflict.Store.InstitutionalChecklistQuestions.Clear();
+                dbConflict.Store.InstitutionalRequiredEvidenceItems.Clear();
+                dbConflict.Store.InstitutionalQuestionRequiredEvidences.Clear();
+                dbConflict.Store.InstitutionalHistoricalRecords.Clear();
+
+                var unitId = Guid.NewGuid();
+                var stdId = Guid.NewGuid();
+                var v1ChkId = Guid.NewGuid();
                 var otherChkId = Guid.NewGuid();
-                db.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = otherChkId, ChecklistCode = "OTHER", Version = "1.0", TitleAr = "O", TitleEn = "O", Status = "Approved", IsActive = false });
-                db.AuditChecklistAssessments.Add(new AuditChecklistAssessment { Id = Guid.NewGuid(), AuditId = seeded.auditId, ChecklistId = otherChkId, ChecklistVersion = "1.0", QuestionId = seeded.v1QId, AssessmentStatus = "مطابق" });
-                await db.SaveChangesAsync();
-            }
-            using (var sp = BuildProvider(rootConflict))
-            using (var scope = sp.CreateScope())
-            {
-                var importer = scope.ServiceProvider.GetRequiredService<IV2CatalogueImportService>();
+                var otherDomId = Guid.NewGuid();
+                var otherQId = Guid.NewGuid();
+                var auditId = Guid.NewGuid();
+
+                dbConflict.OrganizationalUnits.Add(new OrganizationalUnit { Id = unitId, Code = "HEALTH_CENTER", NameAr = "م", NameEn = "HC", UnitType = "Unit", IsActive = true });
+                dbConflict.IsoStandards.Add(new IsoStandard { Id = stdId, Code = "ISO_21001_2025", TitleAr = "آ", TitleEn = "ISO", VersionYear = 2025, IsActive = true });
+                dbConflict.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = v1ChkId, ChecklistCode = "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK", Version = "1.0", TitleAr = "V1", TitleEn = "V1", Status = "Approved", IsActive = true });
+                dbConflict.InstitutionalChecklists.Add(new InstitutionalChecklist { Id = otherChkId, ChecklistCode = "OTHER", Version = "1.0", TitleAr = "O", TitleEn = "O", Status = "Approved", IsActive = false });
+                dbConflict.InstitutionalAuditDomains.Add(new InstitutionalAuditDomain { Id = otherDomId, ChecklistId = otherChkId, DomainCode = "O01", DomainScope = "Shared", SequenceOrder = 1, TitleAr = "م", TitleEn = "D" });
+                dbConflict.InstitutionalChecklistQuestions.Add(new InstitutionalChecklistQuestion { Id = otherQId, DomainId = otherDomId, QuestionCode = "O01-Q01", SequenceInDomain = 1, SequenceGlobal = 1, QuestionTextAr = "س" });
+                dbConflict.Audits.Add(new Audit { Id = auditId, OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = v1ChkId, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) });
+                dbConflict.AuditChecklistAssessments.Add(new AuditChecklistAssessment { Id = Guid.NewGuid(), AuditId = auditId, ChecklistId = otherChkId, ChecklistVersion = "1.0", QuestionId = otherQId, AssessmentStatus = "مطابق" });
+                await dbConflict.SaveChangesAsync();
+
+                var importer = new V2CatalogueImportService(dbConflict, new LegacyAuditChecklistBackfillService(dbConflict));
                 var dry = await importer.RunDryRunAsync();
                 Assert.False(dry.ActivationGatePassed);
                 Assert.True(dry.AuditInventory.ConflictingReferences > 0);

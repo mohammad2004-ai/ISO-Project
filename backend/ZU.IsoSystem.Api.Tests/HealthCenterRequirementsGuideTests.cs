@@ -63,20 +63,74 @@ namespace ZU.IsoSystem.Api.Tests
                     CreatedAtUtc = DateTime.UtcNow
                 });
 
-                // Seed a UnitSpecific domain belonging to FAC_IT to prove non-HEALTH_CENTER domains are excluded
-                var activeChecklist = await db.InstitutionalChecklists.AsNoTracking().FirstAsync();
-                db.InstitutionalAuditDomains.Add(new InstitutionalAuditDomain
+                // Seed a UnitSpecific domain belonging to FAC_IT via atomic supersession to prove non-HEALTH_CENTER domains are excluded
+                var activeChecklist = await db.InstitutionalChecklists.FirstAsync(c => c.IsActive);
+                activeChecklist.IsActive = false;
+
+                var testChecklistId = Guid.NewGuid();
+                var sharedDomId = Guid.NewGuid();
+                var hcDomId = Guid.NewGuid();
+                var sharedQId = Guid.NewGuid();
+                var sharedEvId = Guid.NewGuid();
+                var hcQId = Guid.NewGuid();
+                var hcEvId = Guid.NewGuid();
+
+                db.InstitutionalChecklists.Add(new InstitutionalChecklist
                 {
-                    Id = nonHcDomainId,
-                    ChecklistId = activeChecklist.Id,
-                    DomainCode = "IT99",
-                    DomainScope = "UnitSpecific",
-                    ApplicableUnitCode = "FAC_IT",
-                    SequenceOrder = 99,
-                    TitleAr = "مجال خاص بكلية تكنولوجيا المعلومات فقط",
-                    TitleEn = "FAC_IT Exclusive Domain",
-                    OfficialSourceSection = "UnitSpecific FAC_IT Test Annex"
+                    Id = testChecklistId,
+                    ChecklistCode = activeChecklist.ChecklistCode,
+                    Version = "1.1-guide-test",
+                    TitleAr = activeChecklist.TitleAr,
+                    TitleEn = activeChecklist.TitleEn,
+                    Status = "Approved",
+                    IsActive = true,
+                    PublishedAtUtc = DateTime.UtcNow
                 });
+                db.InstitutionalAuditDomains.AddRange(
+                    new InstitutionalAuditDomain
+                    {
+                        Id = sharedDomId,
+                        ChecklistId = testChecklistId,
+                        DomainCode = "G_SH01",
+                        DomainScope = "Shared",
+                        SequenceOrder = 1,
+                        TitleAr = "مجال مشترك",
+                        TitleEn = "Shared Domain",
+                        OfficialSourceSection = "Shared"
+                    },
+                    new InstitutionalAuditDomain
+                    {
+                        Id = hcDomId,
+                        ChecklistId = testChecklistId,
+                        DomainCode = "G_HC01",
+                        DomainScope = "UnitSpecific",
+                        ApplicableUnitCode = "HEALTH_CENTER",
+                        SequenceOrder = 2,
+                        TitleAr = "مجال المركز الصحي",
+                        TitleEn = "HC Domain",
+                        OfficialSourceSection = "HEALTH_CENTER"
+                    },
+                    new InstitutionalAuditDomain
+                    {
+                        Id = nonHcDomainId,
+                        ChecklistId = testChecklistId,
+                        DomainCode = "IT99",
+                        DomainScope = "UnitSpecific",
+                        ApplicableUnitCode = "FAC_IT",
+                        SequenceOrder = 99,
+                        TitleAr = "مجال خاص بكلية تكنولوجيا المعلومات فقط",
+                        TitleEn = "FAC_IT Exclusive Domain",
+                        OfficialSourceSection = "UnitSpecific FAC_IT Test Annex"
+                    });
+                db.InstitutionalChecklistQuestions.AddRange(
+                    new InstitutionalChecklistQuestion { Id = sharedQId, DomainId = sharedDomId, QuestionCode = "G_SH01-Q01", SequenceInDomain = 1, SequenceGlobal = 1, QuestionTextAr = "سؤال مشترك" },
+                    new InstitutionalChecklistQuestion { Id = hcQId, DomainId = hcDomId, QuestionCode = "G_HC01-Q01", SequenceInDomain = 1, SequenceGlobal = 2, QuestionTextAr = "سؤال المركز" });
+                db.InstitutionalRequiredEvidenceItems.AddRange(
+                    new InstitutionalRequiredEvidenceItem { Id = sharedEvId, DomainId = sharedDomId, EvidenceCode = "G_SH01-E01", SequenceInDomain = 1, EvidenceNameAr = "دليل مشترك" },
+                    new InstitutionalRequiredEvidenceItem { Id = hcEvId, DomainId = hcDomId, EvidenceCode = "G_HC01-E01", SequenceInDomain = 1, EvidenceNameAr = "دليل المركز" });
+                db.InstitutionalQuestionRequiredEvidences.AddRange(
+                    new InstitutionalQuestionRequiredEvidence { QuestionId = sharedQId, RequiredEvidenceItemId = sharedEvId },
+                    new InstitutionalQuestionRequiredEvidence { QuestionId = hcQId, RequiredEvidenceItemId = hcEvId });
 
                 await db.SaveChangesAsync();
 
