@@ -371,7 +371,7 @@ namespace ZU.IsoSystem.Api.Services.Security
                         && r.RevokedAtUtc == null
                         && r.OrganizationalUnitId != null
                         && (r.RoleName == CallerAccessContext.HealthCenterRepRole || r.RoleName == CallerAccessContext.UnitRepRole))
-                    .Select(r => r.OrganizationalUnitId!.Value)
+                    .Select(r => new { r.RoleName, UnitId = r.OrganizationalUnitId!.Value })
                     .ToListAsync(cancellationToken);
 
                 if (repAssignments.Count == 0)
@@ -379,15 +379,22 @@ namespace ZU.IsoSystem.Api.Services.Security
                     return (false, caller, null);
                 }
 
-                var assignedUnitId = targetUnitId.HasValue && repAssignments.Contains(targetUnitId.Value)
-                    ? targetUnitId.Value
+                var selectedAssignment = targetUnitId.HasValue
+                    ? (repAssignments.FirstOrDefault(a => a.UnitId == targetUnitId.Value) ?? repAssignments[0])
                     : repAssignments[0];
 
                 var assignedUnit = await _db.OrganizationalUnits
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(u => u.Id == assignedUnitId && u.IsActive, cancellationToken);
+                    .FirstOrDefaultAsync(u => u.Id == selectedAssignment.UnitId && u.IsActive, cancellationToken);
 
                 if (assignedUnit == null || !ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(assignedUnit))
+                {
+                    return (false, caller, null);
+                }
+
+                // Preserve strict V1 compatibility: ROLE_HEALTH_CENTER_REP is exclusively valid for HEALTH_CENTER
+                if (string.Equals(selectedAssignment.RoleName, CallerAccessContext.HealthCenterRepRole, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(assignedUnit.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
                 {
                     return (false, caller, null);
                 }

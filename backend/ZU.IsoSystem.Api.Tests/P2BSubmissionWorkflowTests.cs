@@ -380,12 +380,18 @@ namespace ZU.IsoSystem.Api.Tests
             var fakeGateway = new InMemoryAttachmentScanGateway(db);
             var svc = CreateService(db, fakeGateway);
 
-            // Disallow non-HEALTH_CENTER unit or Closed audit
+            // Disallow non-operational unit or Closed audit
+            var unsupportedUnit = new OrganizationalUnit { Id = Guid.NewGuid(), Code = "PRESIDENCY", NameAr = "رئاسة الجامعة", NameEn = "Presidency", UnitType = "Presidency", IsActive = true };
+            var unsupportedAudit = new Audit { Id = Guid.NewGuid(), OrganizationalUnitId = unsupportedUnit.Id, IsoStandardId = db.Store.Audits.First(a => a.Id == hcAuditId).IsoStandardId, CurrentStatus = "EvidenceCollection", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(7), CreatedAtUtc = DateTime.UtcNow };
+            db.Store.OrganizationalUnits.Add(unsupportedUnit);
+            db.Store.Audits.Add(unsupportedAudit);
+            db.Store.FixupNavigations();
+
             var nonHcEx = await Assert.ThrowsAsync<SubmissionValidationException>(() => svc.CreateRequestAsync(new CreateSubmissionRequestDto
             {
-                AuditId = itAuditId,
+                AuditId = unsupportedAudit.Id,
                 Title = "غير مسموح",
-                Description = "وحدة غير المركز الصحي"
+                Description = "وحدة غير تشغيلية"
             }, qmId));
             Assert.Equal(SubmissionErrorCodes.UnitNotHealthCenter, nonHcEx.ErrorCode);
 
