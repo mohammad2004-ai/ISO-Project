@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 import {
   X,
   ClipboardCheck,
@@ -173,7 +174,7 @@ export const AuditChecklistModal: React.FC<AuditChecklistModalProps> = ({
 
   if (!isOpen || !audit) return null;
 
-  const isHealthCenter = audit.organizationalUnitCode === 'HEALTH_CENTER';
+  const isHealthCenter = isOperationalEntityUnit(audit.organizationalUnitCode);
   const canMutate = isQualityManager && isHealthCenter && audit.currentStatus !== 'Closed';
   const activeCycle = workspace?.authorizationGate.activeAcademicCycle || '2026/2027';
   const hasHistoricalTop0365Conflict =

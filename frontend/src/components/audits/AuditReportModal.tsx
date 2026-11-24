@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 import {
   FileCheck2,
   X,
@@ -114,7 +115,7 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({
   if (!isOpen || !audit) return null;
 
   const isFinalized = report?.reportStatus === 'Finalized';
-  const isHealthCenter = audit.organizationalUnitCode === 'HEALTH_CENTER';
+  const isHealthCenter = isOperationalEntityUnit(audit.organizationalUnitCode);
   const showAr = viewLang === 'ar' || viewLang === 'bilingual';
   const showEn = viewLang === 'en' || viewLang === 'bilingual';
 

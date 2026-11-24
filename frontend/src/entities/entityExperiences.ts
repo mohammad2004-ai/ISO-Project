@@ -209,3 +209,32 @@ export const V2_ENTITY_EXPERIENCES: Record<V2EntityCode, EntityExperienceConfig>
     ]
   }
 };
+
+export function resolveEntityExperienceCode(
+  unitCode?: string | null,
+  unitType?: string | null
+): V2EntityCode | null {
+  if (unitCode) {
+    const normalized = unitCode.trim().toUpperCase();
+    if (normalized in V2_ENTITY_EXPERIENCES) {
+      return normalized as V2EntityCode;
+    }
+    if (normalized.startsWith('FAC_')) {
+      return 'COLLEGES';
+    }
+  }
+  if (unitType) {
+    const t = unitType.trim().toLowerCase();
+    if (t === 'faculty' || t === 'college') {
+      return 'COLLEGES';
+    }
+  }
+  return null;
+}
+
+export function isOperationalEntityUnit(
+  unitCode?: string | null,
+  unitType?: string | null
+): boolean {
+  return resolveEntityExperienceCode(unitCode, unitType) !== null;
+}

@@ -21,13 +21,27 @@ import type {
   V2EntityProfileDescriptor,
   InstitutionalChecklistCatalogDto,
   V2CatalogueImportDryRunReport,
-  AuditChecklistBackfillDryRunReport
+  AuditChecklistBackfillDryRunReport,
+  OrganizationalUnit,
+  AuditItem
 } from '../types/api';
-import { V2_ENTITY_EXPERIENCES, type V2EntityCode } from './entityExperiences';
+import { V2_ENTITY_EXPERIENCES, resolveEntityExperienceCode, type V2EntityCode } from './entityExperiences';
 
 interface V2EntityWorkspaceProps {
   lang: 'ar' | 'en';
   isQualityManager: boolean;
+  units?: OrganizationalUnit[];
+  audits?: AuditItem[];
+  onScheduleForUnit?: (unitId: string) => void;
+  onPromoteAudit?: (audit: AuditItem) => void;
+  onStartEvidenceCollection?: (audit: AuditItem) => void;
+  onOpenScope?: (audit: AuditItem) => void;
+  onOpenChecklist?: (audit: AuditItem) => void;
+  onOpenEvidenceWorkspace?: (audit: AuditItem) => void;
+  onOpenFindings?: (audit: AuditItem) => void;
+  onV1Transition?: (audit: AuditItem) => void;
+  onOpenAiReview?: (audit: AuditItem) => void;
+  onOpenReport?: (audit: AuditItem) => void;
 }
 
 const ORDERED_ENTITY_CODES: V2EntityCode[] = [
@@ -41,13 +55,29 @@ const ORDERED_ENTITY_CODES: V2EntityCode[] = [
   'PRESIDENCY_DIWAN'
 ];
 
-export function V2EntityWorkspace({ lang, isQualityManager }: V2EntityWorkspaceProps) {
+export function V2EntityWorkspace({
+  lang,
+  isQualityManager,
+  units = [],
+  audits = [],
+  onScheduleForUnit,
+  onPromoteAudit,
+  onStartEvidenceCollection,
+  onOpenScope,
+  onOpenChecklist,
+  onOpenEvidenceWorkspace,
+  onOpenFindings,
+  onV1Transition,
+  onOpenAiReview,
+  onOpenReport
+}: V2EntityWorkspaceProps) {
   const isAr = lang === 'ar';
   const [profiles, setProfiles] = useState<V2EntityProfileDescriptor[]>([]);
   const [profilesLoading, setProfilesLoading] = useState<boolean>(true);
   const [profilesError, setProfilesError] = useState<string | null>(null);
 
   const [selectedCode, setSelectedCode] = useState<V2EntityCode>('COLLEGES');
+  const [selectedCollegeUnitId, setSelectedCollegeUnitId] = useState<string>('');
   const [catalog, setCatalog] = useState<InstitutionalChecklistCatalogDto | null>(null);
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -299,6 +329,163 @@ export function V2EntityWorkspace({ lang, isQualityManager }: V2EntityWorkspaceP
             </div>
           </div>
         </div>
+
+        {/* Live Operational Audits & Per-College Scoping */}
+        {(() => {
+          const collegeUnits = units.filter(
+            (u) => resolveEntityExperienceCode(u.code, u.unitType) === 'COLLEGES'
+          );
+          const activeCollegeUnit =
+            selectedCode === 'COLLEGES'
+              ? collegeUnits.find((u) => u.id === selectedCollegeUnitId) || collegeUnits[0] || null
+              : null;
+          const activeUnit =
+            selectedCode === 'COLLEGES'
+              ? activeCollegeUnit
+              : units.find((u) => u.code.toUpperCase() === selectedCode) || null;
+          const scopedAudits = activeUnit
+            ? audits.filter((a) => a.organizationalUnitId === activeUnit.id)
+            : [];
+
+          return (
+            <div className="mt-5 bg-white rounded-lg border border-slate-200 p-4 space-y-4" data-testid="v2-operational-panel">
+              {selectedCode === 'COLLEGES' && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-indigo-900">
+                    {isAr
+                      ? 'اختيار الكلية المستقلة (نطاق تشغيلي معزول لكل كلية):'
+                      : 'Select Individual College Workspace (Isolated Operational Scope):'}
+                  </div>
+                  {collegeUnits.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {collegeUnits.map((col) => {
+                        const isColActive = activeCollegeUnit?.id === col.id;
+                        const colAuditCount = audits.filter((a) => a.organizationalUnitId === col.id).length;
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            data-testid={`v2-college-selector-${col.code}`}
+                            onClick={() => setSelectedCollegeUnitId(col.id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                              isColActive
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-indigo-50/50 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
+                            }`}
+                          >
+                            {isAr ? col.nameAr : col.nameEn || col.nameAr} ({col.code}) · {colAuditCount}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-500">
+                      {isAr
+                        ? 'لم يتم تحميل وحدات كليات بعد في هذا العرض.'
+                        : 'No college units loaded in this view.'}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    {isAr ? 'عمليات التدقيق التشغيلية للجهة' : 'Operational Audits for Selected Entity'}
+                    {activeUnit ? ` — ${isAr ? activeUnit.nameAr : activeUnit.nameEn || activeUnit.nameAr} (${activeUnit.code})` : ''}
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    {isAr
+                      ? `عدد عمليات التدقيق المعزولة لهذه الوحدة: ${scopedAudits.length}`
+                      : `Isolated audits for this unit: ${scopedAudits.length}`}
+                  </p>
+                </div>
+                {isQualityManager && activeUnit && onScheduleForUnit && (
+                  <button
+                    type="button"
+                    data-testid={`v2-schedule-audit-${activeUnit.code}`}
+                    onClick={() => onScheduleForUnit(activeUnit.id)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+                  >
+                    {isAr ? '+ جدولة تدقيق لهذه الجهة' : '+ Schedule Audit for Entity'}
+                  </button>
+                )}
+              </div>
+
+              {scopedAudits.length === 0 ? (
+                <div className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3">
+                  {isAr
+                    ? 'لا توجد عمليات تدقيق مجدولة لهذه الجهة حالياً.'
+                    : 'No audits scheduled for this entity yet.'}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {scopedAudits.map((a) => (
+                    <div
+                      key={a.id}
+                      data-testid={`v2-entity-audit-${a.id}`}
+                      className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          {a.isoStandardCode} · <span className="font-mono">{a.currentStatus}</span>
+                        </div>
+                        <div className="text-slate-600 mt-0.5">{a.scopeDescription}</div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {isQualityManager && a.currentStatus === 'Draft' && onPromoteAudit && (
+                          <button type="button" onClick={() => onPromoteAudit(a)} className="px-2 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 font-semibold">
+                            {isAr ? 'اعتماد T-01' : 'Promote'}
+                          </button>
+                        )}
+                        {isQualityManager && a.currentStatus === 'Ready' && onStartEvidenceCollection && (
+                          <button type="button" onClick={() => onStartEvidenceCollection(a)} className="px-2 py-1 rounded border border-blue-300 bg-blue-50 text-blue-800 font-semibold">
+                            {isAr ? 'بدء جمع الأدلة' : 'Collect'}
+                          </button>
+                        )}
+                        {isQualityManager && onV1Transition && !['Draft', 'Ready', 'Closed'].includes(a.currentStatus) && (
+                          <button type="button" onClick={() => onV1Transition(a)} className="px-2 py-1 rounded border border-violet-300 bg-violet-50 text-violet-800 font-semibold">
+                            {isAr ? 'انتقال المرحلة' : 'Transition'}
+                          </button>
+                        )}
+                        {isQualityManager && onOpenScope && (
+                          <button type="button" onClick={() => onOpenScope(a)} className="px-2 py-1 rounded border border-cyan-300 bg-cyan-50 text-cyan-800 font-semibold">
+                            {isAr ? 'النطاق' : 'Scope'}
+                          </button>
+                        )}
+                        {isQualityManager && onOpenChecklist && (
+                          <button type="button" onClick={() => onOpenChecklist(a)} className="px-2 py-1 rounded border border-violet-300 bg-violet-50 text-violet-900 font-semibold">
+                            {isAr ? 'قائمة التحقق' : 'Checklist'}
+                          </button>
+                        )}
+                        {onOpenEvidenceWorkspace && (
+                          <button type="button" onClick={() => onOpenEvidenceWorkspace(a)} className="px-2 py-1 rounded border border-slate-300 bg-white text-slate-800 font-semibold">
+                            {isAr ? 'الأدلة' : 'Evidence'}
+                          </button>
+                        )}
+                        {isQualityManager && onOpenFindings && (
+                          <button type="button" onClick={() => onOpenFindings(a)} className="px-2 py-1 rounded border border-orange-300 bg-orange-50 text-orange-800 font-semibold">
+                            {isAr ? 'الملاحظات و CAP' : 'Findings/CAP'}
+                          </button>
+                        )}
+                        {isQualityManager && onOpenAiReview && (
+                          <button type="button" onClick={() => onOpenAiReview(a)} className="px-2 py-1 rounded border border-indigo-300 bg-indigo-50 text-indigo-800 font-semibold">
+                            {isAr ? 'AI استشاري' : 'AI Review'}
+                          </button>
+                        )}
+                        {onOpenReport && (
+                          <button type="button" onClick={() => onOpenReport(a)} className="px-2 py-1 rounded border border-slate-300 bg-white text-slate-800 font-semibold">
+                            {isAr ? 'التقرير' : 'Report'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Live Entity Catalogue Domains & Evidence */}
