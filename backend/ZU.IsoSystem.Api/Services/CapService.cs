@@ -365,8 +365,6 @@ namespace ZU.IsoSystem.Api.Services
                         409);
                 }
 
-                // Authoritative V1 pilot scope enforcement: Health Center only
-                const string V1PilotUnitCode = "HEALTH_CENTER";
                 if (finding.Audit == null || finding.Audit.OrganizationalUnit == null)
                 {
                     throw new CapDomainException(
@@ -375,11 +373,11 @@ namespace ZU.IsoSystem.Api.Services
                         404);
                 }
 
-                if (!string.Equals(finding.Audit.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(finding.Audit.OrganizationalUnit))
                 {
                     throw new CapDomainException(
                         CapErrorCodes.ScopeViolation,
-                        $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}). الوحدة التابعة للمخالفة: '{finding.Audit.OrganizationalUnit.Code}'.",
+                        $"الوحدة التابعة للمخالفة ('{finding.Audit.OrganizationalUnit.Code}') غير مشمولة في النطاق التشغيلي المعتمد.",
                         403);
                 }
 
@@ -811,13 +809,11 @@ namespace ZU.IsoSystem.Api.Services
                         409);
                 }
 
-                const string V1PilotUnitCode = "HEALTH_CENTER";
-                if (finding.Audit?.OrganizationalUnit == null ||
-                    !string.Equals(finding.Audit.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(finding.Audit?.OrganizationalUnit))
                 {
                     throw new CapDomainException(
                         CapErrorCodes.ScopeViolation,
-                        $"نطاق العمليات في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).",
+                        $"الوحدة التابعة للمخالفة ('{finding.Audit?.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.",
                         403);
                 }
 

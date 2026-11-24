@@ -995,6 +995,8 @@ namespace ZU.IsoSystem.Api.Tests
                 => Task.FromResult(false);
             public async Task<(bool IsAllowed, CallerAccessContext Caller, Guid? HealthCenterUnitId)> AuthorizeHealthCenterSubmissionAsync(Guid callerUserId, bool allowQualityManager, bool allowHealthCenterRep, CancellationToken ct = default)
                 => (true, await GetCallerContextAsync(callerUserId, ct), null);
+            public async Task<(bool IsAllowed, CallerAccessContext Caller, Guid? ResolvedUnitId)> AuthorizeUnitSubmissionAsync(Guid callerUserId, Guid? targetUnitId, bool allowQualityManager, bool allowUnitRep, CancellationToken ct = default)
+                => (true, await GetCallerContextAsync(callerUserId, ct), targetUnitId);
         }
 
         [Fact]

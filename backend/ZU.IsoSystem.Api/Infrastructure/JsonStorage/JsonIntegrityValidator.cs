@@ -658,10 +658,10 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     ReportOrThrow("23503", "FK_VIOLATION", $"QualityPolicy '{p.Id}' has invalid FK.");
                     continue;
                 }
-                if (!string.Equals(pUnit.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(p.UnitCode, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(pUnit) ||
+                    !string.Equals(p.UnitCode, pUnit.Code, StringComparison.OrdinalIgnoreCase))
                 {
-                    ReportOrThrow("23514", "POLICY_UNIT_V1_RESTRICTION", "QualityPolicies are restricted to HEALTH_CENTER in V1.");
+                    ReportOrThrow("23514", "POLICY_UNIT_SCOPE_VIOLATION", $"QualityPolicy '{p.Id}' must belong to an operational unit and match its UnitCode.");
                 }
                 if (!policyCodes.Add(p.PolicyCode.Trim()))
                     ReportOrThrow("23505", "DUPLICATE_POLICY_CODE", $"Duplicate PolicyCode '{p.PolicyCode}'.");
@@ -823,16 +823,16 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     ReportOrThrow("23503", "FK_VIOLATION", $"UnitSubmissionRequest '{req.Id}' has invalid FK.");
                     continue;
                 }
-                if (!string.Equals(uObj.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(req.UnitCode, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(uObj) ||
+                    !string.Equals(req.UnitCode, uObj.Code, StringComparison.OrdinalIgnoreCase))
                 {
-                    ReportOrThrow("23514", "P2B_HEALTH_CENTER_UNIT_REQUIRED",
-                        "Submission requests are strictly restricted to pilot unit HEALTH_CENTER in V1.");
+                    ReportOrThrow("23514", "P2B_UNIT_SCOPE_VIOLATION",
+                        $"Submission request '{req.Id}' must belong to an operational unit and match its UnitCode.");
                 }
                 if (audit.OrganizationalUnitId != req.OrganizationalUnitId)
                 {
                     ReportOrThrow("23514", "P2B_AUDIT_UNIT_MISMATCH",
-                        $"Audit '{req.AuditId}' does not belong to HEALTH_CENTER unit '{req.OrganizationalUnitId}'.");
+                        $"Audit '{req.AuditId}' does not belong to unit '{req.OrganizationalUnitId}'.");
                 }
                 if (!ValidSubmissionRequestStatuses.Contains(req.Status))
                 {

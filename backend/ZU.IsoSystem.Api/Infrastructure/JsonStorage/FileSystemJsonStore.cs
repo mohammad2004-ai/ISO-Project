@@ -253,6 +253,40 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     if (!missingCollections.Contains(JsonCollectionNames.TrustedSecurityScannerIdentities)) missingCollections.Add(JsonCollectionNames.TrustedSecurityScannerIdentities);
                 }
 
+                if (_options.AutoSeedInstitutionalCatalog)
+                {
+                    var presidencyUnit = committed.OrganizationalUnits.FirstOrDefault(u =>
+                        u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") ||
+                        string.Equals(u.Code, "PRESIDENCY", StringComparison.OrdinalIgnoreCase));
+                    if (presidencyUnit != null)
+                    {
+                        var addedAnyV2Unit = false;
+                        foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidencyUnit.Id, now))
+                        {
+                            if (!committed.OrganizationalUnits.Any(u => string.Equals(u.Code, v2Unit.Code, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                committed.OrganizationalUnits.Add(v2Unit);
+                                working.OrganizationalUnits.Add(new OrganizationalUnit
+                                {
+                                    Id = v2Unit.Id,
+                                    Code = v2Unit.Code,
+                                    NameAr = v2Unit.NameAr,
+                                    NameEn = v2Unit.NameEn,
+                                    UnitType = v2Unit.UnitType,
+                                    ParentUnitId = v2Unit.ParentUnitId,
+                                    IsActive = v2Unit.IsActive,
+                                    CreatedAtUtc = v2Unit.CreatedAtUtc
+                                });
+                                addedAnyV2Unit = true;
+                            }
+                        }
+                        if (addedAnyV2Unit && !missingCollections.Contains(JsonCollectionNames.OrganizationalUnits))
+                        {
+                            missingCollections.Add(JsonCollectionNames.OrganizationalUnits);
+                        }
+                    }
+                }
+
                 committed.FixupNavigations();
                 working.FixupNavigations();
 

@@ -331,7 +331,7 @@ namespace ZU.IsoSystem.Api.Services
         [JsonPropertyName("correlation_id")]
         public string? CorrelationId { get; set; }
         [JsonPropertyName("entity_code")]
-        public string EntityCode { get; set; } = "HEALTH_CENTER";
+        public string EntityCode { get; set; } = string.Empty;
         [JsonPropertyName("standard_code")]
         public string? StandardCode { get; set; }
         [JsonPropertyName("scope_snapshot_sha256")]
@@ -1208,11 +1208,11 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
                 throw new TransitionValidationException(
                     AuditTransitionErrorCodes.ScopeViolation,
-                    "تشغيل التحليل الذكي في النسخة V1 مقصور حصراً على المركز الصحي (HEALTH_CENTER).");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في نطاق التحليل الذكي المعتمد.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
@@ -1668,11 +1668,11 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
                 throw new TransitionValidationException(
                     AuditTransitionErrorCodes.ScopeViolation,
-                    "قرارات المراجعة الذكية في النسخة V1 مقصورة حصراً على المركز الصحي (HEALTH_CENTER).");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في نطاق قرارات المراجعة الذكية المعتمد.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))

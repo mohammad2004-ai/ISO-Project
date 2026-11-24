@@ -22,6 +22,7 @@ namespace ZU.IsoSystem.Api.Services.Security
     public sealed class CallerAccessContext
     {
         public const string HealthCenterRepRole = "ROLE_HEALTH_CENTER_REP";
+        public const string UnitRepRole = "ROLE_UNIT_REPRESENTATIVE";
 
         public Guid UserId { get; init; }
         public bool IsActiveUser { get; init; }
@@ -30,6 +31,7 @@ namespace ZU.IsoSystem.Api.Services.Security
         public bool IsLeadAuditor => IsActiveUser && ActiveRoles.Contains("ROLE_LEAD_AUDITOR");
         public bool IsQualityOfficer => IsActiveUser && ActiveRoles.Contains("ROLE_QUALITY_OFFICER");
         public bool IsHealthCenterRep => IsActiveUser && ActiveRoles.Contains(HealthCenterRepRole);
+        public bool IsUnitRepresentative => IsActiveUser && (ActiveRoles.Contains(HealthCenterRepRole) || ActiveRoles.Contains(UnitRepRole));
         public bool HasAnyOperationalRole => IsQualityManager || IsLeadAuditor || IsQualityOfficer;
         public IReadOnlySet<Guid> ActiveUnitIds { get; init; } = new HashSet<Guid>();
         public IReadOnlySet<Guid> ActiveQualityOfficerUnitIds { get; init; } = new HashSet<Guid>();
@@ -56,6 +58,12 @@ namespace ZU.IsoSystem.Api.Services.Security
             Guid callerUserId,
             bool allowQualityManager,
             bool allowHealthCenterRep,
+            CancellationToken cancellationToken = default);
+        Task<(bool IsAllowed, CallerAccessContext Caller, Guid? ResolvedUnitId)> AuthorizeUnitSubmissionAsync(
+            Guid callerUserId,
+            Guid? targetUnitId,
+            bool allowQualityManager,
+            bool allowUnitRep,
             CancellationToken cancellationToken = default);
     }
 
@@ -321,6 +329,78 @@ namespace ZU.IsoSystem.Api.Services.Security
             }
 
             return (false, caller, hcUnit.Id);
+        }
+
+        public async Task<(bool IsAllowed, CallerAccessContext Caller, Guid? ResolvedUnitId)> AuthorizeUnitSubmissionAsync(
+            Guid callerUserId,
+            Guid? targetUnitId,
+            bool allowQualityManager,
+            bool allowUnitRep,
+            CancellationToken cancellationToken = default)
+        {
+            var caller = await GetCallerContextAsync(callerUserId, cancellationToken);
+            if (!caller.IsActiveUser)
+            {
+                return (false, caller, null);
+            }
+
+            if (allowQualityManager && caller.IsQualityManager)
+            {
+                if (!targetUnitId.HasValue)
+                {
+                    return (true, caller, null);
+                }
+
+                var targetUnit = await _db.OrganizationalUnits
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Id == targetUnitId.Value && u.IsActive, cancellationToken);
+
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(targetUnit))
+                {
+                    return (false, caller, null);
+                }
+
+                return (true, caller, targetUnit!.Id);
+            }
+
+            if (allowUnitRep && caller.IsUnitRepresentative)
+            {
+                var repAssignments = await _db.UserRoleAssignments
+                    .AsNoTracking()
+                    .Where(r => r.UserId == callerUserId
+                        && r.RevokedAtUtc == null
+                        && r.OrganizationalUnitId != null
+                        && (r.RoleName == CallerAccessContext.HealthCenterRepRole || r.RoleName == CallerAccessContext.UnitRepRole))
+                    .Select(r => r.OrganizationalUnitId!.Value)
+                    .ToListAsync(cancellationToken);
+
+                if (repAssignments.Count == 0)
+                {
+                    return (false, caller, null);
+                }
+
+                var assignedUnitId = targetUnitId.HasValue && repAssignments.Contains(targetUnitId.Value)
+                    ? targetUnitId.Value
+                    : repAssignments[0];
+
+                var assignedUnit = await _db.OrganizationalUnits
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Id == assignedUnitId && u.IsActive, cancellationToken);
+
+                if (assignedUnit == null || !ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(assignedUnit))
+                {
+                    return (false, caller, null);
+                }
+
+                if (targetUnitId.HasValue && targetUnitId.Value != assignedUnit.Id)
+                {
+                    return (false, caller, assignedUnit.Id);
+                }
+
+                return (true, caller, assignedUnit.Id);
+            }
+
+            return (false, caller, null);
         }
     }
 }

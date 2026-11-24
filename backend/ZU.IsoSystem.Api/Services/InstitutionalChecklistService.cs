@@ -85,7 +85,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             var effectiveUnitCode = string.IsNullOrWhiteSpace(unitCode)
                 ? QualityManagerAuthorizationGuard.V1PilotUnitCode
-                : unitCode.Trim().ToUpperInvariant();
+                : (ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(unitCode) ?? unitCode.Trim().ToUpperInvariant());
 
             var checklist = await LoadActiveChecklistHeaderAsync();
             var domains = await LoadApplicableDomainsAsync(checklist.Id, effectiveUnitCode);
@@ -171,7 +171,8 @@ namespace ZU.IsoSystem.Api.Services
         public async Task<AuditChecklistWorkspaceDto> GetAuditChecklistWorkspaceAsync(Guid auditId)
         {
             var audit = await LoadAuditWithUnitAsync(auditId);
-            var unitCode = (audit.OrganizationalUnit?.Code ?? QualityManagerAuthorizationGuard.V1PilotUnitCode).ToUpperInvariant();
+            var unitCode = ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit)
+                ?? throw new AuditScopeException($"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             var checklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
             var domains = await LoadApplicableDomainsAsync(checklist.Id, unitCode);
             var domainIds = domains.Select(d => d.Id).ToHashSet();
@@ -395,7 +396,7 @@ namespace ZU.IsoSystem.Api.Services
                     $"سؤال قائمة التدقيق '{questionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
             }
 
-            EnsureQuestionApplicableToAuditUnit(question, audit.OrganizationalUnit!.Code);
+            EnsureQuestionApplicableToAuditUnit(question, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var existing = await _db.AuditChecklistAssessments
                 .FirstOrDefaultAsync(a => a.AuditId == auditId && a.QuestionId == questionId);
@@ -476,7 +477,7 @@ namespace ZU.IsoSystem.Api.Services
                     $"عنصر الدليل المطلوب '{requiredEvidenceItemId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
             }
 
-            EnsureDomainApplicableToUnit(item.Domain, audit.OrganizationalUnit!.Code);
+            EnsureDomainApplicableToUnit(item.Domain, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var existing = await _db.AuditChecklistEvidenceSlotObservations
                 .FirstOrDefaultAsync(o => o.AuditId == auditId && o.RequiredEvidenceItemId == requiredEvidenceItemId);
@@ -539,7 +540,7 @@ namespace ZU.IsoSystem.Api.Services
                     "CHECKLIST_CROSS_VERSION_ARTIFACT",
                     $"عنصر الدليل المطلوب '{requiredEvidenceItemId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
             }
-            EnsureDomainApplicableToUnit(item.Domain, audit.OrganizationalUnit!.Code);
+            EnsureDomainApplicableToUnit(item.Domain, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var evVersion = await _db.EvidenceVersions
                 .Include(v => v.EvidenceDocument)
@@ -551,9 +552,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new KeyNotFoundException($"إصدار الدليل '{request.EvidenceVersionId}' غير موجود.");
             }
 
-            if (!string.Equals(evVersion.EvidenceDocument?.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (evVersion.EvidenceDocument == null || evVersion.EvidenceDocument.OrganizationalUnitId != audit.OrganizationalUnitId)
             {
-                throw new AuditScopeException("يمنع ربط دليل يتبع لوحدة غير المركز الصحي (HEALTH_CENTER).");
+                throw new AuditScopeException("يمنع ربط دليل يتبع لوحدة تنظيمية أخرى غير وحدة التدقيق.");
             }
 
             if (evVersion.AuditId.HasValue && evVersion.AuditId.Value != auditId)
@@ -713,7 +714,7 @@ namespace ZU.IsoSystem.Api.Services
                     $"سؤال قائمة التدقيق '{questionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
             }
 
-            EnsureQuestionApplicableToAuditUnit(question, audit.OrganizationalUnit!.Code);
+            EnsureQuestionApplicableToAuditUnit(question, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             Guid? verifiedIsoReqId = null;
             if (request.OptionalIsoRequirementId.HasValue && request.OptionalIsoRequirementId.Value != Guid.Empty)
@@ -792,7 +793,7 @@ namespace ZU.IsoSystem.Api.Services
                     "CHECKLIST_CROSS_VERSION_ARTIFACT",
                     $"سؤال قائمة التدقيق '{questionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
             }
-            EnsureQuestionApplicableToAuditUnit(question, audit.OrganizationalUnit!.Code);
+            EnsureQuestionApplicableToAuditUnit(question, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var finding = await _db.AuditFindings
                 .Include(f => f.ActionProjection)
@@ -852,7 +853,8 @@ namespace ZU.IsoSystem.Api.Services
             }
 
             var activeCycle = await AuditAuthorizationGatePolicy.ResolveValidatedActiveAcademicCycleAsync(_db, _authSettings);
-            var unitCode = audit.OrganizationalUnit?.Code ?? "HEALTH_CENTER";
+            var unitCode = ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit)
+                ?? throw new AuditScopeException($"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             var outcome = AuditAuthorizationGatePolicy.EvaluateAndValidateGateUpdate(request, unitCode, activeCycle);
 
             var gate = await _db.AuditAuthorizationGates.FirstOrDefaultAsync(g => g.AuditId == auditId);
@@ -1067,7 +1069,7 @@ namespace ZU.IsoSystem.Api.Services
                         "CHECKLIST_CROSS_VERSION_ARTIFACT",
                         $"سؤال قائمة التدقيق '{request.ChecklistQuestionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
                 }
-                EnsureQuestionApplicableToAuditUnit(linkedQ, audit.OrganizationalUnit!.Code);
+                EnsureQuestionApplicableToAuditUnit(linkedQ, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
             }
 
             var entity = new OfficialAuditReportRecommendation
@@ -1647,9 +1649,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
+                throw new AuditScopeException($"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
@@ -1673,7 +1675,7 @@ namespace ZU.IsoSystem.Api.Services
         }
 
         private static void EnsureQuestionApplicableToAuditUnit(InstitutionalChecklistQuestion question, string unitCode)
-            => EnsureDomainApplicableToUnit(question.Domain, unitCode);
+            => EnsureDomainApplicableToUnit(question.Domain, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(unitCode) ?? unitCode);
 
         private static void EnsureDomainApplicableToUnit(InstitutionalAuditDomain domain, string unitCode)
         {
