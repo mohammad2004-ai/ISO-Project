@@ -123,7 +123,7 @@ namespace ZU.IsoSystem.Api.Controllers
         }
 
         [HttpPut("{requestId:guid}/draft")]
-        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole)]
+        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole + "," + CallerAccessContext.UnitRepRole)]
         public async Task<ActionResult<SubmissionRequestDetailDto>> SaveDraft(
             Guid requestId,
             [FromBody] SaveSubmissionDraftDto dto,
@@ -144,7 +144,7 @@ namespace ZU.IsoSystem.Api.Controllers
         }
 
         [HttpPost("{requestId:guid}/attachments")]
-        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole)]
+        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole + "," + CallerAccessContext.UnitRepRole)]
         [RequestSizeLimit(20 * 1024 * 1024)]
         public async Task<ActionResult<SubmissionAttachmentDto>> UploadAttachment(
             Guid requestId,
@@ -175,7 +175,7 @@ namespace ZU.IsoSystem.Api.Controllers
         }
 
         [HttpDelete("{requestId:guid}/attachments/{attachmentId:guid}")]
-        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole)]
+        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole + "," + CallerAccessContext.UnitRepRole)]
         public async Task<ActionResult<SubmissionRequestDetailDto>> RemoveAttachment(
             Guid requestId,
             Guid attachmentId,
@@ -196,7 +196,7 @@ namespace ZU.IsoSystem.Api.Controllers
         }
 
         [HttpPost("{requestId:guid}/submit")]
-        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole)]
+        [Authorize(Roles = CallerAccessContext.HealthCenterRepRole + "," + CallerAccessContext.UnitRepRole)]
         public async Task<ActionResult<SubmissionRequestDetailDto>> SubmitPackage(
             Guid requestId,
             [FromBody] SubmitSubmissionPackageDto? dto,

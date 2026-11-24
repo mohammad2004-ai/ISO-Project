@@ -205,7 +205,7 @@ namespace ZU.IsoSystem.Api.Tests
         [Fact]
         public async Task Transition_OnNonPilotUnitAudit_Returns403Forbidden()
         {
-            var audit = await CreateTestAuditAsync(status: "Draft", leadAuditorId: LeadAuditorUserId, unitId: FacultyOfItUnitId);
+            var audit = await CreateTestAuditAsync(status: "Draft", leadAuditorId: LeadAuditorUserId, unitId: Guid.Parse("11111111-1111-1111-1111-111111111111"));
 
             var qmClient = _factory.CreateClient();
             await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");

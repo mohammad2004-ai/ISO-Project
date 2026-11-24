@@ -663,9 +663,9 @@ namespace ZU.IsoSystem.Api.Services
                 .FirstOrDefaultAsync(a => a.Id == request.AuditId)
                 ?? throw new PolicyDomainException(PolicyErrorCodes.ValidationError, 404, "عملية التدقيق المحددة غير موجودة.");
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new PolicyDomainException(PolicyErrorCodes.ScopeViolation, 403, "الربط مقصور على عمليات تدقيق المركز الصحي في الإصدار الأول.");
+                throw new PolicyDomainException(PolicyErrorCodes.ScopeViolation, 403, $"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي للسياسات.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
@@ -761,25 +761,30 @@ namespace ZU.IsoSystem.Api.Services
 
         private async Task<OrganizationalUnit> ResolvePilotUnitAsync(string? rawUnitCode)
         {
-            var requestedCode = string.IsNullOrWhiteSpace(rawUnitCode)
-                ? QualityManagerAuthorizationGuard.V1PilotUnitCode
-                : rawUnitCode.Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(rawUnitCode))
+            {
+                throw new PolicyDomainException(
+                    PolicyErrorCodes.ValidationError,
+                    400,
+                    "يجب تحديد رمز الوحدة التنظيمية (UnitCode) بشكل صريح للسياسة.");
+            }
 
-            if (!string.Equals(requestedCode, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            var requestedCode = rawUnitCode.Trim().ToUpperInvariant();
+            var unit = await _db.OrganizationalUnits
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Code.ToUpper() == requestedCode);
+
+            if (unit == null)
+            {
+                throw new PolicyDomainException(PolicyErrorCodes.ValidationError, 400, $"الوحدة التنظيمية '{requestedCode}' غير معرفة في قاعدة البيانات.");
+            }
+
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(unit))
             {
                 throw new PolicyDomainException(
                     PolicyErrorCodes.ScopeViolation,
                     403,
-                    $"نطاق السياسات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
-            }
-
-            var unit = await _db.OrganizationalUnits
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Code.ToUpper() == QualityManagerAuthorizationGuard.V1PilotUnitCode);
-
-            if (unit == null)
-            {
-                throw new PolicyDomainException(PolicyErrorCodes.ValidationError, 400, "وحدة المركز الصحي (HEALTH_CENTER) غير معرفة في قاعدة البيانات.");
+                    $"الوحدة التنظيمية '{unit.Code}' غير مشمولة في النطاق التشغيلي للسياسات.");
             }
 
             return unit;

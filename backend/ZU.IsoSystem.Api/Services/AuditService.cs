@@ -146,11 +146,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new ArgumentException("الوحدة التنظيمية المحددة غير موجودة أو معطلة");
             }
 
-            // Authoritative V1 pilot scope enforcement: Health Center only
-            const string V1PilotUnitCode = "HEALTH_CENTER";
-            if (!string.Equals(unit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(unit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}). الوحدة المحددة: '{unit.Code}'.");
+                throw new AuditScopeException($"الوحدة التنظيمية المحددة ('{unit.Code}') ليست ضمن الكيانات التشغيلية المعتمدة في النظام.");
             }
 
             // 2. Validate ISO Standard
@@ -802,18 +800,23 @@ namespace ZU.IsoSystem.Api.Services
             string? closureSummary = null,
             string? finalComplianceRating = null)
         {
-            // Authoritative V1 pilot scope enforcement: Health Center only
-            const string V1PilotUnitCode = "HEALTH_CENTER";
             var auditUnit = await _db.Audits
                 .Where(a => a.Id == auditId)
-                .Select(a => new { UnitId = a.OrganizationalUnitId, UnitCode = a.OrganizationalUnit.Code })
+                .Select(a => new
+                {
+                    UnitId = a.OrganizationalUnitId,
+                    UnitCode = a.OrganizationalUnit.Code,
+                    UnitType = a.OrganizationalUnit.UnitType,
+                    UnitIsActive = a.OrganizationalUnit.IsActive
+                })
                 .FirstOrDefaultAsync();
 
-            if (auditUnit == null || !string.Equals(auditUnit.UnitCode, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (auditUnit == null || !auditUnit.UnitIsActive ||
+                ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(auditUnit.UnitCode, auditUnit.UnitType) == null)
             {
                 throw new TransitionValidationException(
                     AuditTransitionErrorCodes.ScopeViolation,
-                    $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{auditUnit?.UnitCode ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             // Closed audit cannot transition anywhere
@@ -1429,9 +1432,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
+                throw new AuditScopeException($"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
@@ -1874,9 +1877,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
+                throw new AuditScopeException($"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             EnsureAuditScopeMutable(audit);
@@ -1985,9 +1988,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
+                throw new AuditScopeException($"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             EnsureAuditScopeMutable(audit);
@@ -2043,9 +2046,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
+                throw new AuditScopeException($"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             if (audit.ScopeSnapshot != null)

@@ -62,13 +62,11 @@ namespace ZU.IsoSystem.Api.Services
                 throw new EvidenceAccessDeniedException(EvidenceErrorCodes.ForbiddenRole, "فقط مدير الجودة يملك صلاحية تعريف وثائق الأدلة في الإصدار الأول.");
             }
 
-            // V1 Pilot Scope Rule: HEALTH_CENTER only
-            const string V1PilotUnitCode = "HEALTH_CENTER";
-            if (!string.Equals(unit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(unit))
             {
                 throw new EvidenceAccessDeniedException(
                     EvidenceErrorCodes.ScopeViolation,
-                    $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}). الوحدة المحددة: '{unit.Code}'.");
+                    $"الوحدة التنظيمية المحددة ('{unit.Code}') غير مشمولة في النطاق التشغيلي المعتمد للأدلة.");
             }
 
             var cleanCode = request.DocumentCode.Trim();
@@ -452,14 +450,11 @@ namespace ZU.IsoSystem.Api.Services
                 throw new EvidenceAccessDeniedException(EvidenceErrorCodes.ForbiddenRole, "فقط مدير الجودة يملك صلاحية رفع الأدلة في الإصدار الأول.");
             }
 
-            // V1 Pilot Scope Rule: HEALTH_CENTER only
-            const string V1PilotUnitCode = "HEALTH_CENTER";
-            if (audit.OrganizationalUnit == null ||
-                !string.Equals(audit.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
                 throw new EvidenceAccessDeniedException(
                     EvidenceErrorCodes.ScopeViolation,
-                    $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد للأدلة.");
             }
 
             // 4. Document Verification
@@ -729,14 +724,11 @@ namespace ZU.IsoSystem.Api.Services
                 throw new EvidenceNotFoundException(EvidenceErrorCodes.AuditNotFound, "عملية التدقيق المحددة غير موجودة.");
             }
 
-            // V1 Pilot Scope Rule: HEALTH_CENTER only
-            const string V1PilotUnitCode = "HEALTH_CENTER";
-            if (audit.OrganizationalUnit == null ||
-                !string.Equals(audit.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
                 throw new EvidenceAccessDeniedException(
                     EvidenceErrorCodes.ScopeViolation,
-                    $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد للأدلة.");
             }
 
             if (!string.Equals(audit.CurrentStatus, "EvidenceCollection", StringComparison.OrdinalIgnoreCase))
@@ -871,14 +863,12 @@ namespace ZU.IsoSystem.Api.Services
                 throw new EvidenceNotFoundException(EvidenceErrorCodes.MappingNotFound, "سجل ربط متطلب الدليل غير موجود.");
             }
 
-            // 1. Authoritative V1 pilot scope enforcement: Health Center only
-            const string V1PilotUnitCode = "HEALTH_CENTER";
-            if (mapping.Audit.OrganizationalUnit == null ||
-                !string.Equals(mapping.Audit.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            // 1. Authoritative multi-entity operational scope enforcement
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(mapping.Audit.OrganizationalUnit))
             {
                 throw new EvidenceAccessDeniedException(
                     EvidenceErrorCodes.ScopeViolation,
-                    $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{mapping.Audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد للأدلة.");
             }
 
             // 2. DEF-FLASH-04: Audit Lifecycle Invariant Guard
@@ -1033,14 +1023,11 @@ namespace ZU.IsoSystem.Api.Services
                         "إحدى نسختي الدليل (القديمة أو الجديدة) غير موجودة.");
                 }
 
-                // Authoritative V1 pilot scope enforcement: Health Center only
-                const string V1PilotUnitCode = "HEALTH_CENTER";
-                if (oldVersion.EvidenceDocument.OrganizationalUnit == null ||
-                    !string.Equals(oldVersion.EvidenceDocument.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(oldVersion.EvidenceDocument.OrganizationalUnit))
                 {
                     throw new EvidenceAccessDeniedException(
                         EvidenceErrorCodes.ScopeViolation,
-                        $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).");
+                        $"الوحدة التنظيمية لوثيقة الدليل ('{oldVersion.EvidenceDocument.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
                 }
 
                 // 1. Same EvidenceDocument constraint
@@ -1171,14 +1158,11 @@ namespace ZU.IsoSystem.Api.Services
                     throw new EvidenceNotFoundException(EvidenceErrorCodes.VersionNotFound, "نسخة الدليل غير موجودة.");
                 }
 
-                // Authoritative V1 pilot scope enforcement: Health Center only
-                const string V1PilotUnitCode = "HEALTH_CENTER";
-                if (version.EvidenceDocument.OrganizationalUnit == null ||
-                    !string.Equals(version.EvidenceDocument.OrganizationalUnit.Code, V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+                if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(version.EvidenceDocument.OrganizationalUnit))
                 {
                     throw new EvidenceAccessDeniedException(
                         EvidenceErrorCodes.ScopeViolation,
-                        $"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({V1PilotUnitCode}).");
+                        $"الوحدة التنظيمية لوثيقة الدليل ('{version.EvidenceDocument.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
                 }
 
                 if (string.Equals(version.LifecycleStatus, "Revoked", StringComparison.Ordinal))
