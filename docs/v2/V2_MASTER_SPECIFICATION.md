@@ -18,7 +18,7 @@ The project team is responsible for the application, its behavior, entity-specif
 1. **Final-release intent:** V2 is the final planned project release; essential agreed application functions must not be deferred to a presumed V2.1.
 2. **University-wide product scope:** Complete the agreed application for the selected non-college entities.
 3. **Entity-specific experiences:** Each supported entity must have its own designed experience, dashboard, questions, evidence requirements, and workflows. Do not clone the Health Center screen and merely rename it.
-4. **College/faculty UX:** Explicitly deferred until the project owner consults the university. Do not implement or lock the college interface model before that decision.
+4. **College/faculty UX:** **REQUIRED_PER_SUPERVISOR_DIRECTION** — active inside the shared React application as a distinct per-college workspace (`COLLEGES` `13/32/36` profile), isolated from Health Center and non-college units.
 5. **ISO 21001:2025 catalogue:** The project owner authorizes importing the approved catalogue. Ingestion must use the actual approved source, preserve provenance, and distinguish normative requirements from university applicability mappings. Do not substitute ISO 21001:2018 or working drafts.
 6. **External university integrations:** Direct integration with the university's identity provider (IAM/SSO) and university security-scanning service is not part of this project's implementation scope. The university owns those services and their integration/configuration.
 7. **Production hosting:** Deploying to, configuring, operating, and verifying the university's live server are university responsibilities. The project team tests the application and release package in controlled development/test and production-equivalent environments before handover.
@@ -81,7 +81,7 @@ Any V2 expansion of roles, units, workflows, or authority is a new, explicitly v
 
 ### 5.2 Explicitly deferred
 
-- **Colleges/faculties:** No UI model is approved. Do not implement college-specific UI until the project owner returns with the university consultation outcome.
+- **Colleges/faculties:** **REQUIRED_PER_SUPERVISOR_DIRECTION** — activated via a distinct per-college workspace in the shared React application using the `COLLEGES` (`13` domains / `32` questions / `36` evidence items) profile (`4` college-specific domains, `8` questions, `8` evidence items plus the `9` common domains), without merging into the Health Center or non-college templates.
 - Any entity for which no approved questions, evidence requirements, or workflow source has been provided.
 - OCR, unless separately accepted as an in-scope application feature after a feasibility/evaluation plan.
 
@@ -115,7 +115,7 @@ Import rules:
 1. Import this content into the institutional checklist/domain/question/evidence model.
 2. Preserve exact Arabic wording and source page locators; English translations must be reviewed and identified as translations if not present in the source.
 3. Store common domains once and apply them to the approved entity scope; store entity-specific domains under the matching entity profile.
-4. Retain the College catalogue in the source inventory, but do not activate its UX until the project owner's university consultation is complete.
+4. Activate the `COLLEGES` catalogue profile (`13/32/36`) and its distinct per-college workspace (`REQUIRED_PER_SUPERVISOR_DIRECTION`) in the shared React application while keeping it isolated from non-college templates.
 5. Review the repeated Library satisfaction evidence labels shown in the source before normalizing them; do not silently "correct" or deduplicate source wording.
 6. Record the cover status as `OFFICIAL_VERSION_FOR_APPROVAL` and project selection as `PROJECT_OWNER_SELECTED`. The reviewed file does not visibly show a separate ratification reference/signature/effective date.
 7. This guide does not contain a complete normative ISO clause/requirement hierarchy or explicit clause crosswalk. Do not invent `IsoClause`, `IsoRequirement`, or `IsoClauseHint` values from this guide.

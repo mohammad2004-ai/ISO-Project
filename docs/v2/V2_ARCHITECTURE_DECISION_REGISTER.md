@@ -31,7 +31,7 @@ Each supported entity must have a purpose-built UX: information architecture, na
 
 Shared primitives and design-system components may be reused where semantics are truly shared. A generic page with changed labels or cloned pages that drift independently does not satisfy the decision.
 
-College/faculty UX remains deferred until the project owner receives the university's decision.
+College/faculty UX is activated per supervisor direction (`REQUIRED_PER_SUPERVISOR_DIRECTION`) as a distinct per-college workspace inside the shared React application (`COLLEGES` `13/32/36` profile).
 
 ## V2-ADR-003 — University internal-audit catalogue aligned to ISO 21001:2025
 
@@ -54,7 +54,7 @@ Implementation rules:
 1. Use the institutional checklist entities, not the normative ISO clause/requirement tables, for these questions and evidence.
 2. Preserve Arabic source wording and page locators.
 3. Keep common domains distinct from each entity's specific domains.
-4. Keep College catalogue data available but do not activate its UX pending the project owner's decision.
+4. Activate the `COLLEGES` catalogue data (`13/32/36`) and its distinct per-college workspace (`REQUIRED_PER_SUPERVISOR_DIRECTION`) in the shared React application while keeping it isolated from non-college units.
 5. Investigate the repeated Library satisfaction evidence labels rather than silently altering them.
 6. Record source selection and cover status separately; do not claim a separate university ratification decree that is not visible in the reviewed PDF.
 7. The guide does not provide the full normative ISO clause/requirement hierarchy or explicit clause crosswalk. No ISO clause IDs or normative requirement descriptions may be fabricated from it.
@@ -120,9 +120,9 @@ The current system identifies scanned PDFs as requiring OCR, but no built-in OCR
 
 ## V2-ADR-011 — College/faculty experience
 
-**Status:** DEFERRED BY USER
+**Status:** REQUIRED_PER_SUPERVISOR_DIRECTION
 
-Do not choose between a shared faculty interface and independently designed faculty experiences before the project owner completes university consultation. Preserve an extensible entity boundary so the decision does not require rewriting the shared catalogue, authorization, and evidence foundations.
+Per supervisor direction, colleges/faculties use a distinct per-college workspace inside the shared React application (`V2EntityWorkspace` / `COLLEGES` `13/32/36` profile) while preserving clean entity boundaries across catalogue, authorization, and evidence foundations.
 
 ## V2-ADR-012 — Application-level evidence storage behavior
 

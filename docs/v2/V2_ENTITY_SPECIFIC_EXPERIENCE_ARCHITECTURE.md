@@ -90,7 +90,7 @@ frontend/src/
       dashboard.ts
       workflows.ts
     colleges/
-      PENDING_DESIGN_DECISION.md
+      REQUIRED_PER_SUPERVISOR_DIRECTION (distinct per-college workspace in shared React app via V2EntityWorkspace)
 ```
 
 The actual entities and their names must be confirmed from the university's authoritative organizational registry before implementation.
@@ -142,7 +142,7 @@ The guide is the institutional checklist catalogue, not the normative ISO clause
 ### Entity UX activation boundary
 
 - Library, Computer Center, Health Center, Admissions & Registration, Procurement, Scientific Research, and Presidency Diwan are candidate non-college V2 experiences sourced by the guide; each still needs its own UX specification and acceptance.
-- Colleges are present in the catalogue, but their UI/operating model remains explicitly deferred pending the project owner's university consultation.
+- Colleges (`COLLEGES`) are active under supervisor direction (`REQUIRED_PER_SUPERVISOR_DIRECTION`) as a distinct per-college workspace inside the shared React application (`V2EntityWorkspace`), using the `13/32/36` catalogue profile.
 - Shared domains must be reused as governed catalogue data, while each entity's specific domains/questions/evidence and actual user experience remain distinct.
 
 ### Source anomalies and historical baseline
@@ -151,13 +151,9 @@ The guide is the institutional checklist catalogue, not the normative ISO clause
 - The Library's "Beneficiary Satisfaction" evidence labels appear duplicated from its "Electronic Resources" row. This must be reviewed, not silently corrected.
 - The source cover says `نسخة رسمية للاعتماد`; a separate approval reference/effective date was not visible in the reviewed PDF. Record source selection and formal ratification evidence separately.
 
-## 7. College/faculty boundary
+## 7. College/faculty boundary (`REQUIRED_PER_SUPERVISOR_DIRECTION`)
 
-College/faculty UX is intentionally not specified here. The project owner will consult the university and decide whether colleges require:
-- One shared faculty experience with configurable faculties/departments; or
-- A separately designed experience for each faculty.
-
-Do not build either option before that decision. Preserve a flexible experience boundary so the decision can be implemented without rewriting the shared domain, authorization, catalogue, and evidence foundations.
+Per supervisor direction, colleges/faculties use a distinct per-college workspace inside the shared React application (`V2EntityWorkspace` / `COLLEGES` profile) with shared design-system primitives and isolated `COLLEGES` catalogue data (`13` domains / `32` questions / `36` evidence items), without cloning or leaking into the Health Center or non-college unit experiences.
 
 ## 8. Required entity-level test coverage
 

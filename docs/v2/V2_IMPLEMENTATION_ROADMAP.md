@@ -32,17 +32,17 @@ Work:
 - Preserve the catalogue PDF's SHA-256 and exact Arabic source wording.
 - Separate institutional checklist items from any normative ISO clause/requirement hierarchy. The selected guide does not contain the full normative clause text or an explicit clause crosswalk.
 - Do not block checklist import on normative ISO text unless the approved V2 requirements specifically require clause-level normative mapping.
-- Confirm all in-scope non-college entities and their owners.
+- Confirm all in-scope entities (including `COLLEGES` per `REQUIRED_PER_SUPERVISOR_DIRECTION`) and their owners.
 - For each entity, specify users, workflows, domains/questions, evidence, conditional rules, reports, and KPIs.
 - Confirm the V2 application role/scope model.
-- Keep college/faculty UX explicitly undecided pending the project owner's consultation.
+- Implement college/faculty UX as a distinct per-college workspace inside the shared React application (`REQUIRED_PER_SUPERVISOR_DIRECTION`).
 - Define measurable application non-functional requirements for the project-controlled test environment.
 
 Exit evidence:
 - Catalogue import manifest, source hash, review report, and validation tests.
 - Entity-by-entity requirement catalogue with owner/source traceability.
 - V2 acceptance criteria and approved application role matrix.
-- College UI decision remains deferred.
+- College UI direction recorded (`REQUIRED_PER_SUPERVISOR_DIRECTION`: distinct per-college workspace in shared React app).
 
 **Entry blocker:** The repository/library review found no accessible approved 2025 source bytes. The indexed 2025 PDF is described as a 73-page scan with zero extractable text; the accessible/extractable Arabic standard is 2018 and is not an acceptable substitute.
 
@@ -93,7 +93,7 @@ Exit evidence per entity:
 - Full unit workflow and cross-unit authorization tests.
 - Entity-specific report/export tests.
 
-College/faculty experiences remain blocked until the owner supplies the consultation outcome.
+College/faculty experiences use the distinct per-college workspace (`V2EntityWorkspace` / `COLLEGES` `13/32/36` profile) in the shared React application per `REQUIRED_PER_SUPERVISOR_DIRECTION`.
 
 ## Phase 5 — AI/OCR and advanced application capabilities
 
