@@ -67,7 +67,8 @@ namespace ZU.IsoSystem.Api.Services.Compliance
         public string? InstitutionalRatificationReference { get; init; }
         public string EnglishTranslationStatus { get; init; } = string.Empty;
         public string QuestionEvidenceMappingStatus { get; init; } = string.Empty;
-        public string DeferredCollegeUxStatus { get; init; } = string.Empty;
+        public string CollegeUxDecisionStatus { get; init; } = string.Empty;
+        public string? SourceHistoricalCollegeUiStatus { get; init; }
         public string IdDerivationScheme { get; init; } = string.Empty;
         public string SourceJsonSha256 { get; init; } = string.Empty;
         public string SourcePdfSha256 { get; init; } = string.Empty;
@@ -107,6 +108,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
         public int InferredQuestionEvidenceLinksCount { get; init; }
 
         public V2HealthCenterProjectionSummary HealthCenterV2Projection { get; init; } = new();
+        public V2HealthCenterProjectionSummary CollegesV2Projection { get; init; } = new();
         public V2HealthCenterProjectionSummary? HealthCenterV1Projection { get; init; }
 
         public AuditChecklistBackfillDryRunReport AuditInventory { get; init; } = new();
