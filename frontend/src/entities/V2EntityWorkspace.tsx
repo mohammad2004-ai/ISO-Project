@@ -428,9 +428,11 @@ export function V2EntityWorkspace({
                     >
                       <div>
                         <div className="font-bold text-slate-900">
-                          {a.isoStandardCode} · <span className="font-mono">{a.currentStatus}</span>
+                          {a.standardCode} · <span className="font-mono">{a.currentStatus}</span>
                         </div>
-                        <div className="text-slate-600 mt-0.5">{a.scopeDescription}</div>
+                        <div className="text-slate-600 mt-0.5">
+                          {a.standardTitleAr}
+                        </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {isQualityManager && a.currentStatus === 'Draft' && onPromoteAudit && (
