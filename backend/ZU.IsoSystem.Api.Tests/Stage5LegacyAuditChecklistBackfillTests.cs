@@ -61,6 +61,18 @@ namespace ZU.IsoSystem.Api.Tests
         private static LegacyAuditChecklistBackfillService BuildInMemoryBackfillService(IsoDbContext db)
             => new(db, transactionManager: null, jsonStore: null, integrityValidator: null);
 
+        private static InMemoryIsoDbContext CreateEmptyInMemoryDbContext()
+        {
+            var db = new InMemoryIsoDbContext();
+            db.Store.InstitutionalChecklists.Clear();
+            db.Store.InstitutionalAuditDomains.Clear();
+            db.Store.InstitutionalChecklistQuestions.Clear();
+            db.Store.InstitutionalRequiredEvidenceItems.Clear();
+            db.Store.InstitutionalQuestionRequiredEvidences.Clear();
+            db.Store.InstitutionalHistoricalRecords.Clear();
+            return db;
+        }
+
         private static (Guid unitId, Guid stdId, Guid qmId, Guid chkId, Guid domId, Guid qId, Guid evItemId) SeedBaseCatalog(
             IsoDbContext db,
             string checklistCode = "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK",
@@ -401,9 +413,10 @@ namespace ZU.IsoSystem.Api.Tests
         public async Task Scenarios_15_To_18_SoleV1_MultiCatalogue_RecommendationBoundary_AndEmptyStore()
         {
             // 15. Sole V1 rule
-            using (var dbSole = new InMemoryIsoDbContext())
+            using (var dbSole = CreateEmptyInMemoryDbContext())
             {
                 var (unitId, stdId, _, chkId, _, _, _) = SeedBaseCatalog(dbSole, "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK", "1.0", includeChecklist: true);
+                Assert.Equal(1, dbSole.InstitutionalChecklists.Count());
                 var aSole = new Audit { Id = Guid.NewGuid(), OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = null, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
                 dbSole.Audits.Add(aSole);
                 await dbSole.SaveChangesAsync();
@@ -432,9 +445,10 @@ namespace ZU.IsoSystem.Api.Tests
             }
 
             // 18. Empty catalogue store -> NO_CATALOGUE_APPLICABLE only when no invalid references exist
-            using (var dbEmpty = new InMemoryIsoDbContext())
+            using (var dbEmpty = CreateEmptyInMemoryDbContext())
             {
                 var (unitId, stdId, _, _, _, _, _) = SeedBaseCatalog(dbEmpty, includeChecklist: false);
+                Assert.Equal(0, dbEmpty.InstitutionalChecklists.Count());
                 var aClean = new Audit { Id = Guid.NewGuid(), OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = null, CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
                 var aInvalidRef = new Audit { Id = Guid.NewGuid(), OrganizationalUnitId = unitId, IsoStandardId = stdId, InstitutionalChecklistId = Guid.NewGuid(), CurrentStatus = "Draft", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
                 dbEmpty.Audits.AddRange(aClean, aInvalidRef);
