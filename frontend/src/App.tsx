@@ -47,6 +47,7 @@ import { AuditScopeModal } from './components/audits/AuditScopeModal';
 import { AuditChecklistModal } from './components/audits/AuditChecklistModal';
 import { AuditFindingsCapModal } from './components/audits/AuditFindingsCapModal';
 import { V2EntityWorkspace } from './entities/V2EntityWorkspace';
+import { isOperationalEntityUnit } from './entities/entityExperiences';
 import { 
   Building2, 
   CheckCircle2, 
@@ -318,11 +319,14 @@ export default function App() {
   };
 
   // Audit Scheduling handlers
-  const openScheduleModal = () => {
+  const openScheduleModal = (preselectedUnitId?: string) => {
     const activeCycle = auditCycles.find(c => c.isActive) || (auditCycles.length > 0 ? auditCycles[0] : null);
     setSchedCycleId(activeCycle ? activeCycle.id : '');
     const healthCenterUnit = units.find(u => u.code === 'HEALTH_CENTER');
-    setSchedUnitId(healthCenterUnit ? healthCenterUnit.id : (units.length > 0 ? units[0].id : ''));
+    const resolvedUnitId = preselectedUnitId && units.some(u => u.id === preselectedUnitId)
+      ? preselectedUnitId
+      : (healthCenterUnit ? healthCenterUnit.id : (units.length > 0 ? units[0].id : ''));
+    setSchedUnitId(resolvedUnitId);
     setSchedStandardId(standards.length > 0 ? standards[0].id : '');
     const today = new Date();
     const nextWeek = new Date();
@@ -413,7 +417,10 @@ export default function App() {
   };
 
   const isQualityManager = currentUser?.roles.includes('ROLE_QUALITY_MANAGER') ?? false;
-  const isHealthCenterRep = currentUser?.roles.includes('ROLE_HEALTH_CENTER_REP') ?? false;
+  const isHealthCenterRep =
+    (currentUser?.roles.includes('ROLE_HEALTH_CENTER_REP') ||
+      currentUser?.roles.includes('ROLE_UNIT_REPRESENTATIVE')) ??
+    false;
   const isPureHealthCenterRep = isHealthCenterRep && !isQualityManager;
   const isOperationalV1User = isQualityManager || isPureHealthCenterRep;
 
@@ -1218,7 +1225,7 @@ export default function App() {
             onStandardFilterChange={handleStandardFilterChange}
             onStatusFilterChange={handleStatusFilterChange}
             onResetFilters={handleResetFilters}
-            onOpenScheduleModal={openScheduleModal}
+            onOpenScheduleModal={() => openScheduleModal()}
             onOpenDetails={openAuditFullDetails}
             loadingAuditId={loadingAuditId}
             onOpenAuditDetails={openAuditDetails}
@@ -1281,7 +1288,22 @@ export default function App() {
 
         {/* Tab 3C: V2 Multi-Entity Experiences & Catalogue Governance */}
         {activeTab === 'v2-entities' && (
-          <V2EntityWorkspace lang={lang} isQualityManager={isQualityManager} />
+          <V2EntityWorkspace
+            lang={lang}
+            isQualityManager={isQualityManager}
+            units={units}
+            audits={audits}
+            onScheduleForUnit={(unitId) => openScheduleModal(unitId)}
+            onPromoteAudit={setAuditToPromote}
+            onStartEvidenceCollection={setAuditToStartEvidence}
+            onOpenScope={setAuditForScope}
+            onOpenChecklist={setAuditForChecklist}
+            onOpenEvidenceWorkspace={setActiveAuditForEvidence}
+            onOpenFindings={setAuditForFindings}
+            onV1Transition={setAuditToTransition}
+            onOpenAiReview={setAuditForAiReview}
+            onOpenReport={setAuditForReport}
+          />
         )}
 
         {/* Tab 4: Organizational Units Overview (Hierarchical Tree + Flat Table) */}
@@ -1363,9 +1385,13 @@ export default function App() {
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                 {isRtl ? '★ الوحدة التجريبية المفعّلة V1' : '★ V1 Active Pilot'}
                               </span>
+                            ) : isOperationalEntityUnit(unit.code, unit.unitType) ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                                {isRtl ? '★ وحدة تشغيلية مفعّلة V2' : '★ V2 Operational'}
+                              </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                                {isRtl ? 'عرض هيكلي / قراءة فقط V1' : 'V1 Read-Only'}
+                                {isRtl ? 'عرض هيكلي / قراءة فقط' : 'Read-Only'}
                               </span>
                             )}
                           </div>
