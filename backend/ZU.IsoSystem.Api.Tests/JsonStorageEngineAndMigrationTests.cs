@@ -506,5 +506,79 @@ namespace ZU.IsoSystem.Api.Tests
                 $"10_Atomic_Writes={swWrite.ElapsedMilliseconds}ms (avg {swWrite.ElapsedMilliseconds / 10.0:F2}ms) | " +
                 $"10_Concurrent_RW={swConcurrent.ElapsedMilliseconds}ms");
         }
+
+        private static Dictionary<string, byte[]> CaptureAllRootBytes(string root)
+        {
+            var map = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
+            {
+                map[Path.GetRelativePath(root, file)] = File.ReadAllBytes(file);
+            }
+            return map;
+        }
+
+        [Fact]
+        public async Task CleanVerifiedReopen_PerformsZeroPersistentWrites_IncludingManifestAndIndexes()
+        {
+            var root = CreateTempRoot();
+            using (var sp1 = BuildIsolatedStorageProvider(root))
+            {
+                await sp1.GetRequiredService<IJsonStore>().EnsureInitializedAsync();
+            }
+
+            // Allow clock tick to ensure any timestamp rewrite would produce different bytes
+            await Task.Delay(25);
+            var beforeBytes = CaptureAllRootBytes(root);
+            Assert.True(beforeBytes.ContainsKey("manifest.json"));
+            Assert.True(beforeBytes.ContainsKey(Path.Combine("indexes", "users_by_identifier.json")));
+            Assert.True(beforeBytes.ContainsKey(Path.Combine("indexes", "active_hc_rep.json")));
+            Assert.True(beforeBytes.ContainsKey(Path.Combine("indexes", "audits_by_unit_status.json")));
+
+            using (var sp2 = BuildIsolatedStorageProvider(root))
+            {
+                var store2 = sp2.GetRequiredService<IJsonStore>();
+                await store2.EnsureInitializedAsync();
+                Assert.Equal("Verified", store2.Manifest.IntegrityVerificationStatus);
+            }
+
+            var afterBytes = CaptureAllRootBytes(root);
+            Assert.Equal(beforeBytes.Keys, afterBytes.Keys);
+            foreach (var kv in beforeBytes)
+            {
+                Assert.Equal(kv.Value, afterBytes[kv.Key]);
+            }
+        }
+
+        [Fact]
+        public async Task StaleManifestOrMissingCollection_TriggersRepairAndPublishesVerifiedManifestAndIndexes()
+        {
+            var root = CreateTempRoot();
+            DateTime? originalVerifiedAt;
+            using (var sp1 = BuildIsolatedStorageProvider(root))
+            {
+                var store1 = sp1.GetRequiredService<IJsonStore>();
+                await store1.EnsureInitializedAsync();
+                originalVerifiedAt = store1.Manifest.LastIntegrityVerifiedAtUtc;
+            }
+
+            // Simulate stale manifest inventory & non-Verified status + missing index file
+            var manifestPath = Path.Combine(root, "manifest.json");
+            var manifest = JsonEntitySerializer.Deserialize<JsonStorageManifest>(await File.ReadAllTextAsync(manifestPath), manifestPath);
+            manifest.IntegrityVerificationStatus = "Pending";
+            manifest.CollectionInventory[JsonCollectionNames.Audits].Sha256 = new string('0', 64);
+            await File.WriteAllBytesAsync(manifestPath, JsonEntitySerializer.SerializeObjectBytes(manifest));
+            File.Delete(Path.Combine(root, "indexes", "audits_by_unit_status.json"));
+
+            await Task.Delay(25);
+            using (var sp2 = BuildIsolatedStorageProvider(root))
+            {
+                var store2 = sp2.GetRequiredService<IJsonStore>();
+                await store2.EnsureInitializedAsync();
+                Assert.Equal("Verified", store2.Manifest.IntegrityVerificationStatus);
+                Assert.True(store2.Manifest.LastIntegrityVerifiedAtUtc > originalVerifiedAt);
+                Assert.NotEqual(new string('0', 64), store2.Manifest.CollectionInventory[JsonCollectionNames.Audits].Sha256);
+                Assert.True(File.Exists(Path.Combine(root, "indexes", "audits_by_unit_status.json")));
+            }
+        }
     }
 }
