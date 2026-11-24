@@ -137,16 +137,17 @@ namespace ZU.IsoSystem.Api.Tests
                 });
             }
 
-            db.Audits.Add(new Audit
+            var audit = new Audit
             {
                 Id = auditId,
                 OrganizationalUnitId = unitId,
                 IsoStandardId = stdId,
                 InstitutionalChecklistId = bindAuditToV1 ? chk1Id : null,
-                CurrentStatus = "Assessment",
+                CurrentStatus = "Draft",
                 StartDate = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc),
                 EndDate = new DateTime(2026, 3, 5, 0, 0, 0, DateTimeKind.Utc)
-            });
+            };
+            db.Audits.Add(audit);
 
             db.EvidenceDocuments.Add(new EvidenceDocument
             {
@@ -159,6 +160,8 @@ namespace ZU.IsoSystem.Api.Tests
                 MimeType = "application/pdf", UploadedByUserId = userId, FileSecurityScanStatus = "PendingScan", LifecycleStatus = "Active"
             });
 
+            await db.SaveChangesAsync();
+            audit.CurrentStatus = "Assessment";
             await db.SaveChangesAsync();
             return new SeededGraph
             {
