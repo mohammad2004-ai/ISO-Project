@@ -238,7 +238,9 @@ namespace ZU.IsoSystem.Api.Tests
             var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal))
             {
-                var rel = Path.GetRelativePath(root, file);
+                var rel = Path.GetRelativePath(root, file)
+                    .Replace(Path.DirectorySeparatorChar, '/')
+                    .Replace(Path.AltDirectorySeparatorChar, '/');
                 result[rel] = File.ReadAllBytes(file);
             }
             return result;
