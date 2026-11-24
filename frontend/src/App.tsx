@@ -1065,7 +1065,7 @@ export default function App() {
                   </div>
                   {isQualityManager && (
                     <button 
-                      onClick={openScheduleModal}
+                      onClick={() => openScheduleModal()}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zu-primary text-white text-xs font-medium hover:bg-zu-primary-dark transition-colors shadow-xs"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -1089,7 +1089,7 @@ export default function App() {
                     </p>
                     {isQualityManager && (
                       <button
-                        onClick={openScheduleModal}
+                        onClick={() => openScheduleModal()}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zu-primary text-white text-xs font-semibold hover:bg-zu-primary-dark transition-colors shadow-xs"
                       >
                         <Plus className="w-3.5 h-3.5" />
