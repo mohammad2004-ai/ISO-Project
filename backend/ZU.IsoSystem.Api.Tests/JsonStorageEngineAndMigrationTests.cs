@@ -18,6 +18,7 @@ using ZU.IsoSystem.Api.Models.Entities;
 
 namespace ZU.IsoSystem.Api.Tests
 {
+    [Collection("DatabaseIntegrationTests")]
     public class JsonStorageEngineAndMigrationTests : IDisposable
     {
         private readonly ITestOutputHelper _output;

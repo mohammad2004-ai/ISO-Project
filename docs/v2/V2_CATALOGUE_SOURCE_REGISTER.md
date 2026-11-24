@@ -75,7 +75,7 @@ When common domains are stored once and entity-specific additions are stored sep
 - **83 unique evidence items** (28 common + 55 entity-specific).
 - The eight entity profiles use the common catalogue plus their own specific additions.
 
-The College section is retained in the source register and catalogue inventory, but its operational UI/rollout remains deferred until the project owner completes the university consultation and chooses the college experience model.
+The College section (`COLLEGES`: `13` domains / `32` questions / `36` evidence items) is retained in the source register and activated per supervisor direction (`REQUIRED_PER_SUPERVISOR_DIRECTION`) as a distinct per-college workspace inside the shared React application.
 
 ## 4. Cross-check against the current V1 Health Center seed
 
