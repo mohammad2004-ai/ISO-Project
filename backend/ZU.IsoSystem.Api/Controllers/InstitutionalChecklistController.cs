@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using ZU.IsoSystem.Api.Infrastructure.JsonStorage;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Services;
+using ZU.IsoSystem.Api.Services.Compliance;
 using ZU.IsoSystem.Api.Services.Security;
 
 namespace ZU.IsoSystem.Api.Controllers
@@ -17,11 +18,19 @@ namespace ZU.IsoSystem.Api.Controllers
     {
         private readonly IInstitutionalChecklistService _service;
         private readonly IResourceAuthorizationService _authz;
+        private readonly IV2CatalogueImportService? _v2Importer;
+        private readonly ILegacyAuditChecklistBackfillService? _backfillService;
 
-        public InstitutionalChecklistController(IInstitutionalChecklistService service, IResourceAuthorizationService authz)
+        public InstitutionalChecklistController(
+            IInstitutionalChecklistService service,
+            IResourceAuthorizationService authz,
+            IV2CatalogueImportService? v2Importer = null,
+            ILegacyAuditChecklistBackfillService? backfillService = null)
         {
             _service = service;
             _authz = authz;
+            _v2Importer = v2Importer;
+            _backfillService = backfillService;
         }
 
         private async Task<ActionResult?> AuthorizeAuditReadAsync(Guid auditId)
@@ -89,6 +98,138 @@ namespace ZU.IsoSystem.Api.Controllers
             try
             {
                 return Ok(await _service.GetActiveCatalogAsync(QualityManagerAuthorizationGuard.V1PilotUnitCode));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpGet("api/v1/checklist/entity-profiles")]
+        public async Task<ActionResult<IReadOnlyList<V2EntityProfileDescriptor>>> GetV2EntityProfiles()
+        {
+            if (!TryGetCallerUserId(out var callerUserId))
+            {
+                return Unauthorized();
+            }
+
+            var caller = await _authz.GetCallerContextAsync(callerUserId);
+            if (!caller.IsActiveUser)
+            {
+                return Forbid();
+            }
+
+            return Ok(V2EntityExperienceRegistry.All);
+        }
+
+        [HttpGet("api/v1/checklist/entities/{unitCode}/guide")]
+        public async Task<ActionResult<InstitutionalChecklistCatalogDto>> GetEntityRequirementsGuide(string unitCode)
+        {
+            if (!TryGetCallerUserId(out var callerUserId))
+            {
+                return Unauthorized();
+            }
+
+            if (!V2EntityExperienceRegistry.IsSupportedEntityCode(unitCode))
+            {
+                return BadRequest(new ErrorResponseDto
+                {
+                    ErrorCode = "UNSUPPORTED_ENTITY_CODE",
+                    Message = $"Entity code '{unitCode}' is not an approved V2 organizational profile."
+                });
+            }
+
+            var normalizedUnitCode = unitCode.Trim().ToUpperInvariant();
+            var caller = await _authz.GetCallerContextAsync(callerUserId);
+            if (!caller.IsActiveUser)
+            {
+                return Forbid();
+            }
+
+            if (!caller.IsQualityManager)
+            {
+                var allowedUnitCodes = await _authz.GetAllowedUnitCodesAsync(caller);
+                if (!allowedUnitCodes.Contains(normalizedUnitCode))
+                {
+                    return Forbid();
+                }
+            }
+
+            try
+            {
+                return Ok(await _service.GetActiveCatalogAsync(normalizedUnitCode));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/checklist/v2-import/dry-run")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<V2CatalogueImportDryRunReport>> RunV2CatalogueImportDryRun()
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            var caller = await _authz.GetCallerContextAsync(callerUserId);
+            if (!caller.IsQualityManager) return Forbid();
+            if (_v2Importer == null) return StatusCode(501, new ErrorResponseDto { ErrorCode = "V2_IMPORTER_UNAVAILABLE", Message = "V2 catalogue import service is not configured." });
+
+            try
+            {
+                return Ok(await _v2Importer.RunDryRunAsync());
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/checklist/v2-import/execute")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<V2CatalogueImportExecutionResult>> ExecuteV2CatalogueImport([FromBody] V2CatalogueImportApprovalRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            if (_v2Importer == null) return StatusCode(501, new ErrorResponseDto { ErrorCode = "V2_IMPORTER_UNAVAILABLE", Message = "V2 catalogue import service is not configured." });
+
+            try
+            {
+                var boundRequest = new V2CatalogueImportApprovalRequest
+                {
+                    ExplicitlyApproved = request.ExplicitlyApproved,
+                    ExpectedDryRunFingerprint = request.ExpectedDryRunFingerprint,
+                    ApprovingUserId = callerUserId,
+                    ApprovalJustification = request.ApprovalJustification,
+                    SourceJsonPath = request.SourceJsonPath
+                };
+                return Ok(await _v2Importer.ExecuteApprovedImportAndActivationAsync(boundRequest));
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/checklist/backfill/dry-run")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistBackfillDryRunReport>> RunLegacyBackfillDryRun()
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            var caller = await _authz.GetCallerContextAsync(callerUserId);
+            if (!caller.IsQualityManager) return Forbid();
+            if (_backfillService == null) return StatusCode(501, new ErrorResponseDto { ErrorCode = "BACKFILL_UNAVAILABLE", Message = "Legacy backfill service is not configured." });
+
+            try
+            {
+                return Ok(await _backfillService.RunDryRunAsync());
+            }
+            catch (Exception ex) { return HandleMutationException(ex); }
+        }
+
+        [HttpPost("api/v1/checklist/backfill/execute")]
+        [Authorize(Roles = QualityManagerAuthorizationGuard.QualityManagerRole)]
+        public async Task<ActionResult<AuditChecklistBackfillExecutionResult>> ExecuteLegacyBackfill([FromBody] AuditChecklistBackfillApprovalRequest request)
+        {
+            if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
+            if (_backfillService == null) return StatusCode(501, new ErrorResponseDto { ErrorCode = "BACKFILL_UNAVAILABLE", Message = "Legacy backfill service is not configured." });
+
+            try
+            {
+                var boundRequest = new AuditChecklistBackfillApprovalRequest
+                {
+                    ExplicitlyApproved = request.ExplicitlyApproved,
+                    ExpectedDryRunFingerprint = request.ExpectedDryRunFingerprint,
+                    ApprovingUserId = callerUserId,
+                    ApprovalJustification = request.ApprovalJustification
+                };
+                return Ok(await _backfillService.ExecuteApprovedBackfillAsync(boundRequest));
             }
             catch (Exception ex) { return HandleMutationException(ex); }
         }
