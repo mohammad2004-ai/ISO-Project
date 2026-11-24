@@ -46,6 +46,7 @@ import { QualityOfficerSection } from './components/officers/QualityOfficerSecti
 import { AuditScopeModal } from './components/audits/AuditScopeModal';
 import { AuditChecklistModal } from './components/audits/AuditChecklistModal';
 import { AuditFindingsCapModal } from './components/audits/AuditFindingsCapModal';
+import { V2EntityWorkspace } from './entities/V2EntityWorkspace';
 import { 
   Building2, 
   CheckCircle2, 
@@ -79,7 +80,7 @@ export default function App() {
   const [auditCycles, setAuditCycles] = useState<AuditCycle[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'audits' | 'submissions' | 'standards' | 'policies' | 'officers' | 'quality-officers' | 'units'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'audits' | 'submissions' | 'standards' | 'policies' | 'officers' | 'quality-officers' | 'units' | 'v2-entities'>('dashboard');
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
 
   // Multi-Unit & Criteria Filtering State (Server-Side)
@@ -789,6 +790,22 @@ export default function App() {
                 {units.length}
               </span>
             </button>
+
+            <button
+              data-testid="nav-v2-entities-tab"
+              onClick={() => setActiveTab('v2-entities')}
+              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                activeTab === 'v2-entities'
+                  ? 'border-zu-primary text-zu-primary'
+                  : 'border-transparent text-zu-text-muted hover:text-zu-text'
+              }`}
+            >
+              <ListTree className="w-4 h-4" />
+              <span>{isRtl ? 'بوابة كيانات V2' : 'V2 Entities'}</span>
+              <span className="text-[11px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded-full">
+                8
+              </span>
+            </button>
           </div>
           )}
 
@@ -1260,6 +1277,11 @@ export default function App() {
           <div className="space-y-6">
             <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
           </div>
+        )}
+
+        {/* Tab 3C: V2 Multi-Entity Experiences & Catalogue Governance */}
+        {activeTab === 'v2-entities' && (
+          <V2EntityWorkspace lang={lang} isQualityManager={isQualityManager} />
         )}
 
         {/* Tab 4: Organizational Units Overview (Hierarchical Tree + Flat Table) */}
