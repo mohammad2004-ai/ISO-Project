@@ -746,9 +746,6 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                 ProcessDomain(d, "Shared", null, ref commonDom, ref commonQ, ref commonEv);
             }
 
-            missingEnQ = localMissingEnQ;
-            missingEnEv = localMissingEnEv;
-
             if (commonDom != 9 || commonQ != 24 || commonEv != 28)
                 errors.Add($"Common catalogue counts mismatch: expected 9/24/28, got {commonDom}/{commonQ}/{commonEv}.");
 
@@ -813,6 +810,9 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                     });
                 }
             }
+
+            missingEnQ = localMissingEnQ;
+            missingEnEv = localMissingEnEv;
 
             if (domains.Count != 39 || questions.Count != 72 || evidenceItems.Count != 83)
                 errors.Add($"Total V2 catalogue counts mismatch: expected 39/72/83, got {domains.Count}/{questions.Count}/{evidenceItems.Count}.");

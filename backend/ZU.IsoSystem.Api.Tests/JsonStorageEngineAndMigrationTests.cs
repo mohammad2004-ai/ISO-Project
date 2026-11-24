@@ -580,5 +580,59 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.True(File.Exists(Path.Combine(root, "indexes", "audits_by_unit_status.json")));
             }
         }
+
+        [Theory]
+        [InlineData("unknown_collection_one")]
+        [InlineData("unknown_alpha,unknown_beta")]
+        public async Task UnknownManifestInventoryKeys_FailClosed_AndPreserveManifestAndIndexBytes(string unknownKeysCsv)
+        {
+            var unknownKeys = unknownKeysCsv.Split(',');
+            var root = CreateTempRoot();
+            using (var sp1 = BuildIsolatedStorageProvider(root))
+            {
+                await sp1.GetRequiredService<IJsonStore>().EnsureInitializedAsync();
+            }
+
+            var manifestPath = Path.Combine(root, "manifest.json");
+            var manifest = JsonEntitySerializer.Deserialize<JsonStorageManifest>(await File.ReadAllTextAsync(manifestPath), manifestPath);
+            foreach (var key in unknownKeys)
+            {
+                manifest.CollectionInventory[key] = new CollectionManifestEntry
+                {
+                    CollectionName = key,
+                    FileName = $"{key}.json",
+                    SchemaVersion = JsonStorageOptions.DefaultSchemaVersion,
+                    RecordCount = 0,
+                    Sha256 = new string('f', 64)
+                };
+            }
+            await File.WriteAllBytesAsync(manifestPath, JsonEntitySerializer.SerializeObjectBytes(manifest));
+
+            var beforeBytes = CaptureAllRootBytes(root);
+
+            using (var sp2 = BuildIsolatedStorageProvider(root))
+            {
+                var store2 = sp2.GetRequiredService<IJsonStore>();
+                var ex = await Assert.ThrowsAsync<JsonStartupIntegrityException>(() => store2.EnsureInitializedAsync());
+                foreach (var key in unknownKeys)
+                {
+                    Assert.Contains(key, ex.Message);
+                }
+            }
+
+            // Reopening again must still fail closed with zero writes (no repeated publication)
+            using (var sp3 = BuildIsolatedStorageProvider(root))
+            {
+                var store3 = sp3.GetRequiredService<IJsonStore>();
+                await Assert.ThrowsAsync<JsonStartupIntegrityException>(() => store3.EnsureInitializedAsync());
+            }
+
+            var afterBytes = CaptureAllRootBytes(root);
+            Assert.Equal(beforeBytes.Keys, afterBytes.Keys);
+            foreach (var kv in beforeBytes)
+            {
+                Assert.Equal(kv.Value, afterBytes[kv.Key]);
+            }
+        }
     }
 }

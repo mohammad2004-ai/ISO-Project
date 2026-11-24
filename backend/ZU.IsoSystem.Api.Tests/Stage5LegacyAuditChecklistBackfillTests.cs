@@ -14,6 +14,7 @@ using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
 using ZU.IsoSystem.Api.Services;
 using ZU.IsoSystem.Api.Services.Compliance;
+using ZU.IsoSystem.Api.Services.Security;
 using ZU.IsoSystem.Api.Tests.Infrastructure;
 
 namespace ZU.IsoSystem.Api.Tests
@@ -527,7 +528,8 @@ namespace ZU.IsoSystem.Api.Tests
                 var exNoFp = await Assert.ThrowsAsync<TransitionValidationException>(() => svc.ExecuteApprovedBackfillAsync(new AuditChecklistBackfillApprovalRequest { ExplicitlyApproved = true, ExpectedDryRunFingerprint = "", ApprovingUserId = qmId }));
                 Assert.Equal("BACKFILL_FINGERPRINT_REQUIRED", exNoFp.ErrorCode);
 
-                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => svc.ExecuteApprovedBackfillAsync(new AuditChecklistBackfillApprovalRequest { ExplicitlyApproved = true, ExpectedDryRunFingerprint = fingerprint, ApprovingUserId = nonQmId }));
+                var exAuth = await Assert.ThrowsAsync<QualityManagerAuthorizationException>(() => svc.ExecuteApprovedBackfillAsync(new AuditChecklistBackfillApprovalRequest { ExplicitlyApproved = true, ExpectedDryRunFingerprint = fingerprint, ApprovingUserId = nonQmId }));
+                Assert.Equal("FORBIDDEN_ROLE", exAuth.ErrorCode);
             }
             Assert.Equal(bytesBeforeDryRun["state/audits.json"], File.ReadAllBytes(Path.Combine(root, "state", "audits.json")));
 
