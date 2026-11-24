@@ -292,24 +292,6 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
 
             NormalizeMigratedEntities(snapshot, warnings);
 
-            if (_options.AutoSeedInstitutionalCatalog)
-            {
-                var presidencyUnit = snapshot.OrganizationalUnits.FirstOrDefault(u =>
-                    u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") ||
-                    string.Equals(u.Code, "PRESIDENCY", StringComparison.OrdinalIgnoreCase));
-                if (presidencyUnit != null)
-                {
-                    foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidencyUnit.Id, DateTime.UtcNow))
-                    {
-                        if (!snapshot.OrganizationalUnits.Any(u => string.Equals(u.Code, v2Unit.Code, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            snapshot.OrganizationalUnits.Add(v2Unit);
-                            seededCatalogRows++;
-                        }
-                    }
-                }
-            }
-
             // Seed official checklist catalog if not already present in migrated source
             if (_options.AutoSeedInstitutionalCatalog && snapshot.InstitutionalChecklists.Count == 0)
             {

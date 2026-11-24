@@ -186,6 +186,21 @@ namespace ZU.IsoSystem.Api.Tests
 
             var changed = false;
 
+            var presidencyUnit = db.OrganizationalUnits.FirstOrDefault(u =>
+                u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") || u.Code == "PRESIDENCY");
+            if (presidencyUnit != null)
+            {
+                var existingCodes = db.OrganizationalUnits.Select(u => u.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidencyUnit.Id, DateTime.UtcNow))
+                {
+                    if (!existingCodes.Contains(v2Unit.Code))
+                    {
+                        db.OrganizationalUnits.Add(v2Unit);
+                        changed = true;
+                    }
+                }
+            }
+
             // Ensure baseline dual-role user fixture (Lead Auditor + IT Quality Officer) exists
             if (db.Users.Find(dualRoleUserId) == null)
             {

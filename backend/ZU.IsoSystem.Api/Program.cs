@@ -430,6 +430,32 @@ using (var startupScope = app.Services.CreateScope())
             }
         }
 
+        if (jsonOptions.AutoSeedInstitutionalCatalog)
+        {
+            var startupDb = startupScope.ServiceProvider.GetRequiredService<IsoDbContext>();
+            var presidency = await startupDb.OrganizationalUnits.FirstOrDefaultAsync(u =>
+                u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") ||
+                u.Code == "PRESIDENCY");
+            if (presidency != null)
+            {
+                var existingCodes = (await startupDb.OrganizationalUnits.Select(u => u.Code).ToListAsync())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var addedV2Units = false;
+                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidency.Id, DateTime.UtcNow))
+                {
+                    if (!existingCodes.Contains(v2Unit.Code))
+                    {
+                        startupDb.OrganizationalUnits.Add(v2Unit);
+                        addedV2Units = true;
+                    }
+                }
+                if (addedV2Units)
+                {
+                    await startupDb.SaveChangesAsync();
+                }
+            }
+        }
+
         startupLogger.LogInformation(
             "ZU-ISO-System active storage engine: JSON (Root='{Root}', Schema='{Schema}', Users={Users}, Audits={Audits}).",
             jsonStore.StorageRootPath,
