@@ -8,7 +8,7 @@
 
 ## Final Verdict
 
-**`ACCEPTED — V2-06 REMEDIATION COMPLETE`**
+**`ACCEPTED — V2-06.1 EVIDENCE ACCURACY CLOSED`** *(updated under V2-06.2; all V2-06.1 code/test remediations and V2-06.2 test/report accuracy corrections verified on `v2/planning`)*
 
 ---
 
@@ -24,11 +24,13 @@
 
 ### Remediation B — Adversarial Security Response-Body & `Content-Type` Assertions
 - **File:** `backend/ZU.IsoSystem.Api.Tests/V2_06_AdversarialSecurityAndConcurrencyTests.cs`
-- **Fix:** Added `AssertNoDiagnosticLeakage(HttpResponseMessage response, string body)` asserting `Content-Type` is not `text/html` and verifying response bodies on both `/api/v1/dashboard/v2/search` and `/api/v1/checklist/entities/{code}/guide` contain zero exception types, stack traces (`at ZU.IsoSystem`), file paths, or connection strings.
+- **Fix:** Strengthened `AssertNoDiagnosticLeakage(HttpResponseMessage response, string body)` with scoped, case-insensitive `Regex` checks across exception types/diagnostics, .NET stack-trace frames/line markers, Windows/UNC/Unix absolute paths, EF/PostgreSQL/SQL Server/SQLite diagnostics, and `key=value` connection-string secrets; rejects HTML/SVG `Content-Type`, requires JSON `Content-Type` for non-empty bodies, and ensures bodies do not start with `<` on both `/api/v1/dashboard/v2/search` and `/api/v1/checklist/entities/{code}/guide`.
 
-### Remediation C — Concurrency Isolation vs. Per-Request Latency Separation
+### Remediation C — Concurrency Isolation vs. Per-Request Latency Separation (`V2-06.1` + `V2-06.2`)
 - **Files:** `backend/ZU.IsoSystem.Api.Tests/V2_06_AdversarialSecurityAndConcurrencyTests.cs`, `docs/v2/reviews/TASK_V2-06_PERFORMANCE_AND_RELIABILITY_REPORT.md`
-- **Fix:** Separated concurrency and isolation verification (`ConcurrentMultiEntityReads_And_QmOverviewQueries_MaintainStrictIsolation_WithinBoundedTime`) from per-request sub-second latency measurement (`IndividualEndpointLatency_OverviewAndSearch_MeetSubSecondTarget_Across10MeasuredSamples`, `10` post-warmup samples per endpoint, each `< 1000ms`).
+- **Fix:**
+  - `ConcurrentMultiEntityReads_And_QmOverviewQueries_MaintainStrictIsolation_WithinBoundedTime` runs **one** concurrent batch of **20** asynchronous tasks (`5` QM `v2/overview` tasks + `15` representative tasks executing own `200 OK` then cross `403 Forbidden` sequentially, **35** total HTTP operations) with a bounded `15`-second (`< 15000ms`) completion safeguard.
+  - `IndividualEndpointLatency_OverviewAndSearch_MeetSubSecondTarget_Across10MeasuredSamples` executes `1` warm-up request on `v2/overview` and `1` warm-up request on `v2/search?q=FAC`, then `10` sequential measured `Stopwatch` samples per endpoint against the local `TestWebApplicationFactory` test host (`< 1000ms` per sample). *(Local laptop/test-host engineering measurements, not Release-binary or production SLA guarantees.)*
 
 ### Remediation D — Clean-Commit Release Rehearsal & Documentation Reconciliation
 - **Clean-Commit Rehearsal (`task-28614` on `cc50486160d714ab0548f5a3352d7ad5371fc517`, `STATUS_COUNT=0`):**
@@ -43,10 +45,10 @@
 
 | Check | Command / Scope | Result | Duration |
 | :--- | :--- | :--- | :---: |
-| **Targeted V2-06.1 Tests** | `V2MultiEntityAndSyntheticUsersTests` + `V2_06_AdversarialSecurityAndConcurrencyTests` (`task-28544`) | **6 / 6 Passed** (`0` failed, `0` skipped) | `11 s` |
-| **Full Backend Suite** | `dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj --verbosity minimal` (`task-28558`) | **761 / 761 Passed** (`0` failed, `0` skipped) | `4 m 21 s` |
-| **Frontend Build** | `cd frontend && npm run build` (`task-28550`) | **Passed** (`0` TS errors) | `3.40 s` |
-| **Frontend Lint** | `cd frontend && npm run lint` (`task-28550`) | **Passed** (`oxlint` exit `0`) | `< 1 s` |
-| **Frontend Unit/Integration** | `cd frontend && npx vitest run` (`task-28550`) | **86 / 86 Passed** (`15` files, `0` failed) | `26.95 s` |
-| **Full Non-AI Playwright E2E** | `01`–`08`, `10`–`14` against isolated JSON store (`task-28578`) | **22 / 22 Passed** (`0` failed, `0` skipped) | `4.8 m` |
+| **Targeted V2-06.2 Tests** | `V2MultiEntityAndSyntheticUsersTests` + `V2_06_AdversarialSecurityAndConcurrencyTests` (`task-28656`) | **6 / 6 Passed** (`0` failed, `0` skipped) | `10 s` |
+| **Full Backend Suite (V2-06.2)** | `dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj --verbosity minimal` (`task-28660`) | **761 / 761 Passed** (`0` failed, `0` skipped) | `4 m 8 s` |
+| **Frontend Build (V2-06.1 baseline)** | `cd frontend && npm run build` (`task-28550`) | **Passed** (`0` TS errors; not rerun in V2-06.2 — test/docs-only diff) | `3.40 s` |
+| **Frontend Lint (V2-06.1 baseline)** | `cd frontend && npm run lint` (`task-28550`) | **Passed** (`oxlint` exit `0`; not rerun in V2-06.2 — test/docs-only diff) | `< 1 s` |
+| **Frontend Unit/Integration (V2-06.1 baseline)** | `cd frontend && npx vitest run` (`task-28550`) | **86 / 86 Passed** (`15` files; not rerun in V2-06.2 — test/docs-only diff) | `26.95 s` |
+| **Full Non-AI Playwright E2E (V2-06.1 baseline)** | `01`–`08`, `10`–`14` against isolated JSON store (`task-28578`) | **22 / 22 Passed** (`0` failed, `0` skipped; not rerun in V2-06.2 — test/docs-only diff) | `4.8 m` |
 | **Playwright AI Spec (`09`)** | `09-ai-multi-agent-e2e.spec.ts` | **Externally Blocked (`V2-07`)** (Ollama / Python AI runtime offline) | — |

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,31 +49,50 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Contains("SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION", ex.Message);
         }
 
+        private static readonly (string Category, Regex Pattern)[] DiagnosticLeakagePatterns =
+        {
+            // A. Exception disclosure (.NET / Microsoft / internal exceptions & inner-exception markers)
+            ("ExceptionType", new Regex(@"\b(?:System|Microsoft|ZU\.IsoSystem)\.(?:[A-Za-z0-9_]+\.)*[A-Za-z0-9_]*Exception\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            ("ExceptionDiagnostics", new Regex(@"\b(?:InnerException|AggregateException|TargetInvocationException|Unhandled exception)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+
+            // B. Stack traces (.NET trace frames, internal namespaces, framework frames)
+            ("StackTraceHeader", new Regex(@"\bStackTrace\b|--- End of stack trace", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            ("StackTraceFrame", new Regex(@"(?:^|\r?\n)\s*at\s+(?:ZU\.IsoSystem|System|Microsoft|[A-Za-z_][A-Za-z0-9_.]*)\.[A-Za-z0-9_`.<>]+\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            ("StackTraceSourceLine", new Regex(@"\bin\s+[^\r\n]+:line\s+\d+\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+
+            // C. Absolute filesystem paths (Windows drive paths, UNC paths, Unix/macOS server roots)
+            ("WindowsDrivePath", new Regex(@"\b[A-Za-z]:\\(?:[^\s""'<>|*?]+\\)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            ("UncPath", new Regex(@"(?:^|[\s""'=])\\\\[A-Za-z0-9_.-]+\\[^\s""']+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+            ("UnixAbsolutePath", new Regex(@"(?:^|[\s""'=])/(?:Users|home|root|app|var|srv|etc|opt)/[^\s""']*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+
+            // D. SQL / EF Core / database provider diagnostics
+            ("DatabaseProviderDiagnostics", new Regex(@"\b(?:Microsoft\.EntityFrameworkCore|Npgsql|PostgresException|SqlException|Microsoft\.Data\.SqlClient|System\.Data\.SqlClient|SqliteException|Microsoft\.Data\.Sqlite|DbUpdateException|Invalid column name|syntax error at or near|SQLite Error \d+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+
+            // E. Connection-string key/value secrets
+            ("ConnectionStringSecret", new Regex(@"\b(?:ConnectionString|Data Source|Initial Catalog|User ID|Username|Host|Server|Database|Password|Pwd)\s*=\s*[^;\s""']+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)),
+        };
+
         private static void AssertNoDiagnosticLeakage(HttpResponseMessage response, string body)
         {
             var mediaType = response.Content.Headers.ContentType?.MediaType;
-            Assert.NotEqual("text/html", mediaType);
-
-            var forbiddenMarkers = new[]
+            Assert.False(
+                string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase),
+                $"Unexpected executable markup Content-Type '{mediaType}'.");
+            if (!string.IsNullOrWhiteSpace(body))
             {
-                "System.NullReferenceException",
-                "System.InvalidOperationException",
-                "Microsoft.EntityFrameworkCore",
-                "Npgsql",
-                "SqliteException",
-                "StackTrace",
-                "   at ZU.",
-                "   at Microsoft.",
-                "C:\\Users\\",
-                "/Users/",
-                "ConnectionString",
-                "Host=",
-                "Password="
-            };
+                Assert.True(
+                    string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(mediaType, "application/problem+json", StringComparison.OrdinalIgnoreCase),
+                    $"Expected JSON Content-Type for non-empty response body, got '{mediaType}'.");
+                Assert.False(body.TrimStart().StartsWith("<", StringComparison.Ordinal), "Response body must not render HTML/XML markup.");
+            }
 
-            foreach (var marker in forbiddenMarkers)
+            foreach (var (category, pattern) in DiagnosticLeakagePatterns)
             {
-                Assert.DoesNotContain(marker, body, StringComparison.OrdinalIgnoreCase);
+                var match = pattern.Match(body);
+                Assert.False(match.Success, $"Diagnostic leakage detected [{category}]: '{match.Value}'");
             }
         }
 
@@ -123,7 +143,7 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.NotNull(overview);
             var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
 
-            // Create two isolated college rep clients (FAC_ARTS & FAC_IT)
+            // Create three isolated entity rep clients (FAC_ARTS, FAC_IT, LIBRARY)
             var reps = new List<(string Code, HttpClient Client)>();
             foreach (var code in new[] { "FAC_ARTS", "FAC_IT", "LIBRARY" })
             {
@@ -182,8 +202,9 @@ namespace ZU.IsoSystem.Api.Tests
             await Task.WhenAll(tasks);
             sw.Stop();
 
-            // Bounded overall burst safeguard (35 simultaneous requests across QM & 3 reps); individual endpoint latency is measured separately.
-            Assert.True(sw.ElapsedMilliseconds < 15000, $"Concurrent burst took {sw.ElapsedMilliseconds}ms");
+            // Bounded completion safeguard for one concurrent batch of 20 tasks (35 HTTP operations total:
+            // 5 QM overview tasks + 15 representative tasks executing own 200 OK then cross 403 Forbidden sequentially).
+            Assert.True(sw.ElapsedMilliseconds < 15000, $"Concurrent batch took {sw.ElapsedMilliseconds}ms");
         }
 
         [Fact]
@@ -192,8 +213,9 @@ namespace ZU.IsoSystem.Api.Tests
             var qmClient = _factory.CreateClient();
             await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
 
-            // Warm-up call
+            // Warm-up call for both endpoints before measured samples
             Assert.Equal(HttpStatusCode.OK, (await qmClient.GetAsync("/api/v1/dashboard/v2/overview")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await qmClient.GetAsync("/api/v1/dashboard/v2/search?q=FAC")).StatusCode);
 
             for (int i = 0; i < 10; i++)
             {
