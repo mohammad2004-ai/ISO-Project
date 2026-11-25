@@ -17,13 +17,13 @@ Verified via Python `pytest` (`test_langgraph_multi_agent.py`, `test_multi_agent
 
 ---
 
-## 2. Live Physical Evidence Grounding & Provenance (`09-ai-multi-agent-e2e.spec.ts`, `task-28730`)
+## 2. Live Physical Evidence Grounding & Provenance (`09-ai-multi-agent-e2e.spec.ts`, `task-28828`)
 
 | Scenario | Evidence Format | Live Inference Result | Provenance & Critic Verification | Duration |
 | :--- | :--- | :--- | :--- | :---: |
-| **09-1** | Physical searchable Arabic PDF (`.bin` opaque storage) | `advisoryOnly=true`, `usedLlmInference=true`, `degradedMode=false`, `executionStatus=COMPLETED_WITH_LLM` (`SupplementalEvidenceText=""`) | Extracted actual PDF text, exact page, original filename, SHA-256 hash, verbatim text; Critic verified; QM human decision persisted across reload; audit state & formal `AuditFindings` unchanged | `1.5m` |
+| **09-1** | Physical searchable Arabic PDF (`.bin` opaque storage) | `advisoryOnly=true`, `usedLlmInference=true`, `degradedMode=false`, `executionStatus=COMPLETED_WITH_LLM` (`SupplementalEvidenceText=""`) | Extracted actual PDF text, exact page, original filename, SHA-256 hash, verbatim text; Critic verified; QM human decision persisted across reload; audit state & formal `AuditFindings` unchanged | `1.6m` |
 | **09-2** | Physical DOCX with table (`.bin` opaque storage) | `advisoryOnly=true`, `usedLlmInference=true`, `executionStatus=COMPLETED_WITH_LLM` | Extracted exact `tableIndex=0`, `rowIndex=1`, `cellIndex=1`, verbatim token, original filename, SHA-256; `transmissionMode=Base64File`; Critic `APPROVED` without retry loops or `.bin` path leakage | `1.2m` |
-| **09-3** | Unsupported `.jpg` image | `MetadataOnly` classification & explicit extraction warning | Zero fabricated text extraction; zero unsupported citations; AI-disabled UI resilience verified; Closed audit read-only AI lock enforced | `32.5s` |
+| **09-3** | Unsupported `.jpg` image | `MetadataOnly` classification & explicit extraction warning | Zero fabricated text extraction; zero unsupported citations; AI-disabled UI resilience verified; Closed audit read-only AI lock enforced | `34.7s` |
 
 ---
 

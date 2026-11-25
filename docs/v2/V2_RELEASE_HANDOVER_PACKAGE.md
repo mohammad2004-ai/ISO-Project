@@ -46,7 +46,7 @@
 - `ZU_AI_SERVICE_TOKEN`: **Mandatory** shared service-to-service header token (`X-ZU-AI-Service-Token`).
 - `ZU_DB_PATH`: SQLite checkpoint/advisory store path.
 - `ZU_OLLAMA_HOST`: Local loopback Ollama endpoint (defaults to degraded mode if unreachable).
-- `ZU_LOCAL_MODEL` / `ZU_FALLBACK_MODEL`: Local quantized Ollama model tags (verified in `V2-07` with `qwen3:4b-instruct` primary and `qwen2.5:0.5b` fallback).
+- `ZU_LOCAL_MODEL`: Single explicitly configured primary Ollama model tag (no automatic fallback switching; verified in `V2-07`/`V2-07.1` with `qwen3:4b-instruct`, `Q4_K_M`, digest `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`).
 - `ZU_ENABLE_CLOUD_API`: Must remain `false`.
 
 ---

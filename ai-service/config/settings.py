@@ -218,15 +218,12 @@ class Settings(BaseModel):
         default_factory=lambda: _parse_int_env("ZU_MAX_REQUEST_LOCATORS", 15000)
     )
 
-    # Local LLM / Multi-Agent Configurations
+    # Local LLM / Multi-Agent Configurations (single explicitly configured primary model; no automatic fallback)
     OLLAMA_HOST: str = Field(
         default_factory=lambda: os.environ.get("ZU_OLLAMA_HOST", "http://localhost:11434").strip()
     )
     LOCAL_MODEL_NAME: str = Field(
         default_factory=lambda: os.environ.get("ZU_LOCAL_MODEL", "qwen2.5:3b").strip()
-    )
-    FALLBACK_MODEL_NAME: str = Field(
-        default_factory=lambda: os.environ.get("ZU_FALLBACK_MODEL", "qwen2.5:1.5b").strip()
     )
     LOCAL_LLM_TIMEOUT: int = Field(
         default_factory=lambda: _parse_int_env("ZU_LLM_TIMEOUT", 45)
