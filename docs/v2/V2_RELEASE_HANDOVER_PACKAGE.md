@@ -43,6 +43,8 @@
 - `AiServiceSettings:Enabled`: `false` by default; set `true` + loopback `BaseUrl` when enabling optional AI.
 
 ### AI Service (`ai-service`)
+- **Authoritative Local Quickstart:** See [`ai-service/README.md`](../../ai-service/README.md) for the complete Windows PowerShell setup, startup validation (`--check-config`), and readiness verification workflow.
+- **Optional & Disabled by Default in Production:** The AI service is strictly optional and advisory-only. `appsettings.Production.json` disables AI by default (`AiServiceSettings.Enabled = false`). The V2-07/V2-07.1 local acceptance profile (`qwen3:4b-instruct`) is a developer verification profile, not production approval or a university-wide performance commitment; enabling AI in production requires university-owned security, hosting, IAM, networking, secret-management, and operational approvals.
 - `ZU_AI_SERVICE_TOKEN`: **Mandatory** shared service-to-service header token (`X-ZU-AI-Service-Token`).
 - `ZU_DB_PATH`: SQLite checkpoint/advisory store path.
 - `ZU_OLLAMA_HOST`: Local loopback Ollama endpoint (defaults to degraded mode if unreachable).
