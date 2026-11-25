@@ -172,13 +172,32 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8001/ready?require_inference=true" -Hea
    *(Historical V2-07.1 baseline: `220 passed, 2 deselected` where the `2` deselected tests require optional external `ZU_REFERENCE_DIR` assets. Unit/mock tests do not substitute for live inference.)*
 
 2. **Live AI Playwright E2E acceptance suite (Window B / Orchestration Shell):**
-   Setting Python `$env:` variables in Window A does **not** configure the `.NET` AI client, Vite, or Playwright. The orchestration window launching `.NET`, Vite, and Playwright must independently configure:
-   - **Python AI service:** Running in Window A on `http://127.0.0.1:8001` with `ZU_AI_SERVICE_TOKEN` and `ZU_LOCAL_MODEL=qwen3:4b-instruct`.
-   - **.NET `AiServiceSettings`:** `AiServiceSettings__Enabled=true`, `AiServiceSettings__BaseUrl=http://127.0.0.1:8001`, `AiServiceSettings__ServiceToken` matching Window A's token, and `AiServiceSettings__TimeoutSeconds=180`, alongside isolated JSON storage (`JsonStorage__StorageRootPath` and `ZU_JSON_STORAGE_ROOT`).
-   - **Vite & Playwright:** `VITE_API_PROXY_TARGET`, `E2E_REQUIRE_ISOLATED_JSON=true`, `E2E_BASE_URL`, and `E2E_API_BASE_URL` pointing to the isolated test instance.
+   Setting Python `$env:` variables in Window A does **not** configure the `.NET` AI client, Vite, or Playwright. Each component reads its own configuration in its own process environment:
 
-   From the repository root in that configured orchestration window:
+   | Process / Component | Configuration Responsibility |
+   | :--- | :--- |
+   | **Python AI service (Window A)** | `ZU_*` AI-service environment (`ZU_LOCAL_MODEL=qwen3:4b-instruct`, `ZU_LLM_TIMEOUT=90`, `ZU_ANALYSIS_TIMEOUT_SECONDS=180`, `ZU_AI_SERVICE_TOKEN`) |
+   | **.NET API (`ZU.IsoSystem.Api`)** | `AiServiceSettings__*` (`Enabled=true`, `BaseUrl=http://127.0.0.1:8001`, matching `ServiceToken`, `TimeoutSeconds=180`, distinct from Python timeouts) and isolated JSON storage (`JsonStorage__StorageRootPath` / `ZU_JSON_STORAGE_ROOT`) |
+   | **Vite dev server (`frontend/`)** | `VITE_API_PROXY_TARGET` (default `http://localhost:5130` in `vite.config.ts`; configures Vite's `/api` dev proxy only, NOT `E2E_API_URL`) |
+   | **Playwright helpers (`e2e/`)** | `E2E_API_URL` (default `http://127.0.0.1:5299` in `e2e/helpers/fixtures.ts`), `E2E_BASE_URL` (default `http://127.0.0.1:5174` in `fixtures.ts` & `playwright.config.ts`) |
+   | **E2E JSON storage helpers (`e2e/`)** | `ZU_JSON_STORAGE_ROOT` and `E2E_REQUIRE_ISOLATED_JSON=true` (`e2e/helpers/db.ts` isolation guard; never point to the production JSON root) |
+
+   Example environment block for the isolated E2E orchestration shell (configures variables only; does not itself launch `.NET`, Vite, or Python):
    ```powershell
-   npx playwright test e2e/tests/09-ai-multi-agent-e2e.spec.ts
+   # Ensure AiServiceSettings__ServiceToken matches Window A's ZU_AI_SERVICE_TOKEN (provisioned securely)
+   $env:E2E_API_URL = "http://127.0.0.1:5299"
+   $env:E2E_BASE_URL = "http://127.0.0.1:5174"
+   $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:5299"
+   $env:E2E_REQUIRE_ISOLATED_JSON = "true"
+   $env:ZU_JSON_STORAGE_ROOT = "<absolute-isolated-e2e-storage-path>"
+   $env:JsonStorage__StorageRootPath = $env:ZU_JSON_STORAGE_ROOT
+   $env:AiServiceSettings__Enabled = "true"
+   $env:AiServiceSettings__BaseUrl = "http://127.0.0.1:8001"
+   $env:AiServiceSettings__TimeoutSeconds = "180"
+   ```
+
+   From `e2e/` (with `.NET` listening on `127.0.0.1:5299`, Vite on `127.0.0.1:5174`, Python `src.api` on `127.0.0.1:8001`, and Ollama on `127.0.0.1:11434`):
+   ```powershell
+   npx playwright test tests/09-ai-multi-agent-e2e.spec.ts
    ```
    *(Historical V2-07.1 baseline: `3/3 passed` in `3.4m`. Execution times vary by host CPU/RAM.)*
