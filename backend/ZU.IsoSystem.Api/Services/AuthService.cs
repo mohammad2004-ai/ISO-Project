@@ -262,7 +262,7 @@ namespace ZU.IsoSystem.Api.Services
 
             string? assignedUnitCode = null;
             string? assignedUnitNameEn = null;
-            if (assignedUnitId.HasValue)
+            if (assignedUnitId.HasValue && _db?.OrganizationalUnits != null)
             {
                 var unitMeta = _db.OrganizationalUnits
                     .AsNoTracking()
