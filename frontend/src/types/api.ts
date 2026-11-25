@@ -1814,5 +1814,154 @@ export interface AuditChecklistBackfillDryRunReport {
   dryRunFingerprint: string;
 }
 
+// ==========================================
+// V2-05-A: Quality Manager Command Center
+// ==========================================
+
+export interface V2EntityOperationalSummaryDto {
+  unitId: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  unitType: string;
+  experienceCode: string;
+  category: 'College' | 'AdminService' | string;
+  isActive: boolean;
+  operationalStatus: string;
+  activeAuditCount: number;
+  draftAuditCount: number;
+  completedAuditCount: number;
+  totalAuditCount: number;
+  pendingSubmissionCount: number;
+  incomingSubmissionCount: number;
+  openFindingsCount: number;
+  overdueFindingsCount: number;
+  outstandingCapCount: number;
+  verifiedEvidenceCount: number;
+  missingEvidenceCount: number;
+  policiesCount: number;
+  lastActivityAtUtc?: string | null;
+  lastActivitySummaryAr?: string | null;
+  lastActivitySummaryEn?: string | null;
+}
+
+export interface V2RecentActivityDto {
+  activityType: string;
+  entityUnitId: string;
+  entityCode: string;
+  entityNameAr: string;
+  entityNameEn: string;
+  referenceId: string;
+  titleAr: string;
+  titleEn: string;
+  status: string;
+  timestampUtc: string;
+}
+
+export interface V2InstitutionalOverviewDto {
+  totalSupportedEntities: number;
+  totalColleges: number;
+  totalAdminAndServiceEntities: number;
+  activeAudits: number;
+  draftAudits: number;
+  auditsAwaitingAction: number;
+  auditsInProgress: number;
+  completedAudits: number;
+  institutionalComplianceRate: number;
+  pendingSubmissions: number;
+  incomingSubmissions: number;
+  pendingReviews: number;
+  verifiedEvidence: number;
+  missingEvidence: number;
+  openFindings: number;
+  correctiveActionsInProgress: number;
+  overdueCorrectiveActions: number;
+  policiesCount: number;
+  auditsByStatus: AuditsByStatus;
+  submissions: DashboardSubmissionSummary;
+  entities: V2EntityOperationalSummaryDto[];
+  recentlyCompletedActivities: V2RecentActivityDto[];
+}
+
+export interface V2GlobalSearchItemDto {
+  itemType: 'Entity' | 'Audit' | 'Evidence' | 'Submission' | 'Finding' | 'Report' | string;
+  id: string;
+  auditId?: string | null;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  titleAr: string;
+  titleEn: string;
+  subtitle?: string | null;
+  status: string;
+  timestampUtc?: string | null;
+}
+
+export interface V2GlobalSearchResponseDto {
+  query: string;
+  totalCount: number;
+  items: V2GlobalSearchItemDto[];
+}
+
+export interface V2CrossEntityFindingDto {
+  findingId: string;
+  auditId: string;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  standardCode: string;
+  auditStatus: string;
+  clauseReference?: string | null;
+  severity: string;
+  descriptionAr: string;
+  descriptionEn?: string | null;
+  status: string;
+  responseDueDate?: string | null;
+  isOverdue: boolean;
+  capStatus: string;
+  capActionsCount: number;
+}
+
+export interface V2MissingEvidenceAuditItemDto {
+  auditId: string;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  standardCode: string;
+  auditStatus: string;
+  totalChecklistQuestions: number;
+  verifiedMappedQuestions: number;
+  missingQuestionsCount: number;
+}
+
+export interface V2CrossEntityEvidenceOverviewDto {
+  totalDocuments: number;
+  totalVerifiedVersions: number;
+  totalMissingQuestions: number;
+  documents: EvidenceDocumentDto[];
+  missingEvidenceAudits: V2MissingEvidenceAuditItemDto[];
+}
+
+export interface V2CrossEntityReportItemDto {
+  auditId: string;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  standardCode: string;
+  auditCycleNameAr: string;
+  auditStatus: string;
+  finalComplianceRating?: string | null;
+  isFinalized: boolean;
+  finalizedAtUtc?: string | null;
+  startDate: string;
+  endDate: string;
+  openFindingsCount: number;
+  evidenceCount: number;
+}
+
 
 

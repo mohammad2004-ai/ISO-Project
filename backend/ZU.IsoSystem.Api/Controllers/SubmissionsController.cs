@@ -69,13 +69,14 @@ namespace ZU.IsoSystem.Api.Controllers
         public async Task<ActionResult<List<SubmissionRequestSummaryDto>>> GetSubmissions(
             [FromQuery] Guid? auditId = null,
             [FromQuery] string? status = null,
+            [FromQuery] Guid? unitId = null,
             CancellationToken cancellationToken = default)
         {
             if (!TryGetCallerUserId(out var callerUserId)) return Unauthorized();
 
             try
             {
-                var items = await _submissionService.GetSubmissionsAsync(callerUserId, auditId, status, cancellationToken);
+                var items = await _submissionService.GetSubmissionsAsync(callerUserId, auditId, status, unitId, cancellationToken);
                 return Ok(items);
             }
             catch (SubmissionException ex)

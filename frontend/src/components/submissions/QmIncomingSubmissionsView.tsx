@@ -29,6 +29,7 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [unitCodeFilter, setUnitCodeFilter] = useState<string>('ALL');
   const [createOpen, setCreateOpen] = useState(false);
   const [reviewRequestId, setReviewRequestId] = useState<string | null>(null);
 
@@ -67,26 +68,43 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
   const acceptedCount = requests.filter((r) => r.status === 'AcceptedForAuditReview').length;
 
   const filteredRequests = requests.filter((r) => {
+    if (unitCodeFilter !== 'ALL' && r.unitCode !== unitCodeFilter) return false;
     if (statusFilter === 'ALL') return true;
     if (statusFilter === 'INCOMING') return r.status === 'Submitted' || r.status === 'Resubmitted';
     return r.status === statusFilter;
   });
+
+  const uniqueUnitCodes = Array.from(new Set(requests.map((r) => r.unitCode).filter(Boolean))).sort();
 
   return (
     <div className="space-y-6" data-testid="qm-submissions-view">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-zu-text">
-            {isRtl ? 'تسليمات المركز الصحي ومراجعة مدير الجودة' : 'Health Center Submissions & QM Review'}
+            {isRtl ? 'تسليمات الجهات المؤسسية ومراجعة مدير الجودة' : 'Institutional Submissions & QM Review'}
           </h2>
           <p className="text-xs text-zu-text-muted">
             {isRtl
-              ? 'إصدار طلبات التسليم للمركز الصحي، مراجعة الحزم الواردة، إعادتها للتصحيح أو اعتمادها وترحيل ملفاتها المفحوصة للأدلة الرسمية'
-              : 'Issue submission requests to Health Center, review submitted packages, return for correction, or accept & promote scanned attachments'}
+              ? 'إصدار طلبات التسليم للكليات والوحدات، مراجعة الحزم الواردة، إعادتها للتصحيح أو اعتمادها وترحيل ملفاتها المفحوصة للأدلة الرسمية'
+              : 'Issue submission requests across colleges and entities, review submitted packages, return for correction, or accept & promote scanned attachments'}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
+          {uniqueUnitCodes.length > 0 && (
+            <select
+              value={unitCodeFilter}
+              onChange={(e) => setUnitCodeFilter(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-zu-border bg-white text-xs font-semibold text-zu-text"
+            >
+              <option value="ALL">{isRtl ? 'جميع الجهات' : 'All Entities'}</option>
+              {uniqueUnitCodes.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={loadRequests}
@@ -103,7 +121,7 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold"
           >
             <Plus className="w-4 h-4" />
-            {isRtl ? 'إنشاء طلب تسليم للمركز الصحي' : 'New Health Center Request'}
+            {isRtl ? 'إنشاء طلب تسليم جديد' : 'New Submission Request'}
           </button>
         </div>
       </div>

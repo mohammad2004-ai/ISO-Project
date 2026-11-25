@@ -46,13 +46,13 @@ import { QualityOfficerSection } from './components/officers/QualityOfficerSecti
 import { AuditScopeModal } from './components/audits/AuditScopeModal';
 import { AuditChecklistModal } from './components/audits/AuditChecklistModal';
 import { AuditFindingsCapModal } from './components/audits/AuditFindingsCapModal';
+import { QmCommandCenter } from './components/dashboard/QmCommandCenter';
 import { V2EntityWorkspace } from './entities/V2EntityWorkspace';
-import { isOperationalEntityUnit } from './entities/entityExperiences';
+import { isOperationalEntityUnit, type V2EntityCode } from './entities/entityExperiences';
 import { 
   Building2, 
   CheckCircle2, 
   AlertCircle, 
-  Clock, 
   FileText, 
   ShieldCheck, 
   RefreshCw, 
@@ -83,6 +83,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'audits' | 'submissions' | 'standards' | 'policies' | 'officers' | 'quality-officers' | 'units' | 'v2-entities'>('dashboard');
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
+  const [selectedWorkspaceEntityCode, setSelectedWorkspaceEntityCode] = useState<V2EntityCode | undefined>(undefined);
+  const [selectedWorkspaceUnitId, setSelectedWorkspaceUnitId] = useState<string | undefined>(undefined);
 
   // Multi-Unit & Criteria Filtering State (Server-Side)
   const [filterUnitId, setFilterUnitId] = useState<string>('');
@@ -717,7 +719,7 @@ export default function App() {
                   }`}
                 >
                   <Inbox className="w-4 h-4" />
-                  <span>{isRtl ? 'تسليمات المركز الصحي' : 'HC Submissions'}</span>
+                  <span>{isRtl ? 'التسليمات الواردة' : 'Submissions'}</span>
                   {metrics?.submissions && metrics.submissions.incomingSubmittedForReview > 0 && (
                     <span className="text-[11px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded-full">
                       {metrics.submissions.incomingSubmittedForReview}
@@ -808,9 +810,9 @@ export default function App() {
               }`}
             >
               <ListTree className="w-4 h-4" />
-              <span>{isRtl ? 'بوابة كيانات V2' : 'V2 Entities'}</span>
+              <span>{isRtl ? 'مساحات عمل الجهات' : 'Entity Workspaces'}</span>
               <span className="text-[11px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded-full">
-                8
+                {units.filter((u) => isOperationalEntityUnit(u.code, u.unitType)).length || 23}
               </span>
             </button>
           </div>
@@ -874,187 +876,30 @@ export default function App() {
         {/* Tab 1: Quality Manager Dashboard */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
-            {/* KPI Metrics Computed Strictly from PostgreSQL */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white p-5 rounded-xl border border-zu-border shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-zu-text-muted">
-                    {isRtl ? 'عمليات التدقيق الجارية' : 'Active Audits'}
-                  </span>
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 text-zu-primary flex items-center justify-center">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-zu-text">
-                  {metrics ? metrics.activeAudits : (loading ? '—' : 0)}
-                </div>
-                <p className="text-[11px] text-zu-text-muted mt-1 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                  {isRtl ? 'محسوبة من سجلات النظام الفعلية' : 'Calculated from actual DB records'}
-                </p>
-              </div>
-
-              <div className="bg-white p-5 rounded-xl border border-zu-border shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-zu-text-muted">
-                    {isRtl ? 'الأدلة المفحوصة والمجتازة' : 'Verified Evidence'}
-                  </span>
-                  <div className="w-8 h-8 rounded-lg bg-green-50 text-status-success flex items-center justify-center">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-zu-text">
-                  {metrics ? metrics.verifiedEvidence : (loading ? '—' : 0)}
-                </div>
-                <p className="text-[11px] text-zu-text-muted mt-1 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                  {isRtl ? 'طبقة مفحوصة تقنياً (قيد التجميد المؤسسي)' : 'Technical validation (Frozen)'}
-                </p>
-              </div>
-
-              <div className="bg-white p-5 rounded-xl border border-zu-border shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-zu-text-muted">
-                    {isRtl ? 'حالات عدم المطابقة المفتوحة' : 'Open CARs'}
-                  </span>
-                  <div className="w-8 h-8 rounded-lg bg-amber-50 text-status-warning flex items-center justify-center">
-                    <AlertCircle className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-zu-text">
-                  {metrics ? metrics.openCars : (loading ? '—' : 0)}
-                </div>
-                <p className="text-[11px] text-zu-text-muted mt-1 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  {isRtl ? 'بانتظار إجراءات تصحيحية معتمدة' : 'Awaiting corrective action'}
-                </p>
-              </div>
-
-              <div className="bg-white p-5 rounded-xl border border-zu-border shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-zu-text-muted">
-                    {isRtl ? 'إجراءات مستعجلة للمراجعة' : 'Urgent Actions'}
-                  </span>
-                  <div className="w-8 h-8 rounded-lg bg-red-50 text-status-danger flex items-center justify-center">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-zu-text">
-                  {metrics ? metrics.urgentActions : (loading ? '—' : 0)}
-                </div>
-                <p className="text-[11px] text-zu-text-muted mt-1 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                  {isRtl ? 'تقارير بانتظار قرار مدير الجودة' : 'Awaiting Quality Manager action'}
-                </p>
-              </div>
-            </div>
-
-            {/* Audit Lifecycle Statuses Distribution Bar (Deep Synchronization) */}
-            {metrics && (
-              <div className="bg-white rounded-xl border border-zu-border shadow-xs p-5">
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <h3 className="text-xs font-bold text-zu-text">
-                      {isRtl ? 'توزيع العمليات حسب مراحل دورة التدقيق الداخلي' : 'Audit Lifecycle Status Distribution'}
-                    </h3>
-                    <p className="text-[11px] text-zu-text-muted">
-                      {isRtl ? 'انقر على أي مرحلة للانتقال المباشر وتصفية العمليات في جدول التدقيق' : 'Click any status to drill down and filter the audits list'}
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-semibold text-zu-primary bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
-                    {isRtl ? 'مسترجع حياً من PostgreSQL' : 'Live from PostgreSQL'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2">
-                  {[
-                    { key: 'Draft', labelAr: 'مسودة', labelEn: 'Draft', count: metrics.auditsByStatus.draft, color: 'text-slate-700 bg-slate-50 border-slate-200 hover:border-slate-400' },
-                    { key: 'Ready', labelAr: 'جاهز للبدء', labelEn: 'Ready', count: metrics.auditsByStatus.ready, color: 'text-blue-700 bg-blue-50 border-blue-200 hover:border-blue-400' },
-                    { key: 'EvidenceCollection', labelAr: 'جمع الأدلة', labelEn: 'Evidence', count: metrics.auditsByStatus.evidenceCollection, color: 'text-amber-700 bg-amber-50 border-amber-200 hover:border-amber-400' },
-                    { key: 'Assessment', labelAr: 'التقييم', labelEn: 'Assessment', count: metrics.auditsByStatus.assessment, color: 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:border-indigo-400' },
-                    { key: 'QualityReview', labelAr: 'مراجعة الجودة', labelEn: 'Review', count: metrics.auditsByStatus.qualityReview, color: 'text-purple-700 bg-purple-50 border-purple-200 hover:border-purple-400' },
-                    { key: 'CorrectiveActions', labelAr: 'إجراءات تصحيحية', labelEn: 'CAP Actions', count: metrics.auditsByStatus.correctiveActions ?? 0, color: 'text-rose-700 bg-rose-50 border-rose-200 hover:border-rose-400' },
-                    { key: 'CapPlanRequired', labelAr: 'خطة تصحيح', labelEn: 'CAP Plan', count: metrics.auditsByStatus.capPlanRequired, color: 'text-orange-700 bg-orange-50 border-orange-200 hover:border-orange-400' },
-                    { key: 'ReadyForClosure', labelAr: 'جاهز للإغلاق', labelEn: 'Closure', count: metrics.auditsByStatus.readyForClosure, color: 'text-teal-700 bg-teal-50 border-teal-200 hover:border-teal-400' },
-                    { key: 'Closed', labelAr: 'مغلق ومعتمد', labelEn: 'Closed', count: metrics.auditsByStatus.closed, color: 'text-green-700 bg-green-50 border-green-200 hover:border-green-400' }
-                  ].map(s => (
-                    <button
-                      key={s.key}
-                      onClick={() => handleDrilldownFromDashboard(s.key)}
-                      className={`p-2.5 rounded-lg border text-center transition-all ${s.color} flex flex-col justify-between`}
-                      title={isRtl ? `تصفية العمليات حسب حالة: ${s.labelAr}` : `Filter by: ${s.labelEn}`}
-                    >
-                      <span className="text-[10px] font-bold block truncate">
-                        {isRtl ? s.labelAr : s.labelEn}
-                      </span>
-                      <span className="text-lg font-bold block mt-1">
-                        {s.count}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                {/* V1 Health Center Pilot Summary Strip */}
-                <div className="mt-4 pt-3 border-t border-zu-border/70 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
-                      {isRtl ? 'الوحدة التجريبية المفعّلة V1' : 'V1 Active Pilot'}
-                    </span>
-                    <span className="font-semibold text-zu-text">
-                      {isRtl ? 'المركز الصحي (HEALTH_CENTER)' : 'Health Center (HEALTH_CENTER)'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-zu-text-muted">
-                    <span>
-                      {isRtl ? 'تدقيقات المركز الصحي:' : 'Health Center Audits:'}{' '}
-                      <strong className="text-zu-text">{audits.filter(a => a.organizationalUnitCode === 'HEALTH_CENTER').length}</strong>
-                    </span>
-                    <span>
-                      {isRtl ? 'عمليات مغلقة ومعتمدة:' : 'Completed Audits:'}{' '}
-                      <strong className="text-emerald-700">{metrics.completedAudits}</strong>
-                    </span>
-                    <span>
-                      {isRtl ? 'نسبة الامتثال المؤسسي:' : 'Compliance Rate:'}{' '}
-                      <strong className="text-zu-primary">{metrics.institutionalComplianceRate}%</strong>
-                    </span>
-                  </div>
-                </div>
-              </div>
+            {isQualityManager && (
+              <QmCommandCenter
+                isRtl={isRtl}
+                audits={audits}
+                legacyMetrics={metrics}
+                onNavigateTab={(tab) => setActiveTab(tab)}
+                onDrilldownAudits={(status, unitId) => {
+                  if (unitId) setFilterUnitId(unitId);
+                  handleDrilldownFromDashboard(status || '');
+                }}
+                onOpenEntityWorkspace={(unitId, expCode) => {
+                  setSelectedWorkspaceUnitId(unitId);
+                  setSelectedWorkspaceEntityCode(expCode);
+                  setActiveTab('v2-entities');
+                }}
+                onScheduleAudit={(unitId) => openScheduleModal(unitId)}
+                onOpenAuditDetails={openAuditDetails}
+                onOpenEvidenceWorkspace={setActiveAuditForEvidence}
+                onOpenFindings={setAuditForFindings}
+                onOpenReport={setAuditForReport}
+              />
             )}
 
-            {/* Split Section */}
-            {isQualityManager && metrics?.submissions && (
-              <div className="bg-white rounded-xl border border-zu-border shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-xs font-bold text-zu-text">
-                    {isRtl ? 'ملخص تسليمات المركز الصحي (HEALTH_CENTER)' : 'Health Center Submissions Summary'}
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">
-                      {isRtl ? 'واردة للمراجعة:' : 'Incoming:'} {metrics.submissions.incomingSubmittedForReview}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                      {isRtl ? 'قيد المراجعة:' : 'Under Review:'} {metrics.submissions.underReview}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
-                      {isRtl ? 'معادة للتصحيح:' : 'Returned:'} {metrics.submissions.returnedForCorrection}
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                      {isRtl ? 'معتمدة:' : 'Accepted:'} {metrics.submissions.acceptedForAuditReview}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('submissions')}
-                  className="px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold"
-                >
-                  {isRtl ? 'فتح بوابة تسليمات المركز' : 'Open HC Submissions'}
-                </button>
-              </div>
-            )}
-
-            {/* Split Section */}
+            {/* Split Section: Institutional Audit Records + QM Urgent Actions */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 bg-white rounded-xl border border-zu-border shadow-xs p-6">
                 <div className="flex items-center justify-between mb-4">
@@ -1296,6 +1141,9 @@ export default function App() {
             isQualityManager={isQualityManager}
             units={units}
             audits={audits}
+            initialEntityCode={selectedWorkspaceEntityCode}
+            initialUnitId={selectedWorkspaceUnitId}
+            onReturnToCommandCenter={() => setActiveTab('dashboard')}
             onScheduleForUnit={(unitId) => openScheduleModal(unitId)}
             onPromoteAudit={setAuditToPromote}
             onStartEvidenceCollection={setAuditToStartEvidence}
