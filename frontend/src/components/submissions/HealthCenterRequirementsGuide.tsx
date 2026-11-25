@@ -245,7 +245,7 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
                 {isRtl ? 'دليل المتطلبات والأدلة' : 'Requirements & Evidence Guide'}
               </h2>
               <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 text-[11px] font-bold">
-                HEALTH_CENTER
+                {unitCode || 'HEALTH_CENTER'}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
                 {isRtl ? 'مرجع إرشادي للقراءة فقط' : 'Read-Only Reference'}
@@ -354,9 +354,9 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
               <Building2 className="w-4 h-4 text-sky-700" />
             </div>
             <div className="text-sm font-bold text-sky-900 mt-1">
-              {isRtl ? 'المركز الصحي' : 'Health Center'}
+              {isRtl ? (unitNameAr || 'المركز الصحي') : (unitNameEn || 'Health Center')}
             </div>
-            <div className="text-[11px] font-mono text-zu-text-muted">HEALTH_CENTER</div>
+            <div className="text-[11px] font-mono text-zu-text-muted">{unitCode || 'HEALTH_CENTER'}</div>
           </div>
         </div>
       )}

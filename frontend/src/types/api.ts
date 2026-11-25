@@ -1963,5 +1963,57 @@ export interface V2CrossEntityReportItemDto {
   evidenceCount: number;
 }
 
+// ==========================================
+// V2-05-B: University-Wide Representative Lifecycle
+// ==========================================
+
+export interface UnitRepresentativeUnitSummaryDto {
+  unitId: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  unitType: string;
+  isActive: boolean;
+  activeAssignmentId?: string | null;
+  activeUserId?: string | null;
+  activeUserNameAr?: string | null;
+  activeUserEmployeeNumber?: string | null;
+}
+
+export interface UnitRepresentativeCandidateDto {
+  id: string;
+  username: string;
+  employeeNumber?: string | null;
+  fullNameAr: string;
+  fullNameEn: string;
+  email: string;
+  isActive: boolean;
+  isQualityManager: boolean;
+}
+
+export interface UnitRepresentativeAssignmentDto {
+  id: string;
+  userId: string;
+  username: string;
+  employeeNumber?: string | null;
+  fullNameAr: string;
+  fullNameEn: string;
+  roleName: string;
+  organizationalUnitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  isActive: boolean;
+  assignedAtUtc: string;
+  assignedByUserId?: string | null;
+  revokedAtUtc?: string | null;
+}
+
+export interface UnitRepresentativeOverviewDto {
+  activeAssignments: UnitRepresentativeAssignmentDto[];
+  operationalUnits: UnitRepresentativeUnitSummaryDto[];
+  candidates: UnitRepresentativeCandidateDto[];
+}
+
 
 

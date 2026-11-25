@@ -111,6 +111,7 @@ builder.Services.AddScoped<ZU.IsoSystem.Api.Services.Compliance.IV2CatalogueImpo
 builder.Services.AddScoped<IResourceAuthorizationService, ResourceAuthorizationService>();
 builder.Services.AddScoped<ISubmissionService, SubmissionService>();
 builder.Services.AddScoped<IHealthCenterRepService, HealthCenterRepService>();
+builder.Services.AddScoped<IUnitRepresentativeService, UnitRepresentativeService>();
 
 // 3. JWT Authentication & Authorization Configuration
 var rawJwtSecret = builder.Configuration["JwtSettings:SecretKey"] 

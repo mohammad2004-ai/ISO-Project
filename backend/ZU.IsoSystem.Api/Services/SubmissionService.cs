@@ -113,11 +113,19 @@ namespace ZU.IsoSystem.Api.Services
                 .Include(r => r.Attachments)
                 .AsQueryable();
 
-            if (!caller.IsQualityManager && resolvedUnitId.HasValue)
+            if (!caller.IsQualityManager)
             {
-                query = query.Where(r => r.OrganizationalUnitId == resolvedUnitId.Value);
+                if (unitId.HasValue)
+                {
+                    query = query.Where(r => r.OrganizationalUnitId == resolvedUnitId!.Value && r.OrganizationalUnit.IsActive);
+                }
+                else
+                {
+                    var allowedIds = caller.ActiveUnitIds.ToHashSet();
+                    query = query.Where(r => allowedIds.Contains(r.OrganizationalUnitId) && r.OrganizationalUnit.IsActive);
+                }
             }
-            else if (caller.IsQualityManager && unitId.HasValue)
+            else if (unitId.HasValue)
             {
                 query = query.Where(r => r.OrganizationalUnitId == unitId.Value);
             }
@@ -168,7 +176,8 @@ namespace ZU.IsoSystem.Api.Services
                     "طلب التسليم المطلوب غير موجود.");
             }
 
-            if (!caller.IsQualityManager && request.OrganizationalUnitId != resolvedUnitId!.Value)
+            if (!caller.IsQualityManager &&
+                (!caller.ActiveUnitIds.Contains(request.OrganizationalUnitId) || !request.OrganizationalUnit.IsActive))
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenUnitAccess,
@@ -1483,7 +1492,19 @@ namespace ZU.IsoSystem.Api.Services
             }
 
             var summaryQuery = _db.UnitSubmissionRequests.AsNoTracking().AsQueryable();
-            if (resolvedUnitId.HasValue)
+            if (!caller.IsQualityManager)
+            {
+                if (requestedUnitId.HasValue && resolvedUnitId.HasValue)
+                {
+                    summaryQuery = summaryQuery.Where(r => r.OrganizationalUnitId == resolvedUnitId.Value && r.OrganizationalUnit.IsActive);
+                }
+                else
+                {
+                    var allowedIds = caller.ActiveUnitIds.ToHashSet();
+                    summaryQuery = summaryQuery.Where(r => allowedIds.Contains(r.OrganizationalUnitId) && r.OrganizationalUnit.IsActive);
+                }
+            }
+            else if (resolvedUnitId.HasValue)
             {
                 summaryQuery = summaryQuery.Where(r => r.OrganizationalUnitId == resolvedUnitId.Value);
             }
