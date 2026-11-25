@@ -171,33 +171,58 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8001/ready?require_inference=true" -Hea
    ```
    *(Historical V2-07.1 baseline: `220 passed, 2 deselected` where the `2` deselected tests require optional external `ZU_REFERENCE_DIR` assets. Unit/mock tests do not substitute for live inference.)*
 
-2. **Live AI Playwright E2E acceptance suite (Window B / Orchestration Shell):**
-   Setting Python `$env:` variables in Window A does **not** configure the `.NET` AI client, Vite, or Playwright. Each component reads its own configuration in its own process environment:
+2. **Live AI Playwright E2E acceptance suite (Multi-Window Explicit E2E Topology):**
+   Repository launch defaults (`.NET` `localhost:5130`, Vite `5173` / proxy `localhost:5130`) differ from Playwright's isolated E2E defaults (`E2E_API_URL=http://127.0.0.1:5299` in `e2e/helpers/fixtures.ts`, `E2E_BASE_URL=http://127.0.0.1:5174` in `fixtures.ts` & `e2e/playwright.config.ts`). To run `09-ai-multi-agent-e2e.spec.ts` reproducibly without altering source defaults, use this explicit 5-window topology:
 
-   | Process / Component | Configuration Responsibility |
-   | :--- | :--- |
-   | **Python AI service (Window A)** | `ZU_*` AI-service environment (`ZU_LOCAL_MODEL=qwen3:4b-instruct`, `ZU_LLM_TIMEOUT=90`, `ZU_ANALYSIS_TIMEOUT_SECONDS=180`, `ZU_AI_SERVICE_TOKEN`) |
-   | **.NET API (`ZU.IsoSystem.Api`)** | `AiServiceSettings__*` (`Enabled=true`, `BaseUrl=http://127.0.0.1:8001`, matching `ServiceToken`, `TimeoutSeconds=180`, distinct from Python timeouts) and isolated JSON storage (`JsonStorage__StorageRootPath` / `ZU_JSON_STORAGE_ROOT`) |
-   | **Vite dev server (`frontend/`)** | `VITE_API_PROXY_TARGET` (default `http://localhost:5130` in `vite.config.ts`; configures Vite's `/api` dev proxy only, NOT `E2E_API_URL`) |
-   | **Playwright helpers (`e2e/`)** | `E2E_API_URL` (default `http://127.0.0.1:5299` in `e2e/helpers/fixtures.ts`), `E2E_BASE_URL` (default `http://127.0.0.1:5174` in `fixtures.ts` & `playwright.config.ts`) |
-   | **E2E JSON storage helpers (`e2e/`)** | `ZU_JSON_STORAGE_ROOT` and `E2E_REQUIRE_ISOLATED_JSON=true` (`e2e/helpers/db.ts` isolation guard; never point to the production JSON root) |
+   | Component | Default URL / Port | Documented E2E Acceptance URL | Configuration Source | How Port Is Selected | Verification Method |
+   | :--- | :--- | :--- | :--- | :--- | :--- |
+   | **Ollama** | `http://localhost:11434` | `http://127.0.0.1:11434` | `ZU_OLLAMA_HOST` (`settings.py:223`) | Ollama daemon default `11434` | `Invoke-RestMethod http://127.0.0.1:11434/api/tags` |
+   | **Python AI service** | `http://127.0.0.1:8001` | `http://127.0.0.1:8001` | `ZU_API_HOST`, `ZU_API_PORT` (`settings.py:118,121`) | Default `127.0.0.1:8001` | `/health`, `/ready`, `/ready?require_inference=true` |
+   | **.NET API** | `http://localhost:5130` | `http://127.0.0.1:5299` | `launchSettings.json:8` (overridden by `ASPNETCORE_URLS` + `--no-launch-profile`) | Explicit override to match `E2E_API_URL` | `Invoke-RestMethod http://127.0.0.1:5299/api/v1/health` |
+   | **Vite dev server** | `http://localhost:5173` | `http://127.0.0.1:5174` | `frontend/vite.config.ts:8` (overridden by `--host`/`--port`/`--strictPort`) | CLI flags `--host 127.0.0.1 --port 5174 --strictPort` | `Invoke-WebRequest http://127.0.0.1:5174` |
+   | **Vite `/api` proxy** | `http://localhost:5130` | `http://127.0.0.1:5299` | `VITE_API_PROXY_TARGET` (`vite.config.ts:11`) | Env var set before Vite starts | Browser `/api/...` calls proxy to `.NET` `5299` |
+   | **Playwright browser URL** | `http://127.0.0.1:5174` | `http://127.0.0.1:5174` | `E2E_BASE_URL` (`fixtures.ts:4`, `playwright.config.ts:44`) | Default or `$env:E2E_BASE_URL` | Playwright page navigation to Vite |
+   | **Playwright API helper** | `http://127.0.0.1:5299` | `http://127.0.0.1:5299` | `E2E_API_URL` (`fixtures.ts:3`) | Default or `$env:E2E_API_URL` (independent of Vite proxy) | `apiRequestAsUser(...)` direct HTTP calls |
 
-   Example environment block for the isolated E2E orchestration shell (configures variables only; does not itself launch `.NET`, Vite, or Python):
-   ```powershell
-   # Ensure AiServiceSettings__ServiceToken matches Window A's ZU_AI_SERVICE_TOKEN (provisioned securely)
-   $env:E2E_API_URL = "http://127.0.0.1:5299"
-   $env:E2E_BASE_URL = "http://127.0.0.1:5174"
-   $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:5299"
-   $env:E2E_REQUIRE_ISOLATED_JSON = "true"
-   $env:ZU_JSON_STORAGE_ROOT = "<absolute-isolated-e2e-storage-path>"
-   $env:JsonStorage__StorageRootPath = $env:ZU_JSON_STORAGE_ROOT
-   $env:AiServiceSettings__Enabled = "true"
-   $env:AiServiceSettings__BaseUrl = "http://127.0.0.1:8001"
-   $env:AiServiceSettings__TimeoutSeconds = "180"
-   ```
+   - **Window A — Ollama (`127.0.0.1:11434`):** Follow Stage 2 (`qwen3:4b-instruct` installed; do not start a duplicate daemon if `11434` is already listening).
+   - **Window B — Python AI Service (`127.0.0.1:8001`):** Follow Stages 3–6 (`--check-config`, then `.venv\Scripts\python.exe -m src.api` with `ZU_LOCAL_MODEL=qwen3:4b-instruct`, `ZU_LLM_TIMEOUT=90`, `ZU_ANALYSIS_TIMEOUT_SECONDS=180`, and `ZU_AI_SERVICE_TOKEN` provisioned securely).
+   - **Window C — .NET API (`127.0.0.1:5299`):** From repository root in a new PowerShell window, set isolated storage, matching `AiServiceSettings__ServiceToken`, and `ASPNETCORE_URLS`:
+     ```powershell
+     if ([string]::IsNullOrWhiteSpace($env:AiServiceSettings__ServiceToken)) {
+         throw "AiServiceSettings__ServiceToken is missing. Provision the token matching Window B ZU_AI_SERVICE_TOKEN."
+     }
+     $env:ASPNETCORE_ENVIRONMENT = "Development"
+     $env:ASPNETCORE_URLS = "http://127.0.0.1:5299"
+     $env:ZU_JSON_STORAGE_ROOT = "<absolute-isolated-e2e-storage-path>"
+     $env:JsonStorage__StorageRootPath = $env:ZU_JSON_STORAGE_ROOT
+     $env:AiServiceSettings__Enabled = "true"
+     $env:AiServiceSettings__BaseUrl = "http://127.0.0.1:8001"
+     $env:AiServiceSettings__TimeoutSeconds = "180"
+     dotnet run --project backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj --no-launch-profile
+     ```
+     *(Never point `ZU_JSON_STORAGE_ROOT` or `JsonStorage__StorageRootPath` to the production JSON storage root.)*
+   - **Window D — Vite Dev Server (`127.0.0.1:5174` -> proxy `127.0.0.1:5299`):** From `frontend/` in a new PowerShell window (`VITE_API_PROXY_TARGET` configures Vite's `/api` proxy and is separate from `E2E_API_URL`):
+     ```powershell
+     $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:5299"
+     npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
+     ```
+   - **Safe Port & Readiness Verification (before running Playwright):**
+     ```powershell
+     Get-NetTCPConnection -State Listen |
+         Where-Object { $_.LocalPort -in @(5130, 5173, 5174, 5299, 8001, 11434) } |
+         Select-Object LocalAddress, LocalPort, State, OwningProcess
 
-   From `e2e/` (with `.NET` listening on `127.0.0.1:5299`, Vite on `127.0.0.1:5174`, Python `src.api` on `127.0.0.1:8001`, and Ollama on `127.0.0.1:11434`):
-   ```powershell
-   npx playwright test tests/09-ai-multi-agent-e2e.spec.ts
-   ```
-   *(Historical V2-07.1 baseline: `3/3 passed` in `3.4m`. Execution times vary by host CPU/RAM.)*
+     Invoke-RestMethod -Uri "http://127.0.0.1:5299/api/v1/health" -TimeoutSec 5
+     Invoke-WebRequest -Uri "http://127.0.0.1:5174" -UseBasicParsing -TimeoutSec 5 | Select-Object StatusCode
+     Invoke-RestMethod -Uri "http://127.0.0.1:8001/health" -TimeoutSec 5
+     ```
+     *(Plus Stage 7 authenticated `/ready` and `/ready?require_inference=true` with `X-ZU-AI-Service-Token`.)*
+   - **Window E — Playwright (`e2e/`):** From `e2e/` in a new PowerShell window using the **same** isolated storage root as Window C:
+     ```powershell
+     $env:E2E_API_URL = "http://127.0.0.1:5299"
+     $env:E2E_BASE_URL = "http://127.0.0.1:5174"
+     $env:E2E_REQUIRE_ISOLATED_JSON = "true"
+     $env:ZU_JSON_STORAGE_ROOT = "<absolute-isolated-e2e-storage-path>"
+     npx playwright test tests/09-ai-multi-agent-e2e.spec.ts
+     ```
+     *(Historical V2-07/V2-07.1 baseline: `3/3 passed` in `3.4m` (`task-28828`) when orchestrated against `ZU.IsoSystem.Api.dll --urls http://127.0.0.1:5299`, Vite `--host 127.0.0.1 --port 5174`, `src.api` on `8001`, and Ollama on `11434`. Execution times vary by host CPU/RAM.)*
