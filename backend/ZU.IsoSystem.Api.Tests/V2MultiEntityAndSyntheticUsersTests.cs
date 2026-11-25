@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Xunit;
 using ZU.IsoSystem.Api.Data;
 using ZU.IsoSystem.Api.Models.DTOs;
+using ZU.IsoSystem.Api.Models.Entities;
 using ZU.IsoSystem.Api.Services.Compliance;
 using ZU.IsoSystem.Api.Services.Security;
 using ZU.IsoSystem.Api.Tests.Infrastructure;
@@ -62,13 +63,68 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Contains("SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION", ex.Message);
             Assert.Empty(dbProd.Users);
 
-            using var dbDev = new InMemoryIsoDbContext();
+            var store = new InMemoryIsoStore();
+            using var dbDev = new InMemoryIsoDbContext(store);
+            var presidencyId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+            dbDev.OrganizationalUnits.AddRange(
+                new OrganizationalUnit { Id = presidencyId, Code = "PRESIDENCY", NameAr = "رئاسة الجامعة", NameEn = "Presidency", UnitType = "Presidency", IsActive = true },
+                new OrganizationalUnit { Id = Guid.Parse("66666666-6666-6666-6666-666666666666"), Code = "HEALTH_CENTER", NameAr = "المركز الصحي", NameEn = "Health Center", UnitType = "Administrative", ParentUnitId = presidencyId, IsActive = true },
+                new OrganizationalUnit { Id = Guid.Parse("33333333-3333-3333-3333-333333333333"), Code = "FAC_IT", NameAr = "كلية تكنولوجيا المعلومات", NameEn = "Faculty of IT", UnitType = "Faculty", ParentUnitId = presidencyId, IsActive = true },
+                new OrganizationalUnit { Id = Guid.Parse("44444444-4444-4444-4444-444444444444"), Code = "FAC_NURSING", NameAr = "كلية التمريض", NameEn = "Faculty of Nursing", UnitType = "Faculty", ParentUnitId = presidencyId, IsActive = true },
+                new OrganizationalUnit { Id = Guid.Parse("55555555-5555-5555-5555-555555555555"), Code = "FAC_PHARMACY", NameAr = "كلية الصيدلة", NameEn = "Faculty of Pharmacy", UnitType = "Faculty", ParentUnitId = presidencyId, IsActive = true }
+            );
+            dbDev.OrganizationalUnits.AddRange(EntityScopeResolver.CreateAllMissingV2Units(presidencyId, DateTime.UtcNow));
+            await dbDev.SaveChangesAsync();
+
             var devEnv = new FakeHostEnvironment { EnvironmentName = Environments.Development };
             var insertedFirst = await SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(dbDev, devEnv, "hash");
             var insertedSecond = await SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(dbDev, devEnv, "hash");
             Assert.Equal(30, insertedFirst);
             Assert.Equal(0, insertedSecond);
             Assert.Equal(30, await dbDev.Users.CountAsync());
+            var initialAssignmentsCount = await dbDev.UserRoleAssignments.CountAsync(r => r.RevokedAtUtc == null);
+            Assert.Equal(30, initialAssignmentsCount);
+
+            // Scenario 3: Remove 1 representative's active assignment while preserving User record -> reseed restores & persists it
+            var artsRepId = Guid.Parse("99000001-0000-4000-8000-000000000009");
+            var artsAssign = await dbDev.UserRoleAssignments.FirstAsync(r => r.UserId == artsRepId && r.RevokedAtUtc == null);
+            dbDev.UserRoleAssignments.Remove(artsAssign);
+            await dbDev.SaveChangesAsync();
+
+            var reseedSingle = await SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(dbDev, devEnv, "hash");
+            Assert.Equal(0, reseedSingle);
+            using var dbVerifySingle = new InMemoryIsoDbContext(store);
+            Assert.Equal(30, await dbVerifySingle.Users.CountAsync());
+            var restoredArtsAssign = await dbVerifySingle.UserRoleAssignments
+                .FirstOrDefaultAsync(r => r.UserId == artsRepId && r.RevokedAtUtc == null);
+            Assert.NotNull(restoredArtsAssign);
+            Assert.Equal("ROLE_UNIT_REPRESENTATIVE", restoredArtsAssign!.RoleName);
+            Assert.NotNull(restoredArtsAssign.OrganizationalUnitId);
+
+            // Scenario 4: Remove multiple active assignments -> reseed restores all missing assignments without duplicating users
+            var itRepId = Guid.Parse("99000001-0000-4000-8000-000000000020");
+            var libRepId = Guid.Parse("99000001-0000-4000-8000-000000000024");
+            var multiToRemove = await dbDev.UserRoleAssignments
+                .Where(r => (r.UserId == itRepId || r.UserId == libRepId) && r.RevokedAtUtc == null)
+                .ToListAsync();
+            dbDev.UserRoleAssignments.RemoveRange(multiToRemove);
+            await dbDev.SaveChangesAsync();
+
+            await SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(dbDev, devEnv, "hash");
+            using var dbVerifyMulti = new InMemoryIsoDbContext(store);
+            Assert.Equal(30, await dbVerifyMulti.Users.CountAsync());
+            Assert.Equal(30, await dbVerifyMulti.UserRoleAssignments.CountAsync(r => r.RevokedAtUtc == null));
+
+            // Scenario 6: Invalid UnitCode fails explicitly and never persists an unscoped assignment
+            var badUserId = Guid.NewGuid();
+            var badDef = new SyntheticUserDescriptor(
+                badUserId, "syn.bad.unit", "9999", "bad@synthetic.test.zu.edu.jo",
+                "مستخدم وحدة غير موجودة", "Invalid Unit User", "ROLE_UNIT_REPRESENTATIVE", "NON_EXISTENT_UNIT_CODE");
+            var badEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SyntheticV2TestUsers.SeedDefinitionsAsync(dbDev, devEnv, new[] { badDef }, "hash"));
+            Assert.Contains("SYNTHETIC_SEED_INVALID_UNIT", badEx.Message);
+            using var dbVerifyBad = new InMemoryIsoDbContext(store);
+            Assert.Null(await dbVerifyBad.UserRoleAssignments.FirstOrDefaultAsync(r => r.UserId == badUserId));
         }
 
         [Fact]
