@@ -316,7 +316,7 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
     telemetry.assertClean();
   });
 
-  test('Non-pilot units (PRESIDENCY / FAC_IT) show V1 read-only restriction and block operational mutations (403)', async ({ page }) => {
+  test('Non-pilot / structural units (PRESIDENCY) show read-only restriction and block operational mutations (403)', async ({ page }) => {
     const telemetry = attachTelemetry(page, { allowHttpStatuses: [400, 403, 422] });
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
@@ -326,12 +326,12 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
 
     const modal = page.locator('div.fixed', { hasText: /جدولة عملية تدقيق|Schedule Audit/i }).first();
     const unitSelect = modal.locator('select').nth(1);
-    await unitSelect.selectOption(UNIT_IDS.FAC_IT);
+    await unitSelect.selectOption(UNIT_IDS.PRESIDENCY);
     await expect(
-      modal.getByText(/تنبيه حوكمة V1|V1 governance notice|مفعلة في الإصدار الأول لوحدة المركز الصحي|enabled exclusively for HEALTH_CENTER/i).first()
+      modal.getByText(/تنبيه حوكمة:|Governance Notice:|غير مشمولة في النطاق التشغيلي|outside the active operational audit scope/i).first()
     ).toBeVisible();
 
-    // Direct API write rejection on non-pilot units
+    // Direct API write rejection on non-operational structural units
     const nonPilotAuditRes = await apiRequestAsUser(
       TEST_ACCOUNTS.QM.employeeNumber,
       TEST_ACCOUNTS.QM.password,
@@ -343,7 +343,7 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
         isoStandardId: '99999999-9999-9999-9999-999999999999',
         startDate: '2026-11-20',
         endDate: '2026-12-20',
-        scopeDescription: 'Non-pilot write attempt must be blocked'
+        scopeDescription: 'Non-operational write attempt must be blocked'
       }
     );
     expect([400, 403, 422]).toContain(nonPilotAuditRes.status);
@@ -354,7 +354,7 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
       'POST',
       '/api/v1/policies',
       {
-        unitCode: 'FAC_IT',
+        unitCode: 'PRESIDENCY',
         policyCode: 'NON-PILOT-POL-01',
         titleAr: 'سياسة خارج النطاق',
         titleEn: 'Out of V1 Scope',

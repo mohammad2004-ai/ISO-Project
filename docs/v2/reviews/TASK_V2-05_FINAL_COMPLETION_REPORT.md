@@ -18,7 +18,7 @@
 2. **All 16 Officially Identified Zarqa University Colleges:**
    - Seeded and resolved via `EntityScopeResolver.cs` (`CreateMissingV2Colleges`, `CreateAllMissingV2Units`, and `FAC_` prefix mapping to `COLLEGES`) and grouped across 6 academic clusters in `collegeProfiles.ts`:
      - `FAC_SHARIA`, `FAC_ARTS`, `FAC_ECON_ADMIN`, `FAC_EDU`, `FAC_LAW`, `FAC_ARTS_DESIGN`, `FAC_MEDIA`, `FAC_DENTISTRY`, `FAC_PHARMACY`, `FAC_NURSING`, `FAC_ALLIED_MEDICAL`, `FAC_SCIENCE`, `FAC_IT`, `FAC_TECH_ENG`, `FAC_GRADUATE_STUDIES`, `FAC_TECHNICAL_COLLEGE`.
-   - Combined with the 7 non-college operational units (`HEALTH_CENTER`, `LIBRARY`, `ADMISSIONS_REG`, `IT_CENTER`, `LABS`, `FACILITIES`, `PRESIDENCY_DIWAN`), total operational units = **23** (+ `PRESIDENCY` parent = **24** total units in `AuditCyclesAndHierarchyTests.cs`).
+   - Combined with the 7 non-college operational units (`HEALTH_CENTER`, `LIBRARY`, `COMPUTER_CENTER`, `ADMISSIONS_REGISTRATION`, `PROCUREMENT`, `SCIENTIFIC_RESEARCH`, `PRESIDENCY_DIWAN`), total operational units = **23** (with `DEAN_QUALITY` making **24** direct children under `PRESIDENCY` in `AuditCyclesAndHierarchyTests.cs`, and **25** total active `OrganizationalUnits` records including `PRESIDENCY` — reconciled in `TASK_V2-05C_CANONICAL_INSTITUTIONAL_ENTITY_REGISTRY_REPORT.md`).
 
 3. **Real Backend Integration & Cross-College Isolation:**
    - `ResourceAuthorizationService.cs` enforces unit-level authorization for `ROLE_UNIT_REPRESENTATIVE` without relaxing `OrganizationController.GetUnits` operational-role guards.
