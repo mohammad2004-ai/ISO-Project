@@ -7,7 +7,7 @@
 
 ## Final Acceptance Verdict
 
-**`ACCEPTED — V2-07 LOCAL AI QUICKSTART AND E2E ENVIRONMENT CONTRACT FULLY CLOSED`**
+**`ACCEPTED — E2E RUNTIME TOPOLOGY AND LOCAL AI QUICKSTART FULLY REPRODUCIBLE`**
 
 ---
 
@@ -77,3 +77,17 @@
 | `AiServiceSettings__TimeoutSeconds` | .NET `AiServiceSettings.TimeoutSeconds` | `Program.cs:62`, `AiServiceSettings.cs:9` | `90` | `SOURCE_VERIFIED_FRAMEWORK_BINDING` | Documented `90`s default & `180`s E2E override, distinct from Python timeouts |
 
 - **Static Validation & Limitations:** Verified every Stage 8 variable against source, confirmed `E2E_API_BASE_URL` has zero remaining occurrences across `ai-service/README.md`, and confirmed zero source/test edits; full test suites were not rerun in this documentation-only pass.
+
+---
+
+## 6. Independent Review Corrections — V2-07.2.3
+
+- **Original Port Discrepancy:** Source defaults (`.NET` `launchSettings.json` `http://localhost:5130`, `frontend/vite.config.ts` `5173` + proxy `http://localhost:5130`) differ from Playwright's defaults (`E2E_API_URL=http://127.0.0.1:5299` in `e2e/helpers/fixtures.ts:3`, `E2E_BASE_URL=http://127.0.0.1:5174` in `fixtures.ts:4` & `e2e/playwright.config.ts:44`).
+- **Historical V2-07 / V2-07.1 Evidence (`task-28730`, `task-28828`, `task-28816`, `task-28833`):**
+  - `task-28730` & `task-28828` launched `dotnet bin\Debug\net10.0\ZU.IsoSystem.Api.dll --urls http://127.0.0.1:5299`, Vite via `npm run dev -- --host 127.0.0.1 --port 5174` with `VITE_API_PROXY_TARGET=http://127.0.0.1:5299`, Python `src.api` on `127.0.0.1:8001`, and Ollama on `127.0.0.1:11434`, achieving `3/3` on `09-ai-multi-agent-e2e.spec.ts`.
+  - `task-28816` (`python -m pytest -q`: `220 passed, 2 deselected`) and `task-28833` (`dotnet test`: `761/761`) ran independently.
+- **Selected Reproducible E2E Topology & Launch Commands:**
+  - Documented the explicit 5-window topology (`Window A` Ollama `127.0.0.1:11434`, `Window B` Python `src.api` `127.0.0.1:8001`, `Window C` `dotnet run --project backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj --no-launch-profile` with `ASPNETCORE_URLS=http://127.0.0.1:5299`, `Window D` `npm run dev -- --host 127.0.0.1 --port 5174 --strictPort` with `VITE_API_PROXY_TARGET=http://127.0.0.1:5299`, `Window E` `npx playwright test tests/09-ai-multi-agent-e2e.spec.ts` from `e2e/`).
+  - Verified Vite CLI flags (`--host`, `--port`, `--strictPort`) via `npx vite --help` and `.NET` `/api/v1/health` route in `HealthController.cs:21`.
+- **Files Changed:** `ai-service/README.md` and `docs/v2/reviews/TASK_V2-07.2_LOCAL_AI_RUNTIME_QUICKSTART_REPORT.md`. Zero source, config, launch-profile, or test files changed.
+- **Remaining Limitations:** Local laptop timings are engineering baselines only; full test suites were not rerun in this documentation-only pass.
