@@ -26,7 +26,8 @@ This document prevents university infrastructure responsibilities from being tre
 | Project-controlled build/test/release verification | Owns | May review evidence |
 | University live server provisioning and deployment | Not owned by project | Owns |
 | University live production smoke tests and go-live | Not owned by project | Owns |
-| 15 synthetic test identities | Owns isolated test fixtures only | Supplies real production identities through university processes |
+| 30 synthetic test identities | Owns isolated test fixtures only | Supplies real production identities through university processes |
+| Optional local AI multi-agent subsystem (`ai-service` + Ollama) | Owns advisory-only LangGraph/FastAPI integration, provenance/critic verification, and degraded-mode resilience | Owns production GPU/CPU host provisioning and optional AI activation (`AiServiceSettings.Enabled: false` by default) |
 
 ## 3. Security boundaries that remain mandatory
 

@@ -38,7 +38,9 @@ Service configuration environment variables (see `.env.example`):
 - `ZU_API_PORT`: Port between `1` and `65535`. Default `8001`.
 - `ZU_AI_SERVICE_TOKEN`: **Required** internal service-to-service credential (sent via `X-ZU-AI-Service-Token` by `.NET` `AiServiceSettings__ServiceToken`). Startup fails closed if unset.
 - `ZU_OLLAMA_HOST`: Must be local loopback `http(s)` URL. Default `http://localhost:11434`.
-- `ZU_LOCAL_MODEL`: Primary local Ollama model tag. Default `qwen2.5:3b`.
+- `ZU_LOCAL_MODEL`: Primary local Ollama model tag. Default `qwen2.5:3b` (verified locally in `TASK V2-07` with `qwen3:4b-instruct`, `Q4_K_M`, digest `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`).
+- `ZU_FALLBACK_MODEL`: Secondary local model tag. Default `qwen2.5:1.5b` (verified locally with `qwen2.5:0.5b`, `Q4_K_M`, digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`).
+- `ZU_LLM_TIMEOUT`: Per-call Ollama HTTP timeout in seconds (default `45`; recommended `90` for CPU-backed `4B` quantized models).
 - `ZU_ENABLE_CLOUD_API`: Must remain `false` (startup fails closed if enabled).
 
 > Official Launch Path: Always start the service via `python -m src.api` (or `zu-auditintel-api` on ASCII paths). Direct `uvicorn src.api.server:app` invocation is intentionally unsupported so external bind overrides cannot bypass loopback and token validation.
