@@ -21,7 +21,7 @@
 - **Locally Installed Models (`/api/tags`):**
   1. `qwen3:4b-instruct` — Digest: `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`, Size: `2381.6 MB`, Family: `qwen3`, Params: `4.0B`, Quantization: `Q4_K_M`
   2. `qwen2.5:0.5b` — Digest: `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`, Size: `379.4 MB`, Family: `qwen2`, Params: `494.03M`, Quantization: `Q4_K_M`
-- **Live Model Selection:** `ZU_LOCAL_MODEL=qwen3:4b-instruct`, `ZU_FALLBACK_MODEL=qwen2.5:0.5b`, `ZU_LLM_TIMEOUT=90`, `ZU_ANALYSIS_TIMEOUT_SECONDS=180`. (`qwen3:4b-instruct` achieved `3/3` on `09-ai-multi-agent-e2e.spec.ts` including DOCX table-cell provenance; `qwen2.5:0.5b` passed `2/3` but failed structured LLM grounding on DOCX `09-2`.)
+- **Live Model Selection (Single Primary Model — Option B, `V2-07.1`):** `ZU_LOCAL_MODEL=qwen3:4b-instruct`, `ZU_LLM_TIMEOUT=90`, `ZU_ANALYSIS_TIMEOUT_SECONDS=180`. Automatic fallback (`FALLBACK_MODEL_NAME` / `ZU_FALLBACK_MODEL`) was never implemented in `LocalInferenceEngine` and has been removed. `qwen3:4b-instruct` achieved `3/3` on `09-ai-multi-agent-e2e.spec.ts` (`task-28730` & `task-28828`); `qwen2.5:0.5b` passed `09-1` and `09-3` (`2/3`) but failed DOCX `09-2` (`usedLlmInference=false`) and is NOT an accepted fallback model.
 
 ---
 
@@ -36,6 +36,8 @@
   - Unauthenticated `GET /health` -> `200 OK` (`status: "healthy"`, `process_healthy: true`, `advisory_only: true`, `air_gapped: true`, `configured_model: null`, `ollama_host: null`, `available_models: []`).
   - Unauthenticated / invalid-token `GET /ready` -> `401 Unauthorized`.
   - Authenticated `GET /ready?require_inference=true` -> `200 OK` (`inference_ready: true`, `db_ready: true`, `configured_model: "qwen3:4b-instruct"`).
-- **LocalInferenceEngine Smoke Tests (`task-28714`):**
-  - `qwen2.5:0.5b`: cold `1.19s` (`1187.5ms`), warm `0.84s` (`839.8ms`), valid structured JSON (`28` tokens).
-  - `qwen3:4b-instruct`: cold `17.12s` (`17116.9ms`), warm `5.29s` (`4954.7ms`), valid structured JSON (`39` tokens).
+- **LocalInferenceEngine Smoke Tests (Distinct from Full E2E Durations):**
+  - `qwen3:4b-instruct` (`task-28714`, cold from disk): `wall_s=17.12s` (`time.perf_counter()`), `engine_ms=17116.9ms` (`EngineResponse.duration_ms`), `39` tokens, valid JSON.
+  - `qwen3:4b-instruct` (`task-28714`, warm): `wall_s=5.29s`, `engine_ms=4954.7ms` (`~4.95s`), `39` tokens, valid JSON.
+  - `qwen3:4b-instruct` (`task-28820`, V2-07.1 post-edit rerun while model cached): `wall_s=6.23s` (`engine_ms=6224.8ms`) first call, `wall_s=5.02s` (`engine_ms=5021.8ms`) warm call, `39` tokens, valid JSON.
+  - `qwen2.5:0.5b` (`task-28714`, unaccepted smaller candidate): `wall_s=1.19s` (`engine_ms=1187.5ms`) cold, `wall_s=0.84s` (`engine_ms=839.8ms`) warm, `28` tokens, valid JSON.
