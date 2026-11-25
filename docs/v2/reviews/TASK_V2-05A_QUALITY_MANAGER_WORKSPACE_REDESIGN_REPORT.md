@@ -51,7 +51,7 @@ All 16 official Zarqa University colleges appear independently (once each, never
 | 2 | `FAC_ARTS` | كلية الآداب | Faculty of Arts | Verified (`qm-entity-card-FAC_ARTS`, live E2E) |
 | 3 | `FAC_ECON_ADMIN` | كلية الاقتصاد والعلوم الإدارية | Faculty of Economics and Administrative Sciences | Verified (`qm-entity-card-FAC_ECON_ADMIN`) |
 | 4 | `FAC_EDU` | كلية العلوم التربوية | Faculty of Educational Sciences | Verified (`qm-entity-card-FAC_EDU`) |
-| 5 | `FAC_LAW` | كلية القانون | Faculty of Law | Verified (`qm-entity-card-FAC_LAW`) |
+| 5 | `FAC_LAW` | كلية الحقوق | Faculty of Law | Verified (`qm-entity-card-FAC_LAW`) |
 | 6 | `FAC_ARTS_DESIGN` | كلية الفنون والتصميم | Faculty of Arts and Design | Verified (`qm-entity-card-FAC_ARTS_DESIGN`) |
 | 7 | `FAC_MEDIA` | كلية الإعلام | Faculty of Media | Verified (`qm-entity-card-FAC_MEDIA`) |
 | 8 | `FAC_DENTISTRY` | كلية طب الأسنان | Faculty of Dentistry | Verified (`qm-entity-card-FAC_DENTISTRY`) |
@@ -60,9 +60,9 @@ All 16 official Zarqa University colleges appear independently (once each, never
 | 11 | `FAC_ALLIED_MEDICAL` | كلية العلوم الطبية المساندة | Faculty of Allied Medical Sciences | Verified (`qm-entity-card-FAC_ALLIED_MEDICAL`) |
 | 12 | `FAC_SCIENCE` | كلية العلوم | Faculty of Science | Verified (`qm-entity-card-FAC_SCIENCE`) |
 | 13 | `FAC_IT` | كلية تكنولوجيا المعلومات | Faculty of Information Technology | Verified (`qm-entity-card-FAC_IT`, live E2E) |
-| 14 | `FAC_TECH_ENG` | كلية الهندسة التكنولوجية | Faculty of Engineering Technology | Verified (`qm-entity-card-FAC_TECH_ENG`) |
-| 15 | `FAC_GRADUATE_STUDIES` | عمادة الدراسات العليا | Deanship of Graduate Studies / Faculty of Graduate Studies | Verified (`qm-entity-card-FAC_GRADUATE_STUDIES`, live E2E) |
-| 16 | `FAC_TECHNICAL_COLLEGE` | الكلية التقنية المتوسطة | Zarqa Technical College | Verified (`qm-entity-card-FAC_TECHNICAL_COLLEGE`, live E2E) |
+| 14 | `FAC_TECH_ENG` | كلية الهندسة التكنولوجية | Faculty of Technological Engineering | Verified (`qm-entity-card-FAC_TECH_ENG`) |
+| 15 | `FAC_GRADUATE_STUDIES` | كلية الدراسات العليا | Faculty of Graduate Studies | Verified (`qm-entity-card-FAC_GRADUATE_STUDIES`, live E2E) |
+| 16 | `FAC_TECHNICAL_COLLEGE` | الكلية التقنية | Zarqa Technical College | Verified (`qm-entity-card-FAC_TECHNICAL_COLLEGE`, live E2E) |
 
 ---
 
