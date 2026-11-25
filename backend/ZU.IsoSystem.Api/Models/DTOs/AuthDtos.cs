@@ -29,7 +29,9 @@ namespace ZU.IsoSystem.Api.Models.DTOs
         public string Email { get; set; } = string.Empty;
         public List<string> Roles { get; set; } = new();
         public Guid? AssignedUnitId { get; set; }
+        public string? AssignedUnitCode { get; set; }
         public string? AssignedUnitNameAr { get; set; }
+        public string? AssignedUnitNameEn { get; set; }
     }
 
     public class AuthTokenResponseDto

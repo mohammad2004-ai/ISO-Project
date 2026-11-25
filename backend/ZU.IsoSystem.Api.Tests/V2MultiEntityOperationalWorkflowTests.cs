@@ -88,9 +88,22 @@ namespace ZU.IsoSystem.Api.Tests
             var expectedUnitCodesAndCounts = new (string UnitCode, int ExpectedDomains, int ExpectedQuestions)[]
             {
                 ("HEALTH_CENTER", 13, 31),
-                ("FAC_IT", 13, 32),
-                ("FAC_NURSING", 13, 32),
+                ("FAC_SHARIA", 13, 32),
+                ("FAC_ARTS", 13, 32),
+                ("FAC_ECON_ADMIN", 13, 32),
+                ("FAC_EDU", 13, 32),
+                ("FAC_LAW", 13, 32),
+                ("FAC_ARTS_DESIGN", 13, 32),
+                ("FAC_MEDIA", 13, 32),
+                ("FAC_DENTISTRY", 13, 32),
                 ("FAC_PHARMACY", 13, 32),
+                ("FAC_NURSING", 13, 32),
+                ("FAC_ALLIED_MEDICAL", 13, 32),
+                ("FAC_SCIENCE", 13, 32),
+                ("FAC_IT", 13, 32),
+                ("FAC_TECH_ENG", 13, 32),
+                ("FAC_GRADUATE_STUDIES", 13, 32),
+                ("FAC_TECHNICAL_COLLEGE", 13, 32),
                 ("LIBRARY", 13, 31),
                 ("COMPUTER_CENTER", 12, 30),
                 ("ADMISSIONS_REGISTRATION", 13, 30),
@@ -278,6 +291,12 @@ namespace ZU.IsoSystem.Api.Tests
                 ExpectedVersionToken = nursingSub.Request.LatestRevisionNumber
             });
             Assert.Equal(HttpStatusCode.Forbidden, crossDraft.StatusCode);
+
+            // FAC_IT rep CAN access their own college's requirements guide, but CANNOT access FAC_NURSING's guide
+            var ownGuide = await itRepClient.GetAsync("/api/v1/checklist/entities/FAC_IT/guide");
+            Assert.Equal(HttpStatusCode.OK, ownGuide.StatusCode);
+            var crossGuide = await itRepClient.GetAsync("/api/v1/checklist/entities/FAC_NURSING/guide");
+            Assert.Equal(HttpStatusCode.Forbidden, crossGuide.StatusCode);
 
             // 3. Cross-entity EvidenceDocument attachment denial (HEALTH_CENTER doc attached to FAC_IT audit)
             var hcDocResp = await qmClient.PostAsJsonAsync("/api/v1/evidence/documents", new CreateEvidenceDocumentRequest

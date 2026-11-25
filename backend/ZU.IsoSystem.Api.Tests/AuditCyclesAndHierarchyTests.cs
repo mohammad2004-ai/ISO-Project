@@ -74,7 +74,7 @@ namespace ZU.IsoSystem.Api.Tests
 
             var subUnits = await response.Content.ReadFromJsonAsync<List<OrganizationalUnitDto>>();
             Assert.NotNull(subUnits);
-            Assert.Equal(11, subUnits.Count);
+            Assert.Equal(24, subUnits.Count);
             Assert.All(subUnits, u => Assert.Equal(PresidencyUnitId, u.ParentUnitId));
         }
 

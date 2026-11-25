@@ -261,7 +261,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     if (presidencyUnit != null)
                     {
                         var addedAnyV2Unit = false;
-                        foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidencyUnit.Id, now))
+                        foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateAllMissingV2Units(presidencyUnit.Id, now))
                         {
                             if (!committed.OrganizationalUnits.Any(u => string.Equals(u.Code, v2Unit.Code, StringComparison.OrdinalIgnoreCase)))
                             {
