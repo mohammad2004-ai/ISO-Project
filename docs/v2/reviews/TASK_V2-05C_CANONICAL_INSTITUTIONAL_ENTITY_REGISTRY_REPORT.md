@@ -57,13 +57,15 @@
 
 | # | Code | Arabic Name | English Name | Unit Type | Unit ID | Catalogue Profile | Rep Eligible |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :-: |
-| 17 | `HEALTH_CENTER` | المركز الصحي | Health Center | `Administrative` | `66666666-6666-6666-6666-666666666666` | `HEALTH_CENTER` (`13/31/36`) | Yes (`9907` / `samer.khaled`) |
+| 17 | `HEALTH_CENTER` | المركز الصحي | Health Center | `Administrative` | `66666666-6666-6666-6666-666666666666` | `HEALTH_CENTER` (`13/31/36`) | Yes (`9907` — `syn.rep.hc.07`) |
 | 18 | `LIBRARY` | المكتبة المركزية | Central Library | `SupportUnit` | `77777777-0001-4000-8000-000000000001` | `LIBRARY` (`13/31/35`) | Yes (`9924`) |
 | 19 | `COMPUTER_CENTER` | مركز الحاسوب | Computer Center | `Center` | `77777777-0002-4000-8000-000000000002` | `COMPUTER_CENTER` (`12/30/34`) | Yes (`9925`) |
 | 20 | `ADMISSIONS_REGISTRATION` | القبول والتسجيل | Admissions & Registration | `Administrative` | `77777777-0003-4000-8000-000000000003` | `ADMISSIONS_REGISTRATION` (`13/30/36`) | Yes (`9926`) |
 | 21 | `PROCUREMENT` | المشتريات واللوازم | Procurement & Supplies | `Administrative` | `77777777-0004-4000-8000-000000000004` | `PROCUREMENT` (`13/30/36`) | Yes (`9927`) |
 | 22 | `SCIENTIFIC_RESEARCH` | البحث العلمي | Scientific Research Deanship | `Deanship` | `77777777-0005-4000-8000-000000000005` | `SCIENTIFIC_RESEARCH` (`13/29/34`) | Yes (`9928`) |
 | 23 | `PRESIDENCY_DIWAN` | ديوان الرئاسة | Presidency Diwan | `Administrative` | `77777777-0006-4000-8000-000000000006` | `PRESIDENCY_DIWAN` (`12/27/32`) | Yes (`9929`) |
+
+> **Note (V2-05-D Identity Clarification):** Synthetic account `9907` (`syn.rep.hc.07`, `ROLE_UNIT_REPRESENTATIVE`) is assigned to `HEALTH_CENTER` as one of the 30 synthetic test accounts. Separate V1 baseline account `48920` (`samer.khaled`, `ROLE_HEALTH_CENTER_REP`) is a distinct V1 baseline identity and is not part of the 30-account synthetic manifest.
 
 ### 3.3 Two Structural / Governance Non-Operational Units
 
