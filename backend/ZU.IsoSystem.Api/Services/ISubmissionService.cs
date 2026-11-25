@@ -22,6 +22,7 @@ namespace ZU.IsoSystem.Api.Services
             Guid callerUserId,
             Guid? auditId = null,
             string? status = null,
+            Guid? unitId = null,
             CancellationToken cancellationToken = default);
 
         Task<SubmissionRequestDetailDto> GetSubmissionDetailAsync(

@@ -84,11 +84,12 @@ namespace ZU.IsoSystem.Api.Services
             Guid callerUserId,
             Guid? auditId = null,
             string? status = null,
+            Guid? unitId = null,
             CancellationToken cancellationToken = default)
         {
             var (isAllowed, caller, resolvedUnitId) = await _authz.AuthorizeUnitSubmissionAsync(
                 callerUserId,
-                targetUnitId: null,
+                targetUnitId: unitId,
                 allowQualityManager: true,
                 allowUnitRep: true,
                 cancellationToken);
@@ -115,6 +116,10 @@ namespace ZU.IsoSystem.Api.Services
             if (!caller.IsQualityManager && resolvedUnitId.HasValue)
             {
                 query = query.Where(r => r.OrganizationalUnitId == resolvedUnitId.Value);
+            }
+            else if (caller.IsQualityManager && unitId.HasValue)
+            {
+                query = query.Where(r => r.OrganizationalUnitId == unitId.Value);
             }
 
             if (auditId.HasValue)

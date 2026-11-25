@@ -1406,4 +1406,85 @@ export async function runLegacyBackfillDryRun(): Promise<AuditChecklistBackfillD
   return res.json();
 }
 
+// ==========================================
+// V2-05-A: Quality Manager Command Center APIs
+// ==========================================
+
+export async function fetchV2InstitutionalOverview(params?: {
+  unitId?: string;
+  category?: string;
+  search?: string;
+}): Promise<import('../types/api').V2InstitutionalOverviewDto> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.category) qs.set('category', params.category);
+  if (params?.search) qs.set('search', params.search);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/overview${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch V2 institutional overview');
+  return res.json();
+}
+
+export async function searchV2Institutional(params: {
+  q?: string;
+  unitId?: string;
+  type?: string;
+}): Promise<import('../types/api').V2GlobalSearchResponseDto> {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set('q', params.q);
+  if (params.unitId) qs.set('unitId', params.unitId);
+  if (params.type) qs.set('type', params.type);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/search${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to search institutional records');
+  return res.json();
+}
+
+export async function fetchV2Findings(params?: {
+  unitId?: string;
+  status?: string;
+  severity?: string;
+  overdueOnly?: boolean;
+}): Promise<import('../types/api').V2CrossEntityFindingDto[]> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.severity) qs.set('severity', params.severity);
+  if (params?.overdueOnly) qs.set('overdueOnly', 'true');
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/findings${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch cross-entity findings');
+  return res.json();
+}
+
+export async function fetchV2EvidenceOverview(params?: {
+  unitId?: string;
+  auditId?: string;
+  search?: string;
+}): Promise<import('../types/api').V2CrossEntityEvidenceOverviewDto> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.auditId) qs.set('auditId', params.auditId);
+  if (params?.search) qs.set('search', params.search);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/evidence${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch cross-entity evidence overview');
+  return res.json();
+}
+
+export async function fetchV2Reports(params?: {
+  unitId?: string;
+  fromUtc?: string;
+  toUtc?: string;
+}): Promise<import('../types/api').V2CrossEntityReportItemDto[]> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.fromUtc) qs.set('fromUtc', params.fromUtc);
+  if (params?.toUtc) qs.set('toUtc', params.toUtc);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/reports${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch cross-entity reports');
+  return res.json();
+}
+
 

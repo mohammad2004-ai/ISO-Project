@@ -12,7 +12,9 @@ import {
   ClipboardCheck,
   FileText,
   Inbox,
-  LayoutDashboard
+  LayoutDashboard,
+  ArrowLeft,
+  BarChart3
 } from 'lucide-react';
 import {
   fetchV2EntityProfiles,
@@ -20,7 +22,10 @@ import {
   runV2CatalogueImportDryRun,
   runLegacyBackfillDryRun,
   fetchPolicies,
-  listSubmissions
+  listSubmissions,
+  fetchV2Findings,
+  fetchV2EvidenceOverview,
+  fetchV2Reports
 } from '../services/api';
 import type {
   V2EntityProfileDescriptor,
@@ -30,7 +35,10 @@ import type {
   OrganizationalUnit,
   AuditItem,
   PolicyDto,
-  SubmissionRequestSummaryDto
+  SubmissionRequestSummaryDto,
+  V2CrossEntityFindingDto,
+  V2CrossEntityEvidenceOverviewDto,
+  V2CrossEntityReportItemDto
 } from '../types/api';
 import { V2_ENTITY_EXPERIENCES, resolveEntityExperienceCode, type V2EntityCode } from './entityExperiences';
 import { OFFICIAL_ZU_COLLEGES, COLLEGE_PROFILE_BY_CODE, type CollegeClusterId } from './collegeProfiles';
@@ -40,6 +48,9 @@ interface V2EntityWorkspaceProps {
   isQualityManager: boolean;
   units?: OrganizationalUnit[];
   audits?: AuditItem[];
+  initialEntityCode?: V2EntityCode;
+  initialUnitId?: string;
+  onReturnToCommandCenter?: () => void;
   onScheduleForUnit?: (unitId: string) => void;
   onPromoteAudit?: (audit: AuditItem) => void;
   onStartEvidenceCollection?: (audit: AuditItem) => void;
@@ -63,13 +74,16 @@ const ORDERED_ENTITY_CODES: V2EntityCode[] = [
   'PRESIDENCY_DIWAN'
 ];
 
-type WorkspaceSubTab = 'overview' | 'audits' | 'checklist' | 'policies';
+type WorkspaceSubTab = 'overview' | 'audits' | 'checklist' | 'findings' | 'policies' | 'reports';
 
 export function V2EntityWorkspace({
   lang,
   isQualityManager,
   units = [],
   audits = [],
+  initialEntityCode,
+  initialUnitId,
+  onReturnToCommandCenter,
   onScheduleForUnit,
   onPromoteAudit,
   onStartEvidenceCollection,
@@ -86,8 +100,8 @@ export function V2EntityWorkspace({
   const [profilesLoading, setProfilesLoading] = useState<boolean>(true);
   const [profilesError, setProfilesError] = useState<string | null>(null);
 
-  const [selectedCode, setSelectedCode] = useState<V2EntityCode>('COLLEGES');
-  const [selectedCollegeUnitId, setSelectedCollegeUnitId] = useState<string>('');
+  const [selectedCode, setSelectedCode] = useState<V2EntityCode>(initialEntityCode ?? 'COLLEGES');
+  const [selectedCollegeUnitId, setSelectedCollegeUnitId] = useState<string>(initialUnitId ?? '');
   const [collegeClusterFilter, setCollegeClusterFilter] = useState<'all' | CollegeClusterId>('all');
   const [collegeSearch, setCollegeSearch] = useState<string>('');
   const [subTab, setSubTab] = useState<WorkspaceSubTab>('overview');
@@ -99,7 +113,19 @@ export function V2EntityWorkspace({
 
   const [unitPolicies, setUnitPolicies] = useState<PolicyDto[]>([]);
   const [unitSubmissions, setUnitSubmissions] = useState<SubmissionRequestSummaryDto[]>([]);
+  const [unitFindings, setUnitFindings] = useState<V2CrossEntityFindingDto[]>([]);
+  const [unitEvidence, setUnitEvidence] = useState<V2CrossEntityEvidenceOverviewDto | null>(null);
+  const [unitReports, setUnitReports] = useState<V2CrossEntityReportItemDto[]>([]);
   const [opsDataLoading, setOpsDataLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialEntityCode) {
+      setSelectedCode(initialEntityCode);
+    }
+    if (initialUnitId) {
+      setSelectedCollegeUnitId(initialUnitId);
+    }
+  }, [initialEntityCode, initialUnitId]);
 
   const [importDryRun, setImportDryRun] = useState<V2CatalogueImportDryRunReport | null>(null);
   const [backfillDryRun, setBackfillDryRun] = useState<AuditChecklistBackfillDryRunReport | null>(null);
@@ -204,20 +230,30 @@ export function V2EntityWorkspace({
 
   useEffect(() => {
     let active = true;
+    // Clear previous entity data immediately on switch to prevent cross-entity leakage
+    setUnitPolicies([]);
+    setUnitSubmissions([]);
+    setUnitFindings([]);
+    setUnitEvidence(null);
+    setUnitReports([]);
     if (!activeUnit || !isQualityManager) {
-      setUnitPolicies([]);
-      setUnitSubmissions([]);
       return;
     }
     setOpsDataLoading(true);
     Promise.all([
       fetchPolicies({ unitCode: activeUnit.code }).catch(() => [] as PolicyDto[]),
-      listSubmissions().catch(() => [] as SubmissionRequestSummaryDto[])
+      listSubmissions().catch(() => [] as SubmissionRequestSummaryDto[]),
+      fetchV2Findings({ unitId: activeUnit.id }).catch(() => [] as V2CrossEntityFindingDto[]),
+      fetchV2EvidenceOverview({ unitId: activeUnit.id }).catch(() => null),
+      fetchV2Reports({ unitId: activeUnit.id }).catch(() => [] as V2CrossEntityReportItemDto[])
     ])
-      .then(([pols, subs]) => {
+      .then(([pols, subs, finds, ev, reps]) => {
         if (!active) return;
         setUnitPolicies(pols);
         setUnitSubmissions(subs.filter((s) => s.organizationalUnitId === activeUnit.id));
+        setUnitFindings(finds);
+        setUnitEvidence(ev);
+        setUnitReports(reps);
       })
       .finally(() => {
         if (active) setOpsDataLoading(false);
@@ -289,13 +325,26 @@ export function V2EntityWorkspace({
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold mb-2">
-              <Layers className="w-3.5 h-3.5" />
-              <span>
-                {isAr
-                  ? 'بيئات الجهات الجامعية المعتمدة (16 كلية + 7 وحدات وخدمات مؤسسية)'
-                  : 'University Institutional Workspaces (16 Colleges + 7 Service & Admin Entities)'}
-              </span>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              {onReturnToCommandCenter && (
+                <button
+                  type="button"
+                  data-testid="v2-return-to-command-center"
+                  onClick={onReturnToCommandCenter}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'العودة لمركز القيادة الجامعي' : 'Back to Command Center'}</span>
+                </button>
+              )}
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold">
+                <Layers className="w-3.5 h-3.5" />
+                <span>
+                  {isAr
+                    ? 'بيئات الجهات الجامعية المعتمدة (16 كلية + 7 وحدات وخدمات مؤسسية)'
+                    : 'University Institutional Workspaces (16 Colleges + 7 Service & Admin Entities)'}
+                </span>
+              </div>
             </div>
             <h2 className="text-xl font-bold text-slate-900">
               {isAr
@@ -548,7 +597,9 @@ export function V2EntityWorkspace({
               { id: 'overview', icon: LayoutDashboard, ar: 'نظرة عامة وحوكمة الجهة', en: 'Overview & Governance' },
               { id: 'audits', icon: ClipboardCheck, ar: `عمليات التدقيق (${scopedAudits.length})`, en: `Audits (${scopedAudits.length})` },
               { id: 'checklist', icon: BookOpen, ar: `قائمة المتطلبات (${catalog?.domains.length ?? 0})`, en: `Checklist (${catalog?.domains.length ?? 0})` },
-              { id: 'policies', icon: FileText, ar: `السياسات والتسليمات (${unitPolicies.length}/${unitSubmissions.length})`, en: `Policies & Submissions (${unitPolicies.length}/${unitSubmissions.length})` }
+              { id: 'findings', icon: AlertTriangle, ar: `الملاحظات و CAP (${unitFindings.length})`, en: `Findings & CAP (${unitFindings.length})` },
+              { id: 'policies', icon: FileText, ar: `السياسات والأدلة والتسليمات (${unitPolicies.length}/${unitSubmissions.length})`, en: `Policies, Evidence & Subs (${unitPolicies.length}/${unitSubmissions.length})` },
+              { id: 'reports', icon: BarChart3, ar: `التقارير (${unitReports.length})`, en: `Reports (${unitReports.length})` }
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -932,6 +983,99 @@ export function V2EntityWorkspace({
               <div>
                 Total={backfillDryRun.totalAudits} · AlreadyBound={backfillDryRun.alreadyBound} · ResolvableSoleV1={backfillDryRun.resolvableBySoleV1Rule} · Blocking={(backfillDryRun.conflictingReferences > 0 || backfillDryRun.missingChild > 0 || backfillDryRun.manualReviewRequired > 0) ? 'YES' : 'NO'}
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUBTAB: FINDINGS & CAP */}
+      {subTab === 'findings' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3" data-testid="v2-entity-findings-panel">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-bold text-slate-900">
+              {isAr ? `الملاحظات والإجراءات التصحيحية — ${activeUnit?.nameAr ?? selectedCode}` : `Findings & CAP — ${activeUnit?.nameEn ?? selectedCode}`}
+            </h4>
+            <span className="text-xs font-mono text-slate-500">{activeUnit?.code ?? selectedCode}</span>
+          </div>
+          {opsDataLoading ? (
+            <div className="text-xs text-slate-500">{isAr ? 'جاري التحميل...' : 'Loading findings...'}</div>
+          ) : unitFindings.length === 0 ? (
+            <div className="text-xs text-slate-500">{isAr ? 'لا توجد ملاحظات مسجلة لهذه الجهة.' : 'No findings recorded for this entity.'}</div>
+          ) : (
+            <div className="space-y-2">
+              {unitFindings.map((f) => {
+                const matchedAudit = scopedAudits.find((a) => a.id === f.auditId);
+                return (
+                  <div key={f.findingId} className="p-3 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">{f.severity}</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">CAP: {f.capStatus}</span>
+                        {f.isOverdue && <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">{isAr ? 'متأخر' : 'Overdue'}</span>}
+                      </div>
+                      <p className="mt-1 text-slate-800">{isAr ? f.descriptionAr : (f.descriptionEn ?? f.descriptionAr)}</p>
+                    </div>
+                    {matchedAudit && onOpenFindings && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFindings(matchedAudit)}
+                        className="px-3 py-1.5 rounded-lg bg-zu-primary text-white font-semibold"
+                      >
+                        {isAr ? 'فتح CAP' : 'Open CAP'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUBTAB: REPORTS */}
+      {subTab === 'reports' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3" data-testid="v2-entity-reports-panel">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-bold text-slate-900">
+              {isAr ? `تقارير التدقيق — ${activeUnit?.nameAr ?? selectedCode}` : `Audit Reports — ${activeUnit?.nameEn ?? selectedCode}`}
+            </h4>
+            <span className="text-xs font-mono text-slate-500">{activeUnit?.code ?? selectedCode}</span>
+          </div>
+          {opsDataLoading ? (
+            <div className="text-xs text-slate-500">{isAr ? 'جاري التحميل...' : 'Loading reports...'}</div>
+          ) : unitReports.length === 0 ? (
+            <div className="text-xs text-slate-500">{isAr ? 'لا توجد تقارير تدقيق لهذه الجهة بعد.' : 'No audit reports available for this entity yet.'}</div>
+          ) : (
+            <div className="space-y-2">
+              {unitReports.map((r) => {
+                const matchedAudit = scopedAudits.find((a) => a.id === r.auditId);
+                return (
+                  <div key={r.auditId} className="p-3 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-bold text-slate-900">{r.standardCode} — {r.auditStatus}</div>
+                      <div className="text-slate-500 mt-0.5">
+                        {isAr ? `الأدلة: ${r.evidenceCount} · الملاحظات المفتوحة: ${r.openFindingsCount}` : `Evidence: ${r.evidenceCount} · Open Findings: ${r.openFindingsCount}`}
+                      </div>
+                    </div>
+                    {matchedAudit && onOpenReport && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenReport(matchedAudit)}
+                        className="px-3 py-1.5 rounded-lg bg-zu-primary text-white font-semibold"
+                      >
+                        {isAr ? 'فتح التقرير الرسمي' : 'Open Official Report'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {unitEvidence && (
+            <div className="pt-2 border-t border-slate-100 text-xs text-slate-600">
+              {isAr
+                ? `إجمالي وثائق الأدلة للجهة: ${unitEvidence.totalDocuments} · النسخ المفحوصة: ${unitEvidence.totalVerifiedVersions}`
+                : `Entity Evidence Documents: ${unitEvidence.totalDocuments} · Verified Versions: ${unitEvidence.totalVerifiedVersions}`}
             </div>
           )}
         </div>
