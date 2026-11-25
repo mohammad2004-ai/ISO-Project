@@ -101,8 +101,8 @@ export const HealthCenterSubmissionsWorkspace: React.FC<HealthCenterSubmissionsW
             </div>
             <p className="text-xs text-zu-text-muted mt-1">
               {isRtl
-                ? `مرحباً ${currentUser.fullNameAr} — هذه المساحة مخصصة حصراً لطلبات التسليم والتقارير والمرفقات الداعمة الخاصة بالمركز الصحي.`
-                : `Welcome ${currentUser.fullNameEn} — Scoped strictly to Health Center submission requests, drafts, and supporting attachments.`}
+                ? `مرحباً ${currentUser.fullNameAr} — هذه المساحة مخصصة حصراً لطلبات التسليم والتقارير والمرفقات الداعمة الخاصة بـ ${currentUser.assignedUnitNameAr || 'المركز الصحي'}${currentUser.assignedUnitCode ? ` (${currentUser.assignedUnitCode})` : ''}.`
+                : `Welcome ${currentUser.fullNameEn} — Scoped strictly to ${currentUser.assignedUnitNameEn || currentUser.assignedUnitNameAr || 'Health Center'}${currentUser.assignedUnitCode ? ` (${currentUser.assignedUnitCode})` : ''} submission requests, drafts, and supporting attachments.`}
             </p>
           </div>
         </div>

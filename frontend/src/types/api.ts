@@ -224,7 +224,9 @@ export interface UserProfile {
   email: string;
   roles: string[];
   assignedUnitId?: string | null;
+  assignedUnitCode?: string | null;
   assignedUnitNameAr?: string | null;
+  assignedUnitNameEn?: string | null;
 }
 
 export interface AuthTokenResponse {

@@ -21,11 +21,14 @@ import type {
   InstitutionalQuestionCatalogDto,
   InstitutionalRequiredEvidenceCatalogDto,
 } from '../../types/api';
-import { fetchHealthCenterRequirementsGuide } from '../../services/api';
+import { fetchEntityRequirementsGuide, fetchHealthCenterRequirementsGuide } from '../../services/api';
 
 interface HealthCenterRequirementsGuideProps {
   isRtl: boolean;
   onNavigateToSubmissions?: () => void;
+  unitCode?: string;
+  unitNameAr?: string | null;
+  unitNameEn?: string | null;
 }
 
 type ScopeFilter = 'all' | 'Shared' | 'UnitSpecific';
@@ -45,6 +48,9 @@ function matchesQuery(query: string, ...values: Array<string | null | undefined>
 export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGuideProps> = ({
   isRtl,
   onNavigateToSubmissions,
+  unitCode,
+  unitNameAr,
+  unitNameEn,
 }) => {
   const [catalog, setCatalog] = useState<InstitutionalChecklistCatalogDto | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -57,24 +63,29 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchHealthCenterRequirementsGuide();
+      const data = unitCode && unitCode !== 'HEALTH_CENTER'
+        ? await fetchEntityRequirementsGuide(unitCode)
+        : await fetchHealthCenterRequirementsGuide();
       setCatalog(data);
       setExpandedDomainIds((prev) => {
         if (prev.size > 0) return prev;
         return data.domains.length > 0 ? new Set([data.domains[0].id]) : new Set();
       });
     } catch (err: unknown) {
+      const displayUnit = isRtl
+        ? (unitNameAr || unitCode || 'المركز الصحي')
+        : (unitNameEn || unitCode || 'Health Center');
       const msg =
         err instanceof Error && err.message
           ? err.message
           : isRtl
-            ? 'تعذر تحميل دليل المتطلبات والأدلة للمركز الصحي.'
-            : 'Failed to load the Health Center Requirements & Evidence Guide.';
+            ? `تعذر تحميل دليل المتطلبات والأدلة للوحدة (${displayUnit}).`
+            : `Failed to load Requirements & Evidence Guide for ${displayUnit}.`;
       setError(msg);
     } finally {
       setLoading(false);
     }
-  }, [isRtl]);
+  }, [isRtl, unitCode, unitNameAr, unitNameEn]);
 
   useEffect(() => {
     loadGuide();

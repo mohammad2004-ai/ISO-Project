@@ -122,4 +122,35 @@ describe('V2EntityWorkspace — Distinct 8-Entity Experiences & Governance', () 
       expect(screen.getByTestId('v2-import-dry-run-result')).toHaveTextContent('Missing EN — Questions: 72 | Evidence: 83');
     });
   });
+
+  it('renders all 16 official Zarqa University colleges with independent workspaces and sub-tabs', async () => {
+    const { OFFICIAL_ZU_COLLEGES } = await import('../collegeProfiles');
+    const mockUnits = OFFICIAL_ZU_COLLEGES.map((c, idx) => ({
+      id: `00000000-0000-0000-0000-0000000000${String(idx + 1).padStart(2, '0')}`,
+      code: c.unitCode,
+      nameAr: c.officialNameAr,
+      nameEn: c.officialNameEn,
+      unitType: 'Faculty',
+      isActive: true
+    }));
+
+    render(<V2EntityWorkspace lang="en" isQualityManager={true} units={mockUnits} audits={[]} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('v2-colleges-directory')).toBeInTheDocument();
+    });
+
+    expect(OFFICIAL_ZU_COLLEGES).toHaveLength(16);
+    for (const col of OFFICIAL_ZU_COLLEGES) {
+      expect(screen.getByTestId(`v2-college-selector-${col.unitCode}`)).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByTestId('v2-college-selector-FAC_DENTISTRY'));
+    await waitFor(() => {
+      expect(api.fetchEntityRequirementsGuide).toHaveBeenCalledWith('FAC_DENTISTRY');
+    });
+
+    fireEvent.click(screen.getByTestId('v2-subtab-policies'));
+    expect(screen.getByText('Entity-Scoped Policies')).toBeInTheDocument();
+  });
 });
