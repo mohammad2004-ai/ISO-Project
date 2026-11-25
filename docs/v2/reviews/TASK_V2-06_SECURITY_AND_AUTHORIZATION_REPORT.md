@@ -15,6 +15,6 @@
 ## 2. Adversarial & Vulnerability Test Coverage
 
 - **IDOR & Direct Parameter Manipulation:** Tested cross-college `requestId` reads/draft mutations (`403 Forbidden`), `?unitId=<other>` query filtering (`403 Forbidden`), and QM endpoint escalation (`403 Forbidden`).
-- **XSS / SQLi / Path Traversal (`V2_06_AdversarialSecurityAndConcurrencyTests`):** Tested `<script>alert(1)</script>`, `' OR 1=1; DROP TABLE users;--`, `../../etc/passwd`, and `..\\..\\windows\\system32\\config\\sam` against `v2/search` and `checklist/entities/{code}/guide` -> all failed safely (`0` results / `400`/`403`/`404`, zero `500` errors, zero stack-trace leakage).
+- **XSS / SQLi / Path Traversal (`V2_06_AdversarialSecurityAndConcurrencyTests`):** Tested `<script>alert(1)</script>`, `' OR 1=1; DROP TABLE users;--`, `../../etc/passwd`, and `..\\..\\windows\\system32\\config\\sam` against `v2/search` and `checklist/entities/{code}/guide` -> all failed safely (`0` results / `400`/`403`/`404`, zero `500` errors), with `AssertNoDiagnosticLeakage` verifying `Content-Type` is not `text/html` and response bodies contain zero stack traces, exception types, file paths, or connection strings.
 - **Production Guard (`ProductionEnvironment_BlocksSyntheticTestUserSeeding`):** Verified `SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync` throws `SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION` when `IHostEnvironment.IsProduction()` is true.
 - **Scanner Fail-Closed & File Security:** Verified via `AdversarialRemediationTests`, `EvidenceWorkspaceModal.test.tsx`, and `E2E 03`.
