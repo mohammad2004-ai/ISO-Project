@@ -7,7 +7,7 @@
 
 ## Final Acceptance Verdict
 
-**`ACCEPTED — V2-07 LOCAL RUNTIME DOCUMENTATION FULLY CLOSED`**
+**`ACCEPTED — V2-07 LOCAL AI QUICKSTART AND E2E ENVIRONMENT CONTRACT FULLY CLOSED`**
 
 ---
 
@@ -50,3 +50,30 @@
 3. **Correction C (`ZU_DB_PATH` Default Construction):** Corrected the `ai-service/README.md` configuration table from `./data/zu_audit.db` to `<ai-service-root>/data/zu_audit.db` (`_DEFAULT_ROOT / "data" / "zu_audit.db"` resolved to an absolute path in `config/settings.py`), preserving the note that this SQLite store is local AI-service/checkpoint storage and does not replace core JSON operational storage.
 4. **Files Updated:** `ai-service/README.md` and `docs/v2/reviews/TASK_V2-07.2_LOCAL_AI_RUNTIME_QUICKSTART_REPORT.md`. (`ai-service/.env.example` and `docs/v2/V2_RELEASE_HANDOVER_PACKAGE.md` required no edits.)
 5. **Validation & Limitations:** Verified against `ai-service/config/settings.py` and `ai-service/src/api/server.py`, and confirmed clean diff (`STATUS=0` post-commit) with zero source or test code changes; full Python/.NET/frontend/Playwright suites were not rerun in this documentation-only pass.
+
+---
+
+## 5. Independent Review Corrections — V2-07.2.2
+
+- **Incorrect Previous Variable Name:** `E2E_API_BASE_URL` (zero consumers in `e2e/`, `frontend/`, `backend/`, or `ai-service/`).
+- **Correct Actual E2E Variable Name:** `E2E_API_URL` (`e2e/helpers/fixtures.ts:3`, default `http://127.0.0.1:5299`).
+- **Files Inspected:** `e2e/helpers/fixtures.ts`, `e2e/helpers/db.ts`, `e2e/playwright.config.ts`, `frontend/vite.config.ts`, `backend/ZU.IsoSystem.Api/Common/AiServiceSettings.cs`, `backend/ZU.IsoSystem.Api/Infrastructure/JsonStorage/JsonStorageOptions.cs`, `backend/ZU.IsoSystem.Api/Program.cs`, and `ai-service/README.md`.
+- **Files Updated:** `ai-service/README.md` and `docs/v2/reviews/TASK_V2-07.2_LOCAL_AI_RUNTIME_QUICKSTART_REPORT.md`. Zero runtime, config, or test code changed.
+
+### Stage 8 Environment Contract Audit Table
+
+| Variable | Consumer / owner | Source reference | Default | Classification | Documentation action |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `E2E_API_URL` | Playwright API helper (`API_URL`) | `e2e/helpers/fixtures.ts:3` | `http://127.0.0.1:5299` | `SOURCE_VERIFIED_DIRECT` | Replaced `E2E_API_BASE_URL` with `E2E_API_URL` in README Stage 8 |
+| `E2E_API_BASE_URL` | None | Repo-wide search (`0` matches in source) | N/A | `UNVERIFIED_NO_CONSUMER` | Removed from README Stage 8 |
+| `E2E_BASE_URL` | Playwright config & `BASE_URL` helper | `e2e/helpers/fixtures.ts:4`, `e2e/playwright.config.ts:44` | `http://127.0.0.1:5174` | `SOURCE_VERIFIED_DIRECT` | Documented exact default & browser URL role |
+| `VITE_API_PROXY_TARGET` | Vite `/api` dev proxy | `frontend/vite.config.ts:11` | `http://localhost:5130` | `SOURCE_VERIFIED_DIRECT` | Documented source default & distinct proxy role (`127.0.0.1:5299` in isolated E2E) |
+| `E2E_REQUIRE_ISOLATED_JSON` | E2E JSON storage isolation guard | `e2e/helpers/db.ts:92` | Unset (`'true'` enables guard) | `SOURCE_VERIFIED_DIRECT` | Documented isolation guard in Stage 8 |
+| `ZU_JSON_STORAGE_ROOT` | E2E storage helper & .NET JSON store | `e2e/helpers/db.ts:32`, `JsonStorageOptions.cs:69` | Fallback to `JsonStorage:StorageRootPath` | `SOURCE_VERIFIED_DIRECT` | Documented shared isolated disposable root requirement |
+| `JsonStorage__StorageRootPath` | .NET `JsonStorageOptions.StorageRootPath` | `Program.cs:33`, `JsonStorageOptions.cs:16` | `""` | `SOURCE_VERIFIED_FRAMEWORK_BINDING` | Documented .NET `JsonStorage:StorageRootPath` mapping |
+| `AiServiceSettings__Enabled` | .NET `AiServiceSettings.Enabled` | `Program.cs:62`, `AiServiceSettings.cs:16` | `false` | `SOURCE_VERIFIED_FRAMEWORK_BINDING` | Documented `false` default & `true` E2E override |
+| `AiServiceSettings__BaseUrl` | .NET `AiServiceSettings.BaseUrl` | `Program.cs:62,89`, `AiServiceSettings.cs:5` | `""` | `SOURCE_VERIFIED_FRAMEWORK_BINDING` | Documented `http://127.0.0.1:8001` E2E override |
+| `AiServiceSettings__ServiceToken` | .NET `AiServiceSettings.ServiceToken` | `Program.cs:62`, `AiServiceSettings.cs:6` | `""` | `SOURCE_VERIFIED_FRAMEWORK_BINDING` | Documented secure matching token requirement |
+| `AiServiceSettings__TimeoutSeconds` | .NET `AiServiceSettings.TimeoutSeconds` | `Program.cs:62`, `AiServiceSettings.cs:9` | `90` | `SOURCE_VERIFIED_FRAMEWORK_BINDING` | Documented `90`s default & `180`s E2E override, distinct from Python timeouts |
+
+- **Static Validation & Limitations:** Verified every Stage 8 variable against source, confirmed `E2E_API_BASE_URL` has zero remaining occurrences across `ai-service/README.md`, and confirmed zero source/test edits; full test suites were not rerun in this documentation-only pass.
