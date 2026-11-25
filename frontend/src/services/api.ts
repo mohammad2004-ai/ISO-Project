@@ -1487,4 +1487,52 @@ export async function fetchV2Reports(params?: {
   return res.json();
 }
 
+// ==========================================
+// V2-05-B: University-Wide Representative Lifecycle APIs
+// ==========================================
+
+export async function fetchUnitRepresentativesOverview(unitId?: string): Promise<import('../types/api').UnitRepresentativeOverviewDto> {
+  const queryStr = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await authFetch(`${API_BASE}/unit-representatives${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch unit representatives overview');
+  return res.json();
+}
+
+export async function fetchUnitRepresentativesHistory(unitId?: string): Promise<import('../types/api').UnitRepresentativeAssignmentDto[]> {
+  const queryStr = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await authFetch(`${API_BASE}/unit-representatives/history${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch unit representative history');
+  return res.json();
+}
+
+export async function assignUnitRepresentative(payload: { userId: string; organizationalUnitId: string }): Promise<import('../types/api').UnitRepresentativeAssignmentDto> {
+  const res = await authFetch(`${API_BASE}/unit-representatives/assign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to assign unit representative');
+  return res.json();
+}
+
+export async function replaceUnitRepresentative(payload: { userId: string; organizationalUnitId: string }): Promise<import('../types/api').UnitRepresentativeAssignmentDto> {
+  const res = await authFetch(`${API_BASE}/unit-representatives/replace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to replace unit representative');
+  return res.json();
+}
+
+export async function revokeUnitRepresentative(assignmentId: string): Promise<import('../types/api').UnitRepresentativeAssignmentDto> {
+  const res = await authFetch(`${API_BASE}/unit-representatives/revoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assignmentId })
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to revoke unit representative');
+  return res.json();
+}
+
 

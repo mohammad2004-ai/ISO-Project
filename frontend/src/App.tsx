@@ -42,6 +42,7 @@ import { HealthCenterSubmissionsWorkspace } from './components/submissions/Healt
 import { HealthCenterRequirementsGuide } from './components/submissions/HealthCenterRequirementsGuide';
 import { QmIncomingSubmissionsView } from './components/submissions/QmIncomingSubmissionsView';
 import { HealthCenterRepSection } from './components/officers/HealthCenterRepSection';
+import { UnitRepresentativesSection } from './components/officers/UnitRepresentativesSection';
 import { QualityOfficerSection } from './components/officers/QualityOfficerSection';
 import { AuditScopeModal } from './components/audits/AuditScopeModal';
 import { AuditChecklistModal } from './components/audits/AuditChecklistModal';
@@ -611,7 +612,11 @@ export default function App() {
                     ? (isRtl ? 'مدير الجودة' : 'Quality Manager')
                     : currentUser.roles.includes('ROLE_HEALTH_CENTER_REP')
                       ? (isRtl ? 'المكلّف برفع تقارير المركز الصحي' : 'Health Center Submission Officer')
-                      : currentUser.roles.includes('ROLE_LEAD_AUDITOR')
+                      : currentUser.roles.includes('ROLE_UNIT_REPRESENTATIVE')
+                        ? (isRtl
+                            ? `ممثل الجهة (${currentUser.assignedUnitNameAr || currentUser.assignedUnitCode || 'وحدة معتمدة'})`
+                            : `Entity Representative (${currentUser.assignedUnitNameEn || currentUser.assignedUnitCode || 'Unit'})`)
+                        : currentUser.roles.includes('ROLE_LEAD_AUDITOR')
                         ? (isRtl ? 'المدقق الرئيس — خارج نطاق V1' : 'Lead Auditor — Out of V1 Scope')
                         : (isRtl
                             ? 'مسؤول جودة — خارج نطاق V1'
@@ -1120,10 +1125,11 @@ export default function App() {
           />
         )}
 
-        {/* Tab 3: Health Center Submission Officer Governance */}
+        {/* Tab 3: Institutional & Health Center Representative Governance */}
         {activeTab === 'officers' && isQualityManager && (
           <div className="space-y-6">
             <HealthCenterRepSection isRtl={isRtl} />
+            <UnitRepresentativesSection isRtl={isRtl} />
           </div>
         )}
 

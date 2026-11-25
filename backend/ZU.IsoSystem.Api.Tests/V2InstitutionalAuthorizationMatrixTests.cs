@@ -1,0 +1,271 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using ZU.IsoSystem.Api.Data;
+using ZU.IsoSystem.Api.Models.DTOs;
+using ZU.IsoSystem.Api.Models.Entities;
+using ZU.IsoSystem.Api.Services.Security;
+
+namespace ZU.IsoSystem.Api.Tests
+{
+    [Collection("DatabaseIntegrationTests")]
+    public class V2InstitutionalAuthorizationMatrixTests : IClassFixture<TestWebApplicationFactory>
+    {
+        private readonly TestWebApplicationFactory _factory;
+        private static readonly Guid Iso9001StandardId = Guid.Parse("99999999-9999-9999-9999-999999999999");
+
+        private static readonly string[] All16Colleges =
+        {
+            "FAC_SHARIA", "FAC_ARTS", "FAC_ECON_ADMIN", "FAC_EDU",
+            "FAC_LAW", "FAC_ARTS_DESIGN", "FAC_MEDIA", "FAC_DENTISTRY",
+            "FAC_PHARMACY", "FAC_NURSING", "FAC_ALLIED_MEDICAL", "FAC_SCIENCE",
+            "FAC_IT", "FAC_TECH_ENG", "FAC_GRADUATE_STUDIES", "FAC_TECHNICAL_COLLEGE"
+        };
+
+        public V2InstitutionalAuthorizationMatrixTests(TestWebApplicationFactory factory)
+        {
+            _factory = factory;
+        }
+
+        private async Task<(Guid UserId, string Username)> CreateCandidateUserAsync()
+        {
+            var username = $"cand.v205b.{Guid.NewGuid():N}"[..22];
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+            var userId = Guid.NewGuid();
+            db.Users.Add(new User
+            {
+                Id = userId,
+                EmployeeNumber = $"E{Random.Shared.Next(10000, 99999)}",
+                Username = username,
+                Email = $"{username}@synthetic.test.zu.edu.jo",
+                FullNameAr = $"مرشح اختباري {username}",
+                FullNameEn = $"Test Candidate {username}",
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+            return (userId, username);
+        }
+
+        private async Task<(Guid UserId, string Username, HttpClient Client)> CreateAndAuthenticateRepAsync(Guid? unitId, string role = CallerAccessContext.UnitRepRole)
+        {
+            var username = $"rep.v205b.{Guid.NewGuid():N}"[..22];
+            Guid userId;
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                userId = Guid.NewGuid();
+                db.Users.Add(new User
+                {
+                    Id = userId,
+                    EmployeeNumber = $"E{Random.Shared.Next(10000, 99999)}",
+                    Username = username,
+                    Email = $"{username}@synthetic.test.zu.edu.jo",
+                    FullNameAr = $"ممثل اختباري {username}",
+                    FullNameEn = $"Test Rep {username}",
+                    IsActive = true,
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+                if (unitId.HasValue)
+                {
+                    db.UserRoleAssignments.Add(new UserRoleAssignment
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = userId,
+                        RoleName = role,
+                        OrganizationalUnitId = unitId.Value,
+                        AssignedAtUtc = DateTime.UtcNow
+                    });
+                }
+                await db.SaveChangesAsync();
+            }
+
+            var client = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(client, username);
+            return (userId, username, client);
+        }
+
+        [Fact]
+        public async Task Scenarios_A_B_C_D_E_And_All16Colleges_EnforceStrictSingleCollegeIsolation_AndPreventIdor()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            Assert.NotNull(overview);
+
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            // Create audits & submission requests in FAC_ARTS and FAC_PHARMACY
+            var artsAudit = await (await qmClient.PostAsJsonAsync("/api/v1/audits", new CreateAuditRequest
+            {
+                OrganizationalUnitId = unitByCode["FAC_ARTS"],
+                IsoStandardId = Iso9001StandardId,
+                StartDate = DateTime.UtcNow.AddDays(1),
+                EndDate = DateTime.UtcNow.AddDays(10),
+                IdempotencyKey = $"V205B_ARTS_{Guid.NewGuid():N}"
+            })).Content.ReadFromJsonAsync<AuditItemDto>();
+
+            var pharmAudit = await (await qmClient.PostAsJsonAsync("/api/v1/audits", new CreateAuditRequest
+            {
+                OrganizationalUnitId = unitByCode["FAC_PHARMACY"],
+                IsoStandardId = Iso9001StandardId,
+                StartDate = DateTime.UtcNow.AddDays(1),
+                EndDate = DateTime.UtcNow.AddDays(10),
+                IdempotencyKey = $"V205B_PHARM_{Guid.NewGuid():N}"
+            })).Content.ReadFromJsonAsync<AuditItemDto>();
+
+            var artsSub = await (await qmClient.PostAsJsonAsync("/api/v1/submissions", new CreateSubmissionRequestDto
+            {
+                AuditId = artsAudit!.Id,
+                Title = "FAC_ARTS Evidence Package",
+                Description = "Scoped to FAC_ARTS"
+            })).Content.ReadFromJsonAsync<SubmissionRequestDetailDto>();
+
+            var pharmSub = await (await qmClient.PostAsJsonAsync("/api/v1/submissions", new CreateSubmissionRequestDto
+            {
+                AuditId = pharmAudit!.Id,
+                Title = "FAC_PHARMACY Secret Package",
+                Description = "Scoped to FAC_PHARMACY"
+            })).Content.ReadFromJsonAsync<SubmissionRequestDetailDto>();
+
+            // Scenario A: FAC_ARTS rep accesses FAC_ARTS
+            var (_, _, artsRep) = await CreateAndAuthenticateRepAsync(unitByCode["FAC_ARTS"]);
+            Assert.Equal(HttpStatusCode.OK, (await artsRep.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
+            var artsList = await artsRep.GetFromJsonAsync<List<SubmissionRequestSummaryDto>>("/api/v1/submissions");
+            Assert.NotNull(artsList);
+            Assert.All(artsList!, r => Assert.Equal("FAC_ARTS", r.UnitCode));
+            Assert.Contains(artsList!, r => r.Id == artsSub!.Request.Id);
+            Assert.DoesNotContain(artsList!, r => r.Id == pharmSub!.Request.Id); // Scenario E: zero query leakage
+
+            // Scenario B, C, D: FAC_ARTS rep blocked from FAC_PHARMACY, FAC_NURSING, FAC_IT, FAC_GRADUATE_STUDIES, FAC_TECHNICAL_COLLEGE, HEALTH_CENTER, LIBRARY
+            foreach (var otherCode in All16Colleges.Where(c => c != "FAC_ARTS").Concat(new[] { "HEALTH_CENTER", "LIBRARY" }))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.GetAsync($"/api/v1/checklist/entities/{otherCode}/guide")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.GetAsync($"/api/v1/submissions?unitId={unitByCode[otherCode]}")).StatusCode);
+            }
+
+            // Scenario D: Direct IDOR on FAC_PHARMACY submission ID & draft mutation
+            Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.GetAsync($"/api/v1/submissions/{pharmSub!.Request.Id}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.PutAsJsonAsync($"/api/v1/submissions/{pharmSub.Request.Id}/draft", new SaveSubmissionDraftDto
+            {
+                ExecutiveSummary = "IDOR attempt",
+                ExpectedVersionToken = pharmSub.Request.LatestRevisionNumber
+            })).StatusCode);
+
+            // Scenario K: Unauthorized role escalation to QM endpoints
+            Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.GetAsync("/api/v1/dashboard/v2/overview")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.GetAsync("/api/v1/unit-representatives")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await artsRep.PostAsJsonAsync("/api/v1/unit-representatives/assign", new AssignUnitRepresentativeRequest
+            {
+                UserId = Guid.NewGuid(),
+                OrganizationalUnitId = unitByCode["FAC_PHARMACY"]
+            })).StatusCode);
+        }
+
+        [Fact]
+        public async Task Scenario_F_G_H_I_K_RepresentativeLifecycle_MultiAssignment_Replacement_Revocation_And_History()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            // Create two active candidate users without assignments
+            var (user1Id, user1Username) = await CreateCandidateUserAsync();
+            var (user2Id, user2Username) = await CreateCandidateUserAsync();
+
+            // QM assigns user1 to FAC_ARTS
+            var assign1Resp = await qmClient.PostAsJsonAsync("/api/v1/unit-representatives/assign", new AssignUnitRepresentativeRequest
+            {
+                UserId = user1Id,
+                OrganizationalUnitId = unitByCode["FAC_ARTS"]
+            });
+            Assert.Equal(HttpStatusCode.Created, assign1Resp.StatusCode);
+            var assign1 = await assign1Resp.Content.ReadFromJsonAsync<UnitRepresentativeAssignmentDto>();
+
+            var user1Client = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(user1Client, user1Username);
+
+            // Duplicate active assignment must be rejected (409 Conflict)
+            var dupResp = await qmClient.PostAsJsonAsync("/api/v1/unit-representatives/assign", new AssignUnitRepresentativeRequest
+            {
+                UserId = user1Id,
+                OrganizationalUnitId = unitByCode["FAC_ARTS"]
+            });
+            Assert.Equal(HttpStatusCode.Conflict, dupResp.StatusCode);
+
+            // Scenario I: Non-operational unit (Presidency) assignment must be rejected (400)
+            var presidencyId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+            Assert.Equal(HttpStatusCode.BadRequest, (await qmClient.PostAsJsonAsync("/api/v1/unit-representatives/assign", new AssignUnitRepresentativeRequest
+            {
+                UserId = user1Id,
+                OrganizationalUnitId = presidencyId
+            })).StatusCode);
+
+            // Scenario F: Explicitly assign user1 to FAC_SCIENCE as well -> accesses both FAC_ARTS & FAC_SCIENCE, NOT FAC_IT
+            var assignSciResp = await qmClient.PostAsJsonAsync("/api/v1/unit-representatives/assign", new AssignUnitRepresentativeRequest
+            {
+                UserId = user1Id,
+                OrganizationalUnitId = unitByCode["FAC_SCIENCE"]
+            });
+            Assert.Equal(HttpStatusCode.Created, assignSciResp.StatusCode);
+            var assignSci = await assignSciResp.Content.ReadFromJsonAsync<UnitRepresentativeAssignmentDto>();
+
+            Assert.Equal(HttpStatusCode.OK, (await user1Client.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await user1Client.GetAsync("/api/v1/checklist/entities/FAC_SCIENCE/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await user1Client.GetAsync("/api/v1/checklist/entities/FAC_IT/guide")).StatusCode);
+
+            // Scenario G: Revoke user1's FAC_SCIENCE assignment -> immediate loss of access even with existing JWT, history preserved
+            var revokeSciResp = await qmClient.PostAsJsonAsync("/api/v1/unit-representatives/revoke", new RevokeUnitRepresentativeRequest
+            {
+                AssignmentId = assignSci!.Id
+            });
+            Assert.Equal(HttpStatusCode.OK, revokeSciResp.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await user1Client.GetAsync("/api/v1/checklist/entities/FAC_SCIENCE/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await user1Client.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
+
+            // Scenario H: QM replaces user1 with user2 on FAC_ARTS -> user1 immediately loses access, user2 gains access, history preserved
+            var replaceResp = await qmClient.PostAsJsonAsync("/api/v1/unit-representatives/replace", new AssignUnitRepresentativeRequest
+            {
+                UserId = user2Id,
+                OrganizationalUnitId = unitByCode["FAC_ARTS"]
+            });
+            Assert.Equal(HttpStatusCode.OK, replaceResp.StatusCode);
+
+            var user2Client = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(user2Client, user2Username);
+
+            Assert.Equal(HttpStatusCode.Forbidden, (await user1Client.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await user2Client.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await user2Client.GetAsync("/api/v1/checklist/entities/FAC_PHARMACY/guide")).StatusCode);
+
+            var history = await qmClient.GetFromJsonAsync<List<UnitRepresentativeAssignmentDto>>($"/api/v1/unit-representatives/history?unitId={unitByCode["FAC_ARTS"]}");
+            Assert.NotNull(history);
+            Assert.Contains(history!, h => h.Id == assign1!.Id && !h.IsActive && h.RevokedAtUtc != null);
+            Assert.Contains(history!, h => h.UserId == user2Id && h.IsActive && h.RevokedAtUtc == null);
+        }
+
+        [Fact]
+        public async Task Scenario_L_HealthCenterRep_RemainsExclusivelyScopedToHealthCenter()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            var (_, _, hcRep) = await CreateAndAuthenticateRepAsync(unitByCode["HEALTH_CENTER"], CallerAccessContext.HealthCenterRepRole);
+            Assert.Equal(HttpStatusCode.OK, (await hcRep.GetAsync("/api/v1/checklist/entities/HEALTH_CENTER/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await hcRep.GetAsync("/api/v1/checklist/entities/LIBRARY/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await hcRep.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await hcRep.GetAsync($"/api/v1/submissions?unitId={unitByCode["LIBRARY"]}")).StatusCode);
+        }
+    }
+}
