@@ -45,13 +45,15 @@
 ### AI Service (`ai-service`)
 - `ZU_AI_SERVICE_TOKEN`: **Mandatory** shared service-to-service header token (`X-ZU-AI-Service-Token`).
 - `ZU_DB_PATH`: SQLite checkpoint/advisory store path.
-- `ZU_OLLAMA_HOST`: Local Ollama endpoint (defaults to degraded mode if unreachable).
+- `ZU_OLLAMA_HOST`: Local loopback Ollama endpoint (defaults to degraded mode if unreachable).
+- `ZU_LOCAL_MODEL` / `ZU_FALLBACK_MODEL`: Local quantized Ollama model tags (verified in `V2-07` with `qwen3:4b-instruct` primary and `qwen2.5:0.5b` fallback).
+- `ZU_ENABLE_CLOUD_API`: Must remain `false`.
 
 ---
 
 ## 4. Synthetic Test Identities (Development/Test Only)
 
-`SyntheticV2TestUsers.Definitions` defines **15 synthetic identities** (`syn.qm.01` through `syn.rep.diw.15`, `@synthetic.test.zu.edu.jo`). `SeedIntoIsolatedEnvironmentAsync` enforces a hard guard (`SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION`) that throws `InvalidOperationException` when `IHostEnvironment.IsProduction()` is true.
+`SyntheticV2TestUsers.Definitions` defines **30 synthetic identities** (`9901`–`9930`, `@synthetic.test.zu.edu.jo`) covering `16` colleges and `7` administrative/service entities (`23` operational entities). `SeedIntoIsolatedEnvironmentAsync` enforces a hard guard (`SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION`) that throws `InvalidOperationException` when `IHostEnvironment.IsProduction()` is true.
 
 ---
 
