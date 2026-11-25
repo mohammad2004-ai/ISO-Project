@@ -95,6 +95,23 @@ namespace ZU.IsoSystem.Api.Services.Security
                 throw new InvalidOperationException($"Expected exactly {RequiredCount} synthetic users, found {Definitions.Count}.");
             }
 
+            return await SeedDefinitionsAsync(db, environment, Definitions, passwordHash, cancellationToken);
+        }
+
+        internal static async Task<int> SeedDefinitionsAsync(
+            IsoDbContext db,
+            IHostEnvironment environment,
+            IReadOnlyList<SyntheticUserDescriptor> definitions,
+            string passwordHash,
+            CancellationToken cancellationToken = default)
+        {
+            if (environment == null) throw new ArgumentNullException(nameof(environment));
+            if (environment.IsProduction())
+            {
+                throw new InvalidOperationException(
+                    "SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION: Synthetic test identities must never be seeded into a Production environment.");
+            }
+
             var unitsByCode = (await db.OrganizationalUnits.AsNoTracking().ToListAsync(cancellationToken))
                 .ToDictionary(u => u.Code, StringComparer.OrdinalIgnoreCase);
 
@@ -109,11 +126,17 @@ namespace ZU.IsoSystem.Api.Services.Security
                 .ToHashSet();
 
             var inserted = 0;
-            foreach (var def in Definitions)
+            var assignmentsInserted = 0;
+            foreach (var def in definitions)
             {
                 Guid? unitId = null;
-                if (!string.IsNullOrWhiteSpace(def.UnitCode) && unitsByCode.TryGetValue(def.UnitCode, out var unit))
+                if (!string.IsNullOrWhiteSpace(def.UnitCode))
                 {
+                    if (!unitsByCode.TryGetValue(def.UnitCode.Trim(), out var unit))
+                    {
+                        throw new InvalidOperationException(
+                            $"SYNTHETIC_SEED_INVALID_UNIT: Organizational unit '{def.UnitCode}' referenced by synthetic user '{def.Username}' ({def.EmployeeNumber}) does not exist.");
+                    }
                     unitId = unit.Id;
                 }
 
@@ -145,10 +168,12 @@ namespace ZU.IsoSystem.Api.Services.Security
                         OrganizationalUnitId = unitId,
                         AssignedAtUtc = DateTime.UtcNow
                     });
+                    existingAssignments.Add(assignmentKey);
+                    assignmentsInserted++;
                 }
             }
 
-            if (inserted > 0)
+            if (inserted > 0 || assignmentsInserted > 0)
             {
                 await db.SaveChangesAsync(cancellationToken);
             }

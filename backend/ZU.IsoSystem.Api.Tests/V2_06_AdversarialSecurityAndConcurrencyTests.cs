@@ -48,6 +48,34 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Contains("SYNTHETIC_USERS_FORBIDDEN_IN_PRODUCTION", ex.Message);
         }
 
+        private static void AssertNoDiagnosticLeakage(HttpResponseMessage response, string body)
+        {
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            Assert.NotEqual("text/html", mediaType);
+
+            var forbiddenMarkers = new[]
+            {
+                "System.NullReferenceException",
+                "System.InvalidOperationException",
+                "Microsoft.EntityFrameworkCore",
+                "Npgsql",
+                "SqliteException",
+                "StackTrace",
+                "   at ZU.",
+                "   at Microsoft.",
+                "C:\\Users\\",
+                "/Users/",
+                "ConnectionString",
+                "Host=",
+                "Password="
+            };
+
+            foreach (var marker in forbiddenMarkers)
+            {
+                Assert.DoesNotContain(marker, body, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
         [Fact]
         public async Task AdversarialPayloads_Xss_SqlInjection_PathTraversal_FailSafely_Without500OrLeakage()
         {
@@ -66,7 +94,11 @@ namespace ZU.IsoSystem.Api.Tests
             {
                 var searchResp = await qmClient.GetAsync($"/api/v1/dashboard/v2/search?q={Uri.EscapeDataString(payload)}");
                 Assert.Equal(HttpStatusCode.OK, searchResp.StatusCode);
-                var result = await searchResp.Content.ReadFromJsonAsync<V2GlobalSearchResponseDto>();
+                var searchBody = await searchResp.Content.ReadAsStringAsync();
+                AssertNoDiagnosticLeakage(searchResp, searchBody);
+                var result = System.Text.Json.JsonSerializer.Deserialize<V2GlobalSearchResponseDto>(
+                    searchBody,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
                 Assert.NotNull(result);
                 Assert.Equal(0, result!.TotalCount);
 
@@ -77,11 +109,13 @@ namespace ZU.IsoSystem.Api.Tests
                     guideResp.StatusCode == HttpStatusCode.NotFound ||
                     guideResp.StatusCode == HttpStatusCode.Forbidden,
                     $"Unexpected status {guideResp.StatusCode} for payload {payload}");
+                var guideBody = await guideResp.Content.ReadAsStringAsync();
+                AssertNoDiagnosticLeakage(guideResp, guideBody);
             }
         }
 
         [Fact]
-        public async Task ConcurrentMultiEntityReads_And_QmOverviewQueries_MaintainStrictIsolation_AndSubSecondLatency()
+        public async Task ConcurrentMultiEntityReads_And_QmOverviewQueries_MaintainStrictIsolation_WithinBoundedTime()
         {
             var qmClient = _factory.CreateClient();
             await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
@@ -148,7 +182,33 @@ namespace ZU.IsoSystem.Api.Tests
             await Task.WhenAll(tasks);
             sw.Stop();
 
+            // Bounded overall burst safeguard (35 simultaneous requests across QM & 3 reps); individual endpoint latency is measured separately.
             Assert.True(sw.ElapsedMilliseconds < 15000, $"Concurrent burst took {sw.ElapsedMilliseconds}ms");
+        }
+
+        [Fact]
+        public async Task IndividualEndpointLatency_OverviewAndSearch_MeetSubSecondTarget_Across10MeasuredSamples()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+
+            // Warm-up call
+            Assert.Equal(HttpStatusCode.OK, (await qmClient.GetAsync("/api/v1/dashboard/v2/overview")).StatusCode);
+
+            for (int i = 0; i < 10; i++)
+            {
+                var ovSw = Stopwatch.StartNew();
+                var ovResp = await qmClient.GetAsync("/api/v1/dashboard/v2/overview");
+                ovSw.Stop();
+                Assert.Equal(HttpStatusCode.OK, ovResp.StatusCode);
+                Assert.True(ovSw.ElapsedMilliseconds < 1000, $"Sample {i} v2/overview took {ovSw.ElapsedMilliseconds}ms (>= 1000ms)");
+
+                var srSw = Stopwatch.StartNew();
+                var srResp = await qmClient.GetAsync("/api/v1/dashboard/v2/search?q=FAC");
+                srSw.Stop();
+                Assert.Equal(HttpStatusCode.OK, srResp.StatusCode);
+                Assert.True(srSw.ElapsedMilliseconds < 1000, $"Sample {i} v2/search took {srSw.ElapsedMilliseconds}ms (>= 1000ms)");
+            }
         }
     }
 }
