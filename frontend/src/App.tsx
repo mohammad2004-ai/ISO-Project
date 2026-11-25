@@ -567,10 +567,10 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen bg-zu-canvas flex flex-col ${isRtl ? 'font-arabic' : 'font-sans'}`}>
+    <div className={`min-h-screen bg-zu-canvas flex flex-col overflow-x-hidden ${isRtl ? 'font-arabic' : 'font-sans'}`}>
       {/* 1. Header with Dev Quality Manager Identity and Live DB Pill */}
-      <header className="bg-white border-b border-zu-border px-6 py-3.5 shadow-sm sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+      <header className="bg-white border-b border-zu-border px-4 sm:px-6 py-3.5 shadow-sm sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-zu-primary flex items-center justify-center text-white font-bold text-lg shadow-sm">
               ZU
@@ -585,7 +585,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
             {/* Live Database Status Indicator */}
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border bg-white shadow-xs">
               <Database className="w-3.5 h-3.5 text-zu-text-muted" />
