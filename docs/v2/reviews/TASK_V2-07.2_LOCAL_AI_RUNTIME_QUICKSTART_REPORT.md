@@ -7,7 +7,7 @@
 
 ## Final Acceptance Verdict
 
-**`ACCEPTED — LOCAL AI RUNTIME QUICKSTART REPRODUCIBILITY CLOSED`**
+**`ACCEPTED — V2-07 LOCAL RUNTIME DOCUMENTATION FULLY CLOSED`**
 
 ---
 
@@ -40,3 +40,13 @@
 - Zero Python, `.NET`, frontend, E2E, or production `appsettings` files were modified.
 - `ZU_FALLBACK_MODEL` and `FALLBACK_MODEL_NAME` remain absent across `ai-service/`, `backend/`, `frontend/`, and `e2e/`.
 - No secrets, tokens, private paths, or database/model artifacts were committed.
+
+---
+
+## 4. Independent Review Corrections — V2-07.2.1
+
+1. **Correction A (`--check-config` vs. `/ready` Semantics):** Clarified in `ai-service/README.md` (Stage 5 & Stage 7 comparison table) that `python -m src.api --check-config` validates startup configuration invariants only without starting the HTTP listener, without checking live SQLite database connectivity, and without running model inference. Live SQLite DB readiness is checked by authenticated `GET /ready`, and strict model readiness by `GET /ready?require_inference=true`.
+2. **Correction B (Process-Scoped PowerShell Environments Across Windows):** Updated Stages 3–8 in `ai-service/README.md` to explicitly distinguish **Window A** (Python AI service) from **Window B** (readiness probes and `.NET` / Vite / Playwright orchestration), warning that PowerShell `$env:` variables do not transfer across separate terminal windows and separating Python `ZU_*` settings from `.NET` `AiServiceSettings__*` and Playwright/Vite environment variables.
+3. **Correction C (`ZU_DB_PATH` Default Construction):** Corrected the `ai-service/README.md` configuration table from `./data/zu_audit.db` to `<ai-service-root>/data/zu_audit.db` (`_DEFAULT_ROOT / "data" / "zu_audit.db"` resolved to an absolute path in `config/settings.py`), preserving the note that this SQLite store is local AI-service/checkpoint storage and does not replace core JSON operational storage.
+4. **Files Updated:** `ai-service/README.md` and `docs/v2/reviews/TASK_V2-07.2_LOCAL_AI_RUNTIME_QUICKSTART_REPORT.md`. (`ai-service/.env.example` and `docs/v2/V2_RELEASE_HANDOVER_PACKAGE.md` required no edits.)
+5. **Validation & Limitations:** Verified against `ai-service/config/settings.py` and `ai-service/src/api/server.py`, and confirmed clean diff (`STATUS=0` post-commit) with zero source or test code changes; full Python/.NET/frontend/Playwright suites were not rerun in this documentation-only pass.
