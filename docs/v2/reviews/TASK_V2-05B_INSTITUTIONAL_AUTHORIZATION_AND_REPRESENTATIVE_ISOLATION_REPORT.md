@@ -119,7 +119,7 @@ Implemented via `IUnitRepresentativeService` / `UnitRepresentativeService` and `
 | 14 | `FAC_TECH_ENG` | College | `9921` | `200 OK` | `403 Forbidden` | `200 OK` |
 | 15 | `FAC_GRADUATE_STUDIES` | College | `9922` | `200 OK` | `403 Forbidden` | `200 OK` |
 | 16 | `FAC_TECHNICAL_COLLEGE` | College | `9923` | `200 OK` | `403 Forbidden` | `200 OK` |
-| 17 | `HEALTH_CENTER` | AdminService | `9907` / `samer.khaled` | `200 OK` | `403 Forbidden` | `200 OK` |
+| 17 | `HEALTH_CENTER` | AdminService | `9907` (`syn.rep.hc.07`; separate V1 baseline `48920` `samer.khaled`) | `200 OK` | `403 Forbidden` | `200 OK` |
 | 18 | `LIBRARY` | AdminService | `9924` | `200 OK` | `403 Forbidden` | `200 OK` |
 | 19 | `COMPUTER_CENTER` | AdminService | `9925` | `200 OK` | `403 Forbidden` | `200 OK` |
 | 20 | `ADMISSIONS_REGISTRATION` | AdminService | `9926` | `200 OK` | `403 Forbidden` | `200 OK` |
