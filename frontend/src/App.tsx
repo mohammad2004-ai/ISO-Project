@@ -852,6 +852,9 @@ export default function App() {
             <HealthCenterRequirementsGuide
               isRtl={isRtl}
               onNavigateToSubmissions={() => navigateHcTab('submissions')}
+              unitCode={currentUser?.assignedUnitCode || undefined}
+              unitNameAr={currentUser?.assignedUnitNameAr}
+              unitNameEn={currentUser?.assignedUnitNameEn}
             />
           ) : (
             <HealthCenterSubmissionsWorkspace currentUser={currentUser} isRtl={isRtl} />
