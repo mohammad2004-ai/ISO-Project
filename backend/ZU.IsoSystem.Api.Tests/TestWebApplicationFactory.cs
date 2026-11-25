@@ -191,7 +191,7 @@ namespace ZU.IsoSystem.Api.Tests
             if (presidencyUnit != null)
             {
                 var existingCodes = db.OrganizationalUnits.Select(u => u.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidencyUnit.Id, DateTime.UtcNow))
+                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateAllMissingV2Units(presidencyUnit.Id, DateTime.UtcNow))
                 {
                     if (!existingCodes.Contains(v2Unit.Code))
                     {

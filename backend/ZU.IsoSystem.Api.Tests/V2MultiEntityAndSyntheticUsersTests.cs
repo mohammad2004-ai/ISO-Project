@@ -30,14 +30,30 @@ namespace ZU.IsoSystem.Api.Tests
         }
 
         [Fact]
-        public async Task SyntheticV2TestUsers_HasExactly15Identities_BlocksProduction_AndSeedsIsolatedDev()
+        public async Task SyntheticV2TestUsers_HasExactly30Identities_BlocksProduction_AndSeedsIsolatedDev()
         {
-            Assert.Equal(15, SyntheticV2TestUsers.Definitions.Count);
+            Assert.Equal(30, SyntheticV2TestUsers.Definitions.Count);
+            Assert.Equal(30, SyntheticV2TestUsers.Definitions.Select(u => u.UserId).Distinct().Count());
+            Assert.Equal(30, SyntheticV2TestUsers.Definitions.Select(u => u.EmployeeNumber).Distinct().Count());
             Assert.All(SyntheticV2TestUsers.Definitions, u =>
             {
                 Assert.StartsWith("syn.", u.Username, StringComparison.Ordinal);
                 Assert.EndsWith("@synthetic.test.zu.edu.jo", u.Email, StringComparison.Ordinal);
             });
+
+            var expectedCollegeCodes = new[]
+            {
+                "FAC_SHARIA", "FAC_ARTS", "FAC_ECON_ADMIN", "FAC_EDU",
+                "FAC_LAW", "FAC_ARTS_DESIGN", "FAC_MEDIA", "FAC_DENTISTRY",
+                "FAC_PHARMACY", "FAC_NURSING", "FAC_ALLIED_MEDICAL", "FAC_SCIENCE",
+                "FAC_IT", "FAC_TECH_ENG", "FAC_GRADUATE_STUDIES", "FAC_TECHNICAL_COLLEGE"
+            };
+            foreach (var colCode in expectedCollegeCodes)
+            {
+                Assert.Contains(SyntheticV2TestUsers.Definitions, d =>
+                    d.RoleName == CallerAccessContext.UnitRepRole &&
+                    string.Equals(d.UnitCode, colCode, StringComparison.Ordinal));
+            }
 
             using var dbProd = new InMemoryIsoDbContext();
             var prodEnv = new FakeHostEnvironment { EnvironmentName = Environments.Production };
@@ -50,9 +66,9 @@ namespace ZU.IsoSystem.Api.Tests
             var devEnv = new FakeHostEnvironment { EnvironmentName = Environments.Development };
             var insertedFirst = await SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(dbDev, devEnv, "hash");
             var insertedSecond = await SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(dbDev, devEnv, "hash");
-            Assert.Equal(15, insertedFirst);
+            Assert.Equal(30, insertedFirst);
             Assert.Equal(0, insertedSecond);
-            Assert.Equal(15, await dbDev.Users.CountAsync());
+            Assert.Equal(30, await dbDev.Users.CountAsync());
         }
 
         [Fact]

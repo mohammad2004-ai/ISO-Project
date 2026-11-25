@@ -441,7 +441,7 @@ using (var startupScope = app.Services.CreateScope())
                 var existingCodes = (await startupDb.OrganizationalUnits.Select(u => u.Code).ToListAsync())
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var addedV2Units = false;
-                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateMissingV2AdministrativeUnits(presidency.Id, DateTime.UtcNow))
+                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateAllMissingV2Units(presidency.Id, DateTime.UtcNow))
                 {
                     if (!existingCodes.Contains(v2Unit.Code))
                     {
@@ -452,6 +452,20 @@ using (var startupScope = app.Services.CreateScope())
                 if (addedV2Units)
                 {
                     await startupDb.SaveChangesAsync();
+                }
+
+                if (app.Environment.IsDevelopment())
+                {
+                    var devSeedHash = (await startupDb.Users.AsNoTracking()
+                        .Where(u => !string.IsNullOrEmpty(u.PasswordHash))
+                        .Select(u => u.PasswordHash)
+                        .FirstOrDefaultAsync())
+                        ?? "AQAAAAIAAYagAAAAEHPtTWAT/kTWwaf37ZYNVPjYOQj+pdqq0789LTTJSBDwQbrMymaNZpd13mO/LGI+Ew==";
+
+                    await ZU.IsoSystem.Api.Services.Security.SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(
+                        startupDb,
+                        app.Environment,
+                        devSeedHash);
                 }
             }
         }

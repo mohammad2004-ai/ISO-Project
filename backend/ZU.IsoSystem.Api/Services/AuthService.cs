@@ -260,6 +260,23 @@ namespace ZU.IsoSystem.Api.Services
             var token = tokenHandler.CreateToken(tokenDescriptor);
             var tokenString = tokenHandler.WriteToken(token);
 
+            string? assignedUnitCode = null;
+            string? assignedUnitNameEn = null;
+            if (assignedUnitId.HasValue)
+            {
+                var unitMeta = _db.OrganizationalUnits
+                    .AsNoTracking()
+                    .Where(u => u.Id == assignedUnitId.Value)
+                    .Select(u => new { u.Code, u.NameAr, u.NameEn })
+                    .FirstOrDefault();
+                if (unitMeta != null)
+                {
+                    assignedUnitCode = unitMeta.Code;
+                    assignedUnitNameAr ??= unitMeta.NameAr;
+                    assignedUnitNameEn = unitMeta.NameEn;
+                }
+            }
+
             return new AuthTokenResponseDto
             {
                 AccessToken = tokenString,
@@ -275,7 +292,9 @@ namespace ZU.IsoSystem.Api.Services
                     Email = user.Email,
                     Roles = roles,
                     AssignedUnitId = assignedUnitId,
-                    AssignedUnitNameAr = assignedUnitNameAr
+                    AssignedUnitCode = assignedUnitCode,
+                    AssignedUnitNameAr = assignedUnitNameAr,
+                    AssignedUnitNameEn = assignedUnitNameEn
                 }
             };
         }

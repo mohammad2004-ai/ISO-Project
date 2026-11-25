@@ -110,12 +110,13 @@ namespace ZU.IsoSystem.Api.Services.Security
             var activeQualityOfficerUnitIds = new HashSet<Guid>();
             Guid? primaryUnitId = null;
 
-            // V1 operating model: Quality Officer and Lead Auditor are excluded from operational unit scoping.
-            // Only delegated unit roles (ROLE_HEALTH_CENTER_REP for HEALTH_CENTER) populate operational unit scope.
+            // Operational unit scoping for delegated unit representatives (ROLE_HEALTH_CENTER_REP & ROLE_UNIT_REPRESENTATIVE).
+            // Quality Officer and Lead Auditor remain excluded from implicit operational unit scoping.
             foreach (var assignment in activeAssignments
                 .Where(a => a.OrganizationalUnitId.HasValue
                     && activeRoles.Contains(a.RoleName)
-                    && string.Equals(a.RoleName, CallerAccessContext.HealthCenterRepRole, StringComparison.OrdinalIgnoreCase))
+                    && (string.Equals(a.RoleName, CallerAccessContext.HealthCenterRepRole, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(a.RoleName, CallerAccessContext.UnitRepRole, StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(a => a.AssignedAtUtc))
             {
                 activeUnitIds.Add(assignment.OrganizationalUnitId!.Value);
@@ -139,7 +140,7 @@ namespace ZU.IsoSystem.Api.Services.Security
             CancellationToken cancellationToken = default)
         {
             var caller = await GetCallerContextAsync(callerUserId, cancellationToken);
-            if (!caller.IsActiveUser || !caller.HasAnyOperationalRole)
+            if (!caller.IsActiveUser || (!caller.HasAnyOperationalRole && !caller.IsUnitRepresentative))
             {
                 return new AuditReadAuthorizationResult
                 {
@@ -182,7 +183,7 @@ namespace ZU.IsoSystem.Api.Services.Security
             CallerAccessContext caller,
             CancellationToken cancellationToken = default)
         {
-            if (!caller.IsActiveUser || !caller.HasAnyOperationalRole)
+            if (!caller.IsActiveUser || (!caller.HasAnyOperationalRole && !caller.IsUnitRepresentative))
             {
                 return new HashSet<Guid>();
             }
@@ -224,7 +225,7 @@ namespace ZU.IsoSystem.Api.Services.Security
             CancellationToken cancellationToken = default)
         {
             var caller = await GetCallerContextAsync(callerUserId, cancellationToken);
-            if (!caller.IsActiveUser || !caller.HasAnyOperationalRole)
+            if (!caller.IsActiveUser || (!caller.HasAnyOperationalRole && !caller.IsUnitRepresentative))
             {
                 return (false, false, caller);
             }

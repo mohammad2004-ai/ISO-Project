@@ -127,7 +127,9 @@ namespace ZU.IsoSystem.Api.Controllers
                 return Unauthorized();
             }
 
-            if (!V2EntityExperienceRegistry.IsSupportedEntityCode(unitCode))
+            var normalizedUnitCode = unitCode.Trim().ToUpperInvariant();
+            var profileCode = ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(normalizedUnitCode);
+            if (profileCode == null)
             {
                 return BadRequest(new ErrorResponseDto
                 {
@@ -136,7 +138,6 @@ namespace ZU.IsoSystem.Api.Controllers
                 });
             }
 
-            var normalizedUnitCode = unitCode.Trim().ToUpperInvariant();
             var caller = await _authz.GetCallerContextAsync(callerUserId);
             if (!caller.IsActiveUser)
             {
@@ -146,7 +147,10 @@ namespace ZU.IsoSystem.Api.Controllers
             if (!caller.IsQualityManager)
             {
                 var allowedUnitCodes = await _authz.GetAllowedUnitCodesAsync(caller);
-                if (!allowedUnitCodes.Contains(normalizedUnitCode))
+                var hasDirectUnitAccess = allowedUnitCodes.Contains(normalizedUnitCode);
+                var hasCollegeProfileAccess = string.Equals(normalizedUnitCode, "COLLEGES", StringComparison.OrdinalIgnoreCase) &&
+                    allowedUnitCodes.Any(c => ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(c) == "COLLEGES");
+                if (!hasDirectUnitAccess && !hasCollegeProfileAccess)
                 {
                     return Forbid();
                 }
@@ -154,7 +158,7 @@ namespace ZU.IsoSystem.Api.Controllers
 
             try
             {
-                return Ok(await _service.GetActiveCatalogAsync(normalizedUnitCode));
+                return Ok(await _service.GetActiveCatalogAsync(profileCode));
             }
             catch (Exception ex) { return HandleMutationException(ex); }
         }
