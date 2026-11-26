@@ -1,27 +1,34 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import type { OrganizationalUnit, V2CrossEntityFindingDto } from '../../types/api';
+import type { DomainLoadState } from '../registry/entityWorkspaceTypes';
+import { DomainStatusBanner } from './DomainStatusBanner';
 
 interface EntityFindingsComponentsProps {
   unit: OrganizationalUnit;
   unitFindings: V2CrossEntityFindingDto[];
+  findingsState: DomainLoadState<V2CrossEntityFindingDto[]>;
   isRtl: boolean;
   isQualityManager: boolean;
+  onRetry?: () => void;
 }
 
 export const EntityFindingsComponents: React.FC<EntityFindingsComponentsProps> = ({
   unit,
   unitFindings,
+  findingsState,
   isRtl,
-  isQualityManager
+  isQualityManager,
+  onRetry
 }) => {
   if (!isQualityManager) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-6 text-xs text-slate-600">
-        {isRtl
-          ? 'تُدار الملاحظات الرسمية وإجراءات التحقق والإغلاق من خلال مدير الجودة وفق صلاحيات الحوكمة المعتمدة.'
-          : 'Official audit findings, CAP verification, and closure decisions are governed by the Quality Manager.'}
-      </div>
+      <DomainStatusBanner
+        status="unsupported"
+        isRtl={isRtl}
+        unsupportedTextAr="تُدار الملاحظات الرسمية وإجراءات التحقق والإغلاق من خلال مدير الجودة وفق صلاحيات الحوكمة المعتمدة."
+        unsupportedTextEn="Official audit findings, CAP verification, and closure decisions are governed by the Quality Manager."
+      />
     );
   }
 
@@ -31,14 +38,20 @@ export const EntityFindingsComponents: React.FC<EntityFindingsComponentsProps> =
         <h3 className="text-sm font-bold text-slate-900">
           {isRtl ? `الملاحظات والإجراءات التصحيحية — ${unit.nameAr}` : `Findings & Corrective Actions — ${unit.nameEn || unit.nameAr}`}
         </h3>
-        <span className="text-xs font-mono text-slate-500">{unitFindings.length}</span>
+        <span className="text-xs font-mono text-slate-500">
+          {findingsState.status === 'success' ? unitFindings.length : '—'}
+        </span>
       </div>
 
-      {unitFindings.length === 0 ? (
-        <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500 flex flex-col items-center gap-1.5">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-          <span>{isRtl ? 'لا توجد ملاحظات مسجلة لهذه الجهة.' : 'No findings recorded for this entity.'}</span>
-        </div>
+      {findingsState.status !== 'success' ? (
+        <DomainStatusBanner status={findingsState.status} isRtl={isRtl} onRetry={onRetry} />
+      ) : unitFindings.length === 0 ? (
+        <DomainStatusBanner
+          status="success"
+          isRtl={isRtl}
+          emptyTextAr="لا توجد ملاحظات مسجلة لهذه الجهة."
+          emptyTextEn="No findings recorded for this entity."
+        />
       ) : (
         <div className="space-y-2.5">
           {unitFindings.map((f) => (

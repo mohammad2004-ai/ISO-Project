@@ -1,31 +1,38 @@
 import React from 'react';
 import { BarChart3 } from 'lucide-react';
 import type { AuditItem, OrganizationalUnit, V2CrossEntityReportItemDto } from '../../types/api';
+import type { DomainLoadState } from '../registry/entityWorkspaceTypes';
+import { DomainStatusBanner } from './DomainStatusBanner';
 
 interface EntityReportComponentsProps {
   unit: OrganizationalUnit;
   unitReports: V2CrossEntityReportItemDto[];
+  reportsState: DomainLoadState<V2CrossEntityReportItemDto[]>;
   unitAudits: AuditItem[];
   isRtl: boolean;
   isQualityManager: boolean;
+  onRetry?: () => void;
   onOpenReport?: (audit: AuditItem) => void;
 }
 
 export const EntityReportComponents: React.FC<EntityReportComponentsProps> = ({
   unit,
   unitReports,
+  reportsState,
   unitAudits,
   isRtl,
   isQualityManager,
+  onRetry,
   onOpenReport
 }) => {
   if (!isQualityManager) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-6 text-xs text-slate-600">
-        {isRtl
-          ? 'تُصدر وتُعتمد تقارير التدقيق الرسمية ذات الأقسام العشرة عبر مدير الجودة.'
-          : 'Official 10-section audit reports are issued and finalized by the Quality Manager.'}
-      </div>
+      <DomainStatusBanner
+        status="unsupported"
+        isRtl={isRtl}
+        unsupportedTextAr="تُصدر وتُعتمد تقارير التدقيق الرسمية ذات الأقسام العشرة عبر مدير الجودة."
+        unsupportedTextEn="Official 10-section audit reports are issued and finalized by the Quality Manager."
+      />
     );
   }
 
@@ -36,13 +43,15 @@ export const EntityReportComponents: React.FC<EntityReportComponentsProps> = ({
           <BarChart3 className="w-4 h-4 text-zu-primary" />
           <span>{isRtl ? `التقارير الرسمية — ${unit.nameAr}` : `Official Reports — ${unit.nameEn || unit.nameAr}`}</span>
         </h3>
-        <span className="text-xs font-mono text-slate-500">{unitReports.length}</span>
+        <span className="text-xs font-mono text-slate-500">
+          {reportsState.status === 'success' ? unitReports.length : '—'}
+        </span>
       </div>
 
-      {unitReports.length === 0 ? (
-        <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500">
-          {isRtl ? 'لا توجد تقارير تدقيق رسمية لهذه الجهة بعد.' : 'No official audit reports generated for this unit yet.'}
-        </div>
+      {reportsState.status !== 'success' ? (
+        <DomainStatusBanner status={reportsState.status} isRtl={isRtl} onRetry={onRetry} />
+      ) : unitReports.length === 0 ? (
+        <DomainStatusBanner status="success" isRtl={isRtl} />
       ) : (
         <div className="divide-y divide-slate-100">
           {unitReports.map((r) => {

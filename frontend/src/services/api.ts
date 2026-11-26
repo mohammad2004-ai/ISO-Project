@@ -1156,22 +1156,24 @@ export async function deleteOfficialReportRecommendation(auditId: string, recomm
 
 // --- Phase 2B: Health Center Submission & Quality Manager Review Workflow ---
 
-export async function fetchSubmissionSummary(): Promise<DashboardSubmissionSummary> {
-  const res = await authFetch(`${API_BASE}/submissions/summary`);
-  if (!res.ok) await throwApiError(res, 'Failed to fetch Health Center submissions summary');
+export async function fetchSubmissionSummary(unitId?: string): Promise<DashboardSubmissionSummary> {
+  const qs = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await authFetch(`${API_BASE}/submissions/summary${qs}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch unit submissions summary');
   return res.json();
 }
 
 export async function getEligibleSubmissionAudits(): Promise<SubmissionRequestEligibleAuditDto[]> {
   const res = await authFetch(`${API_BASE}/submissions/eligible-audits`);
-  if (!res.ok) await throwApiError(res, 'Failed to fetch eligible Health Center audits');
+  if (!res.ok) await throwApiError(res, 'Failed to fetch eligible unit audits');
   return res.json();
 }
 
-export async function listSubmissions(params?: { auditId?: string; status?: string }): Promise<SubmissionRequestSummaryDto[]> {
+export async function listSubmissions(params?: { auditId?: string; status?: string; unitId?: string }): Promise<SubmissionRequestSummaryDto[]> {
   const qs = new URLSearchParams();
   if (params?.auditId) qs.set('auditId', params.auditId);
   if (params?.status) qs.set('status', params.status);
+  if (params?.unitId) qs.set('unitId', params.unitId);
   const query = qs.toString();
   const res = await authFetch(`${API_BASE}/submissions${query ? `?${query}` : ''}`);
   if (!res.ok) await throwApiError(res, 'Failed to load submissions');

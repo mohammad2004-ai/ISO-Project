@@ -74,17 +74,31 @@ export type WorkspaceResolutionResult =
       reason: 'UNKNOWN_UNIT_CODE' | 'STRUCTURAL_ONLY_UNIT' | 'MISSING_UNIT_RECORD';
     };
 
+export type DomainLoadStatus = 'idle' | 'loading' | 'success' | 'forbidden' | 'error' | 'unsupported';
+
+export interface DomainLoadState<T> {
+  status: DomainLoadStatus;
+  data: T;
+  errorMessage?: string | null;
+}
+
 export interface EntityWorkspaceDataState {
   catalog: InstitutionalChecklistCatalogDto | null;
   catalogLoading: boolean;
   catalogError: string | null;
+  catalogState: DomainLoadState<InstitutionalChecklistCatalogDto | null>;
   unitAudits: AuditItem[];
   unitPolicies: PolicyDto[];
+  policiesState: DomainLoadState<PolicyDto[]>;
   policiesUnavailableForRole: boolean;
   unitSubmissions: SubmissionRequestSummaryDto[];
+  submissionsState: DomainLoadState<SubmissionRequestSummaryDto[]>;
   unitFindings: V2CrossEntityFindingDto[];
+  findingsState: DomainLoadState<V2CrossEntityFindingDto[]>;
   unitEvidence: V2CrossEntityEvidenceOverviewDto | null;
+  evidenceState: DomainLoadState<V2CrossEntityEvidenceOverviewDto | null>;
   unitReports: V2CrossEntityReportItemDto[];
+  reportsState: DomainLoadState<V2CrossEntityReportItemDto[]>;
   opsDataLoading: boolean;
   opsDataError: string | null;
   refresh: () => void;

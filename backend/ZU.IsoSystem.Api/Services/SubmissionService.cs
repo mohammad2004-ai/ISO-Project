@@ -368,6 +368,7 @@ namespace ZU.IsoSystem.Api.Services
             request.UpdatedAtUtc = now;
             request.VersionToken++;
 
+            var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
             _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
             {
                 Id = Guid.NewGuid(),
@@ -378,7 +379,7 @@ namespace ZU.IsoSystem.Api.Services
                 ToStatus = request.Status,
                 RevisionNumber = draft.RevisionNumber,
                 ActorUserId = callerUserId,
-                ActorRole = CallerAccessContext.HealthCenterRepRole,
+                ActorRole = actorRole,
                 CreatedAtUtc = now
             });
 
@@ -477,6 +478,7 @@ namespace ZU.IsoSystem.Api.Services
                     FileSecurityScanStatus = FileSecurityScanStatuses.PendingScan
                 };
 
+                var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
                 _db.UnitSubmissionAttachments.Add(attachment);
                 _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
                 {
@@ -489,7 +491,7 @@ namespace ZU.IsoSystem.Api.Services
                     ToStatus = request.Status,
                     RevisionNumber = draft.RevisionNumber,
                     ActorUserId = callerUserId,
-                    ActorRole = CallerAccessContext.HealthCenterRepRole,
+                    ActorRole = actorRole,
                     CommentText = attachment.SanitizedFileName,
                     CreatedAtUtc = now
                 });
@@ -596,6 +598,7 @@ namespace ZU.IsoSystem.Api.Services
             request.VersionToken++;
             revision.UpdatedAtUtc = now;
 
+            var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
             _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
             {
                 Id = Guid.NewGuid(),
@@ -607,7 +610,7 @@ namespace ZU.IsoSystem.Api.Services
                 ToStatus = request.Status,
                 RevisionNumber = revision.RevisionNumber,
                 ActorUserId = callerUserId,
-                ActorRole = CallerAccessContext.HealthCenterRepRole,
+                ActorRole = actorRole,
                 CommentText = attachment.SanitizedFileName,
                 CreatedAtUtc = now
             });
@@ -747,6 +750,7 @@ namespace ZU.IsoSystem.Api.Services
             request.UpdatedAtUtc = now;
             request.VersionToken++;
 
+            var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
             _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
             {
                 Id = Guid.NewGuid(),
@@ -757,7 +761,7 @@ namespace ZU.IsoSystem.Api.Services
                 ToStatus = targetRequestStatus,
                 RevisionNumber = draft.RevisionNumber,
                 ActorUserId = callerUserId,
-                ActorRole = CallerAccessContext.HealthCenterRepRole,
+                ActorRole = actorRole,
                 PackageSha256 = packageHash,
                 IdempotencyKey = cleanIdempotencyKey,
                 CreatedAtUtc = now
@@ -1560,6 +1564,67 @@ namespace ZU.IsoSystem.Api.Services
             }
 
             return resolvedUnitId.Value;
+        }
+
+        private async Task<string> ResolveSubmissionActorRoleAsync(
+            Guid callerUserId,
+            Guid organizationalUnitId,
+            CancellationToken cancellationToken)
+        {
+            var user = await _db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == callerUserId && u.IsActive, cancellationToken);
+
+            if (user == null)
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "حساب المستخدم غير نشط أو غير مخول لتنفيذ إجراءات التسليم.");
+            }
+
+            var unit = await _db.OrganizationalUnits
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == organizationalUnitId && u.IsActive, cancellationToken);
+
+            if (unit == null || !ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(unit))
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenUnitAccess,
+                    "الوحدة التنظيمية المرتبطة بطلب التسليم غير نشطة أو خارج النطاق التشغيلي.");
+            }
+
+            var matchingRoles = await _db.UserRoleAssignments
+                .AsNoTracking()
+                .Where(r => r.UserId == callerUserId
+                    && r.RevokedAtUtc == null
+                    && r.OrganizationalUnitId == organizationalUnitId
+                    && (r.RoleName == CallerAccessContext.HealthCenterRepRole || r.RoleName == CallerAccessContext.UnitRepRole))
+                .Select(r => r.RoleName)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            var isHealthCenterUnit = string.Equals(
+                unit.Code,
+                QualityManagerAuthorizationGuard.V1PilotUnitCode,
+                StringComparison.OrdinalIgnoreCase);
+
+            // Preserve V1 boundary: ROLE_HEALTH_CENTER_REP is exclusively valid for HEALTH_CENTER
+            if (!isHealthCenterUnit && matchingRoles.Any(r =>
+                string.Equals(r, CallerAccessContext.HealthCenterRepRole, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "دور ممثل المركز الصحي مقصور حصراً على المركز الصحي الجامعي.");
+            }
+
+            if (matchingRoles.Count != 1)
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "تعذر تحديد دور ممثل وحدة صالح وغير متعارض لهذه الوحدة التنظيمية.");
+            }
+
+            return matchingRoles[0];
         }
 
         private UnitSubmissionRevision GetOrCreateActiveDraftRevision(

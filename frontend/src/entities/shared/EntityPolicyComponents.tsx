@@ -1,30 +1,34 @@
 import React from 'react';
-import { FileText, Lock } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import type { OrganizationalUnit, PolicyDto } from '../../types/api';
+import type { DomainLoadState } from '../registry/entityWorkspaceTypes';
+import { DomainStatusBanner } from './DomainStatusBanner';
 
 interface EntityPolicyComponentsProps {
   unit: OrganizationalUnit;
   unitPolicies: PolicyDto[];
+  policiesState: DomainLoadState<PolicyDto[]>;
   policiesUnavailableForRole: boolean;
   isRtl: boolean;
+  onRetry?: () => void;
 }
 
 export const EntityPolicyComponents: React.FC<EntityPolicyComponentsProps> = ({
   unit,
   unitPolicies,
+  policiesState,
   policiesUnavailableForRole,
-  isRtl
+  isRtl,
+  onRetry
 }) => {
-  if (policiesUnavailableForRole) {
+  if (policiesUnavailableForRole || policiesState.status === 'unsupported') {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-6 text-xs text-slate-700 flex items-start gap-2.5">
-        <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-        <div>
-          {isRtl
-            ? `سجل السياسات المؤسسي للوحدة (${unit.code}) متاح لإدارة الجودة والجهات الرقابية المخولة. يتركز دور ممثل الجهة على تنفيذ التسليمات والأدلة المطلوبة.`
-            : `The unit policy registry (${unit.code}) is governed by Quality Management. Representative accounts operate strictly within their submission and guide scope.`}
-        </div>
-      </div>
+      <DomainStatusBanner
+        status="unsupported"
+        isRtl={isRtl}
+        unsupportedTextAr={`سجل السياسات المؤسسي للوحدة (${unit.code}) متاح لإدارة الجودة والجهات الرقابية المخولة. يتركز دور ممثل الجهة على تنفيذ التسليمات والأدلة المطلوبة.`}
+        unsupportedTextEn={`The unit policy registry (${unit.code}) is governed by Quality Management. Representative accounts operate strictly within their submission and guide scope.`}
+      />
     );
   }
 
@@ -35,13 +39,15 @@ export const EntityPolicyComponents: React.FC<EntityPolicyComponentsProps> = ({
           <FileText className="w-4 h-4 text-zu-primary" />
           <span>{isRtl ? `السياسات والإجراءات — ${unit.nameAr}` : `Policies & Procedures — ${unit.nameEn || unit.nameAr}`}</span>
         </h3>
-        <span className="text-xs font-mono text-slate-500">{unitPolicies.length}</span>
+        <span className="text-xs font-mono text-slate-500">
+          {policiesState.status === 'success' ? unitPolicies.length : '—'}
+        </span>
       </div>
 
-      {unitPolicies.length === 0 ? (
-        <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500">
-          {isRtl ? 'لا توجد سياسات مسجلة لهذه الجهة حالياً.' : 'No policies are currently registered for this entity.'}
-        </div>
+      {policiesState.status !== 'success' ? (
+        <DomainStatusBanner status={policiesState.status} isRtl={isRtl} onRetry={onRetry} />
+      ) : unitPolicies.length === 0 ? (
+        <DomainStatusBanner status="success" isRtl={isRtl} />
       ) : (
         <div className="divide-y divide-slate-100">
           {unitPolicies.map((p) => (

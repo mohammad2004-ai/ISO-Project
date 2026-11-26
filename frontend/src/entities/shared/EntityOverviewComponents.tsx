@@ -24,13 +24,22 @@ export const EntityOverviewComponents: React.FC<EntityOverviewComponentsProps> =
   onNavigateSubTab,
   entitySpecificHighlights = []
 }) => {
-  const openFindingsCount = data.unitFindings.filter(
-    (f) => f.status !== 'Closed' && f.status !== 'Verified'
-  ).length;
-  const overdueFindingsCount = data.unitFindings.filter((f) => f.isOverdue).length;
-  const pendingSubmissionsCount = data.unitSubmissions.filter(
-    (s) => s.status === 'Pending' || s.status === 'ReturnedForCorrection'
-  ).length;
+  const submissionsReady = data.submissionsState.status === 'success';
+  const findingsReady = data.findingsState.status === 'success';
+  const policiesReady = data.policiesState.status === 'success';
+  const reportsReady = data.reportsState.status === 'success';
+
+  const openFindingsCount = findingsReady
+    ? data.unitFindings.filter((f) => f.status !== 'Closed' && f.status !== 'Verified').length
+    : null;
+  const overdueFindingsCount = findingsReady
+    ? data.unitFindings.filter((f) => f.isOverdue).length
+    : 0;
+  const pendingSubmissionsCount = submissionsReady
+    ? data.unitSubmissions.filter(
+        (s) => s.status === 'Pending' || s.status === 'Requested' || s.status === 'ReturnedForCorrection'
+      ).length
+    : null;
 
   return (
     <div data-testid="v2-overview-summary" className="space-y-4">
@@ -69,7 +78,9 @@ export const EntityOverviewComponents: React.FC<EntityOverviewComponentsProps> =
           className="text-start p-3.5 rounded-xl bg-white border border-slate-200 hover:border-zu-primary transition-colors"
         >
           <div className="text-[11px] text-slate-500">{isRtl ? 'تسليمات بانتظار الإجراء' : 'Pending Submissions'}</div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{pendingSubmissionsCount}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">
+            {pendingSubmissionsCount === null ? '—' : pendingSubmissionsCount}
+          </div>
         </button>
 
         <button
@@ -79,7 +90,7 @@ export const EntityOverviewComponents: React.FC<EntityOverviewComponentsProps> =
         >
           <div className="text-[11px] text-slate-500">{isRtl ? 'ملاحظات مفتوحة' : 'Open Findings'}</div>
           <div className="text-xl font-bold text-slate-900 mt-1">
-            {openFindingsCount}
+            {openFindingsCount === null ? '—' : openFindingsCount}
             {overdueFindingsCount > 0 && (
               <span className="ms-1.5 text-[11px] font-semibold text-rose-700">
                 ({overdueFindingsCount} {isRtl ? 'متأخرة' : 'overdue'})
@@ -95,7 +106,7 @@ export const EntityOverviewComponents: React.FC<EntityOverviewComponentsProps> =
         >
           <div className="text-[11px] text-slate-500">{isRtl ? 'السياسات المرتبطة' : 'Unit Policies'}</div>
           <div className="text-xl font-bold text-slate-900 mt-1">
-            {data.policiesUnavailableForRole ? '—' : data.unitPolicies.length}
+            {!policiesReady || data.policiesUnavailableForRole ? '—' : data.unitPolicies.length}
           </div>
         </button>
 
@@ -105,7 +116,9 @@ export const EntityOverviewComponents: React.FC<EntityOverviewComponentsProps> =
           className="text-start p-3.5 rounded-xl bg-white border border-slate-200 hover:border-zu-primary transition-colors"
         >
           <div className="text-[11px] text-slate-500">{isRtl ? 'التقارير الرسمية' : 'Official Reports'}</div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{data.unitReports.length}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">
+            {!reportsReady ? '—' : data.unitReports.length}
+          </div>
         </button>
       </div>
 

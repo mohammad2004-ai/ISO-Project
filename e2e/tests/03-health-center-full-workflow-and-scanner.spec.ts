@@ -155,7 +155,7 @@ test.describe('03. Complete HEALTH_CENTER Audit Lifecycle, Scanner Fail-Closed G
     await createDocModal.locator('input').nth(1).fill(`بروتوكول التوثيق الطبي التجريبي ${runTag}`);
     await createDocModal.getByRole('button', { name: /حفظ الوثيقة|Save Document/i }).click();
     await expect(createDocModal).toBeHidden({ timeout: 20000 });
-    await expect(evWorkspace.getByText(docCode)).toBeVisible({ timeout: 20000 });
+    await expect(evWorkspace.getByText(docCode).first()).toBeVisible({ timeout: 20000 });
 
     // Try double-extension malicious file client rejection first
     await evWorkspace.getByRole('button', { name: /رفع نسخة دليل|Upload Evidence/i }).click();

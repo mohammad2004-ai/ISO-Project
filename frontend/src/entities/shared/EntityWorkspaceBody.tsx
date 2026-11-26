@@ -110,12 +110,15 @@ export const EntityWorkspaceBody: React.FC<EntityWorkspaceBodyProps> = ({
         <EntityEvidenceComponents
           unit={unit}
           unitSubmissions={data.unitSubmissions}
+          submissionsState={data.submissionsState}
           unitEvidence={data.unitEvidence}
+          evidenceState={data.evidenceState}
           unitAudits={data.unitAudits}
           isRtl={isRtl}
           isQualityManager={isQualityManager}
           isRepresentative={isRepresentative}
           currentUser={currentUser}
+          onRetry={data.refresh}
           onOpenEvidenceWorkspace={onOpenEvidenceWorkspace}
         />
       )}
@@ -124,8 +127,10 @@ export const EntityWorkspaceBody: React.FC<EntityWorkspaceBodyProps> = ({
         <EntityFindingsComponents
           unit={unit}
           unitFindings={data.unitFindings}
+          findingsState={data.findingsState}
           isRtl={isRtl}
           isQualityManager={isQualityManager}
+          onRetry={data.refresh}
         />
       )}
 
@@ -133,8 +138,10 @@ export const EntityWorkspaceBody: React.FC<EntityWorkspaceBodyProps> = ({
         <EntityPolicyComponents
           unit={unit}
           unitPolicies={data.unitPolicies}
+          policiesState={data.policiesState}
           policiesUnavailableForRole={data.policiesUnavailableForRole}
           isRtl={isRtl}
+          onRetry={data.refresh}
         />
       )}
 
@@ -142,9 +149,11 @@ export const EntityWorkspaceBody: React.FC<EntityWorkspaceBodyProps> = ({
         <EntityReportComponents
           unit={unit}
           unitReports={data.unitReports}
+          reportsState={data.reportsState}
           unitAudits={data.unitAudits}
           isRtl={isRtl}
           isQualityManager={isQualityManager}
+          onRetry={data.refresh}
           onOpenReport={onOpenReport}
         />
       )}
