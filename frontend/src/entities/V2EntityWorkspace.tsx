@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
-  CheckCircle2,
   AlertTriangle,
   FileCheck2,
   Layers,
-  ShieldCheck,
   RefreshCw,
   Search,
   BookOpen,
@@ -19,8 +17,6 @@ import {
 import {
   fetchV2EntityProfiles,
   fetchEntityRequirementsGuide,
-  runV2CatalogueImportDryRun,
-  runLegacyBackfillDryRun,
   fetchPolicies,
   listSubmissions,
   fetchV2Findings,
@@ -30,8 +26,6 @@ import {
 import type {
   V2EntityProfileDescriptor,
   InstitutionalChecklistCatalogDto,
-  V2CatalogueImportDryRunReport,
-  AuditChecklistBackfillDryRunReport,
   OrganizationalUnit,
   AuditItem,
   PolicyDto,
@@ -126,11 +120,6 @@ export function V2EntityWorkspace({
       setSelectedCollegeUnitId(initialUnitId);
     }
   }, [initialEntityCode, initialUnitId]);
-
-  const [importDryRun, setImportDryRun] = useState<V2CatalogueImportDryRunReport | null>(null);
-  const [backfillDryRun, setBackfillDryRun] = useState<AuditChecklistBackfillDryRunReport | null>(null);
-  const [govLoading, setGovLoading] = useState<boolean>(false);
-  const [govError, setGovError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -263,32 +252,6 @@ export function V2EntityWorkspace({
     };
   }, [activeUnit?.id, activeUnit?.code, isQualityManager]);
 
-  const handleRunImportDryRun = async () => {
-    setGovLoading(true);
-    setGovError(null);
-    try {
-      const report = await runV2CatalogueImportDryRun();
-      setImportDryRun(report);
-    } catch (err) {
-      setGovError(err instanceof Error ? err.message : 'V2 import dry-run failed');
-    } finally {
-      setGovLoading(false);
-    }
-  };
-
-  const handleRunBackfillDryRun = async () => {
-    setGovLoading(true);
-    setGovError(null);
-    try {
-      const report = await runLegacyBackfillDryRun();
-      setBackfillDryRun(report);
-    } catch (err) {
-      setGovError(err instanceof Error ? err.message : 'Legacy backfill dry-run failed');
-    } finally {
-      setGovLoading(false);
-    }
-  };
-
   const exp = V2_ENTITY_EXPERIENCES[selectedCode];
   const profile = profiles.find((p) => p.unitCode === selectedCode);
 
@@ -394,7 +357,7 @@ export function V2EntityWorkspace({
                   <Building2 className={`w-4 h-4 ${isSelected ? 'text-indigo-700' : 'text-slate-500'}`} />
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
                     {code === 'COLLEGES'
-                      ? `${collegeUnits.length || 16} ${isAr ? 'كلية' : 'Col'}`
+                      ? `${collegeUnits.length} ${isAr ? 'كلية' : 'Col'}`
                       : `p.${p?.sourcePagePdf ?? '-'}`}
                   </span>
                 </div>
@@ -598,7 +561,7 @@ export function V2EntityWorkspace({
               { id: 'audits', icon: ClipboardCheck, ar: `عمليات التدقيق (${scopedAudits.length})`, en: `Audits (${scopedAudits.length})` },
               { id: 'checklist', icon: BookOpen, ar: `قائمة المتطلبات (${catalog?.domains.length ?? 0})`, en: `Checklist (${catalog?.domains.length ?? 0})` },
               { id: 'findings', icon: AlertTriangle, ar: `الملاحظات و CAP (${unitFindings.length})`, en: `Findings & CAP (${unitFindings.length})` },
-              { id: 'policies', icon: FileText, ar: `السياسات والأدلة والتسليمات (${unitPolicies.length}/${unitSubmissions.length})`, en: `Policies, Evidence & Subs (${unitPolicies.length}/${unitSubmissions.length})` },
+              { id: 'policies', icon: FileText, ar: `السياسات والتسليمات (${unitPolicies.length}/${unitSubmissions.length})`, en: `Policies & Submissions (${unitPolicies.length}/${unitSubmissions.length})` },
               { id: 'reports', icon: BarChart3, ar: `التقارير (${unitReports.length})`, en: `Reports (${unitReports.length})` }
             ] as const
           ).map((t) => {
@@ -664,11 +627,41 @@ export function V2EntityWorkspace({
                 </div>
               </div>
             </div>
+
+            {/* Concise Operational Summary & Quick Tab Navigation (no full list duplication) */}
+            <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3" data-testid="v2-overview-summary">
+              <div className="text-xs text-slate-700 space-y-1">
+                <div className="font-bold text-slate-900">
+                  {isAr ? 'ملخص النطاق التشغيلي للجهة' : 'Entity Operational Summary'}
+                </div>
+                <div>
+                  {isAr
+                    ? `التدقيقات المعزولة: ${scopedAudits.length} · مجالات المتطلبات: ${catalog?.domains.length ?? 0} · الملاحظات: ${unitFindings.length} · السياسات/التسليمات: ${unitPolicies.length}/${unitSubmissions.length}`
+                    : `Isolated Audits: ${scopedAudits.length} · Checklist Domains: ${catalog?.domains.length ?? 0} · Findings: ${unitFindings.length} · Policies/Submissions: ${unitPolicies.length}/${unitSubmissions.length}`}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('audits')}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                >
+                  {isAr ? 'فتح عمليات التدقيق' : 'View Audits'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('checklist')}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                >
+                  {isAr ? 'فتح قائمة المتطلبات' : 'Open Checklist'}
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* Sub-Tab 2 (and quick operational panel in Overview): Live Isolated Audits */}
-        {(subTab === 'overview' || subTab === 'audits') && (
+        {/* Sub-Tab 2: Live Isolated Audits */}
+        {subTab === 'audits' && (
           <div className="mt-4 bg-white rounded-lg border border-slate-200 p-4 space-y-3" data-testid="v2-operational-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -809,8 +802,8 @@ export function V2EntityWorkspace({
         )}
       </div>
 
-      {/* Live Entity Catalogue Domains & Evidence (always visible in Checklist tab or below) */}
-      {(subTab === 'checklist' || subTab === 'overview') && (
+      {/* Live Entity Catalogue Domains & Evidence (Checklist tab only) */}
+      {subTab === 'checklist' && (
         <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
             <div className="flex items-center gap-2">
@@ -905,84 +898,6 @@ export function V2EntityWorkspace({
                   </div>
                 </div>
               ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Quality Manager V2 Catalogue & Backfill Governance */}
-      {isQualityManager && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                <span>{isAr ? 'حوكمة استيراد الدليل V2 والربط التاريخي (QM)' : 'QM V2 Catalogue & Legacy Backfill Governance'}</span>
-              </div>
-              <p className="text-xs text-slate-600 mt-1">
-                {isAr
-                  ? 'فحص مسبق (Dry-Run) قبل أي تفعيل أو ترحيل لقائمة التدقيق الموحدة (39 مجالاً / 72 سؤالاً / 83 دليلاً).'
-                  : 'Inspect dry-run reports before activating V2 catalogue (39 domains / 72 questions / 83 evidence items) or backfilling legacy audits.'}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                data-testid="btn-v2-import-dry-run"
-                onClick={handleRunImportDryRun}
-                disabled={govLoading}
-                className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
-              >
-                {isAr ? 'فحص استيراد V2 (Dry-Run)' : 'Run V2 Import Dry-Run'}
-              </button>
-              <button
-                type="button"
-                data-testid="btn-v2-backfill-dry-run"
-                onClick={handleRunBackfillDryRun}
-                disabled={govLoading}
-                className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
-              >
-                {isAr ? 'فحص التدقيقات السابقة (Backfill)' : 'Run Backfill Dry-Run'}
-              </button>
-            </div>
-          </div>
-
-          {govError && (
-            <div className="mt-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">{govError}</div>
-          )}
-
-          {importDryRun && (
-            <div data-testid="v2-import-dry-run-result" className="mt-4 p-4 rounded-lg bg-indigo-50/50 border border-indigo-200 text-xs space-y-1.5">
-              <div className="font-bold text-indigo-900 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-indigo-600" />
-                <span>
-                  {isAr ? 'نتيجة الفحص المسبق لاستيراد V2: ' : 'V2 Import Dry-Run: '}
-                  {importDryRun.targetChecklistCode} v{importDryRun.targetVersion}
-                </span>
-              </div>
-              <div>
-                Domains: {importDryRun.uniqueDomainsCount} | Questions: {importDryRun.uniqueQuestionsCount} | Evidence: {importDryRun.uniqueEvidenceItemsCount}
-              </div>
-              <div className="text-slate-600">
-                Missing EN — Questions: {importDryRun.questionsWithMissingEnTranslation} | Evidence: {importDryRun.evidenceItemsWithMissingEnTranslation}
-              </div>
-              <div>
-                {isAr ? 'بوابة التفعيل: ' : 'Activation Gate: '}
-                <span className={importDryRun.activationGatePassed ? 'text-emerald-700 font-semibold' : 'text-amber-800 font-semibold'}>
-                  {importDryRun.activationGatePassed ? 'PASSED' : 'BLOCKED'}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {backfillDryRun && (
-            <div className="mt-3 p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
-              <div className="font-bold text-slate-900">
-                {isAr ? 'نتيجة فحص التدقيقات التاريخية:' : 'Legacy Audit Backfill Dry-Run:'}
-              </div>
-              <div>
-                Total={backfillDryRun.totalAudits} · AlreadyBound={backfillDryRun.alreadyBound} · ResolvableSoleV1={backfillDryRun.resolvableBySoleV1Rule} · Blocking={(backfillDryRun.conflictingReferences > 0 || backfillDryRun.missingChild > 0 || backfillDryRun.manualReviewRequired > 0) ? 'YES' : 'NO'}
-              </div>
             </div>
           )}
         </div>

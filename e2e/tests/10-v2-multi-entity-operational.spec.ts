@@ -10,7 +10,8 @@ test.describe('10. V2 Multi-Entity Operational Workflows & Per-College Scoping',
     const telemetry = attachTelemetry(page);
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
-    // Navigate to V2 Entities tab
+    // Navigate to Directory -> V2 Entities tab
+    await page.getByTestId('nav-directory-tab').click();
     const v2Tab = page.getByTestId('nav-v2-entities-tab');
     await expect(v2Tab).toBeVisible();
     await v2Tab.click();
@@ -48,6 +49,7 @@ test.describe('10. V2 Multi-Entity Operational Workflows & Per-College Scoping',
     await submitBtn.click();
 
     // Verify FAC_IT has >= 1 isolated audit, and FAC_NURSING still has 0
+    await page.getByTestId('v2-subtab-audits').click();
     await expect(page.getByTestId('v2-operational-panel').getByText(/Isolated audits for this unit: [1-9]|عدد عمليات التدقيق المعزولة لهذه الوحدة: [1-9]/)).toBeVisible({ timeout: 15000 });
     await facNursingBtn.click();
     await expect(page.getByTestId('v2-operational-panel').getByText(/Isolated audits for this unit: 0|عدد عمليات التدقيق المعزولة لهذه الوحدة: 0/)).toBeVisible();

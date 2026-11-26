@@ -20,10 +20,12 @@ import type {
   AuditItem,
   IsoRequirementCatalogDto,
   IsoStandard,
+  OrganizationalUnit,
   PolicyDetailDto,
   PolicyDto,
   SavePolicyRequest
 } from '../../types/api';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 import {
   fetchPolicies,
   fetchPolicyById,
@@ -43,14 +45,16 @@ interface PolicyManagerViewProps {
   isRtl: boolean;
   audits?: AuditItem[];
   standards?: IsoStandard[];
+  units?: OrganizationalUnit[];
+  assignedUnitCode?: string | null;
 }
 
 const EMPTY_FORM: SavePolicyRequest = {
   policyCode: '',
   titleAr: '',
   titleEn: '',
-  category: 'HealthCenterProtocol',
-  unitCode: 'HEALTH_CENTER',
+  category: 'QualityPolicy',
+  unitCode: '',
   isoClauseReference: '',
   version: '1.0',
   status: 'Active',
@@ -68,15 +72,20 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
   isQualityManager,
   isRtl,
   audits = [],
-  standards = []
+  standards = [],
+  units = [],
+  assignedUnitCode = null
 }) => {
   const [policies, setPolicies] = useState<PolicyDto[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [unitFilter, setUnitFilter] = useState<string>(assignedUnitCode || '');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('');
+
+  const operationalUnits = units.filter(u => isOperationalEntityUnit(u.code, u.unitType));
 
   // Create/Edit modal
   const [modalOpen, setModalOpen] = useState<boolean>(false);
@@ -127,7 +136,7 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
     setError(null);
     try {
       const items = await fetchPolicies({
-        unitCode: 'HEALTH_CENTER',
+        unitCode: unitFilter || undefined,
         status: statusFilter || undefined,
         category: categoryFilter || undefined,
         search: searchTerm || undefined
@@ -142,7 +151,7 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
 
   useEffect(() => {
     void loadPolicies();
-  }, [statusFilter, categoryFilter]);
+  }, [unitFilter, statusFilter, categoryFilter]);
 
   useEffect(() => {
     if (standards.length > 0 && !selectedStdForLink) {
@@ -160,7 +169,7 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
 
   const openCreateModal = () => {
     setEditingPolicy(null);
-    setForm({ ...EMPTY_FORM });
+    setForm({ ...EMPTY_FORM, unitCode: unitFilter || '' });
     setFormError(null);
     setModalOpen(true);
   };
@@ -255,9 +264,9 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
       setNewVerSummaryAr(full.summaryAr);
       setNewVerSummaryEn(full.summaryEn || '');
       setAttachTargetVerId(full.currentVersionId || full.versions[0]?.id || '');
-      const hcAudits = audits.filter(a => a.organizationalUnitCode === 'HEALTH_CENTER');
-      if (hcAudits.length > 0 && !selectedAuditForLink) {
-        setSelectedAuditForLink(hcAudits[0].id);
+      const scopedPolicyAudits = audits.filter(a => a.organizationalUnitCode === full.unitCode);
+      if (scopedPolicyAudits.length > 0 && !selectedAuditForLink) {
+        setSelectedAuditForLink(scopedPolicyAudits[0].id);
       }
     } catch (err: any) {
       setError(err.message || (isRtl ? 'تعذر تحميل تفاصيل السياسة.' : 'Failed to load policy details.'));
@@ -351,19 +360,21 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
     }
   };
 
-  const hcAudits = audits.filter(a => a.organizationalUnitCode === 'HEALTH_CENTER');
+  const hcAudits = detailPolicy
+    ? audits.filter(a => a.organizationalUnitCode === detailPolicy.unitCode)
+    : audits;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-zu-text">
-            {isRtl ? 'إدارة السياسات والإجراءات المعتمدة (المركز الصحي)' : 'Approved Policies & Procedures (Health Center)'}
+            {isRtl ? 'إدارة السياسات والإجراءات المعتمدة' : 'Approved Policies & Procedures'}
           </h2>
           <p className="text-xs text-zu-text-muted">
             {isRtl
-              ? 'سجل السياسات وبروتوكولات المركز الصحي المرتبطة ببنود ISO 21001:2025 كمرجعيات رسمية للتدقيق والتقارير.'
-              : 'Health Center quality policies & protocols mapped to ISO 21001:2025 clauses for audit & official reporting.'}
+              ? 'السجل المؤسسي الموحد لسياسات وبروتوكولات الجامعة والجهات التابعة المرتبطة ببنود المعيار كمرجعيات رسمية للتدقيق والتقارير.'
+              : 'University-wide quality policies & procedures scoped by institutional entity for audit & official reporting.'}
           </p>
         </div>
 
@@ -391,6 +402,22 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
             className="w-full ps-8 pe-3 py-2 rounded-lg border border-zu-border focus:outline-zu-primary"
           />
         </div>
+        <select
+          data-testid="policy-unit-filter"
+          value={unitFilter}
+          onChange={e => setUnitFilter(e.target.value)}
+          disabled={!isQualityManager && Boolean(assignedUnitCode)}
+          className="p-2 rounded-lg border border-zu-border bg-white font-medium disabled:opacity-60"
+        >
+          {isQualityManager && (
+            <option value="">{isRtl ? '— جميع الجهات والكليات —' : '— All Entities & Colleges —'}</option>
+          )}
+          {operationalUnits.map(u => (
+            <option key={u.id} value={u.code}>
+              {isRtl ? `${u.nameAr} (${u.code})` : `${u.nameEn || u.nameAr} (${u.code})`}
+            </option>
+          ))}
+        </select>
         <select
           value={categoryFilter}
           onChange={e => setCategoryFilter(e.target.value)}
@@ -452,8 +479,8 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
             </h3>
             <p className="text-xs text-zu-text-muted">
               {isRtl
-                ? 'أضف سياسات وإجراءات المركز الصحي المعتمدة ليتم تضمينها تلقائياً في التحليل الاستشاري والتقرير الرسمي.'
-                : 'Add approved Health Center policies so they are referenced in official audit scopes and reports.'}
+                ? 'أضف السياسات والإجراءات المعتمدة للجهة ليتم تضمينها في نطاقات التدقيق والتقارير الرسمية.'
+                : 'Add approved institutional policies so they are referenced in official audit scopes and reports.'}
             </p>
           </div>
         ) : (
@@ -482,8 +509,11 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
                       {p.summaryAr && <span className="text-[11px] text-zu-text-muted line-clamp-2">{p.summaryAr}</span>}
                     </td>
                     <td className="p-3">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium block w-fit">
                         {p.category}
+                      </span>
+                      <span className="font-mono text-[10px] text-indigo-700 mt-0.5 block" dir="ltr">
+                        {p.unitCode}
                       </span>
                     </td>
                     <td className="p-3 font-mono text-[11px]" dir="ltr">{p.isoClauseReference || '—'}</td>
@@ -929,7 +959,24 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{isRtl ? 'الجهة / الوحدة التنظيمية *' : 'Institutional Entity *'}</label>
+                  <select
+                    required
+                    data-testid="policy-form-unit-select"
+                    value={form.unitCode}
+                    onChange={e => setForm({ ...form, unitCode: e.target.value })}
+                    className="w-full p-2 rounded-lg border border-zu-border bg-white"
+                  >
+                    <option value="">{isRtl ? '— اختر الجهة —' : '— Select Entity —'}</option>
+                    {operationalUnits.map(u => (
+                      <option key={u.id} value={u.code}>
+                        {isRtl ? `${u.nameAr} (${u.code})` : `${u.nameEn || u.nameAr} (${u.code})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="block font-semibold mb-1">{isRtl ? 'التصنيف' : 'Category'}</label>
                   <select
@@ -937,9 +984,9 @@ export const PolicyManagerView: React.FC<PolicyManagerViewProps> = ({
                     onChange={e => setForm({ ...form, category: e.target.value })}
                     className="w-full p-2 rounded-lg border border-zu-border bg-white"
                   >
-                    <option value="HealthCenterProtocol">HealthCenterProtocol</option>
                     <option value="QualityPolicy">QualityPolicy</option>
                     <option value="Procedure">Procedure</option>
+                    <option value="HealthCenterProtocol">HealthCenterProtocol</option>
                     <option value="Guideline">Guideline</option>
                     <option value="Form">Form</option>
                   </select>

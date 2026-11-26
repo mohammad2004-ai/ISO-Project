@@ -46,8 +46,10 @@ test.describe('11. V2-05 All 16 Official Colleges, 7 Service/Admin Entities & 30
     const telemetry = attachTelemetry(page);
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
+    await page.getByTestId('nav-directory-tab').click();
     await page.getByTestId('nav-v2-entities-tab').click();
     await expect(page.getByTestId('v2-colleges-directory')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('v2-subtab-audits').click();
 
     // Verify and screenshot all 16 official colleges
     for (const code of ALL_16_COLLEGE_CODES) {

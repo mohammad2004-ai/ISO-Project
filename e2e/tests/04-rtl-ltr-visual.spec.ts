@@ -41,18 +41,18 @@ test.describe('04. Arabic RTL / English LTR Bilingual Layout & Visual Responsive
         expect(metrics.scrollWidth, `Horizontal overflow on ${label} (${viewport.name})`).toBeLessThanOrEqual(metrics.innerWidth + 2);
       };
 
-      const tabs: Array<{ name: RegExp; key: string }> = [
-        { name: /لوحة تحكم|Dashboard/i, key: 'dashboard' },
-        { name: /عمليات التدقيق|Audits/i, key: 'audits' },
-        { name: /المعايير القياسية|Standards/i, key: 'standards' },
-        { name: /السياسات|Policies/i, key: 'policies' },
-        { name: /المكلّف برفع تقارير المركز الصحي|Health Center Submission Officer/i, key: 'submission-officer' },
-        { name: /مسؤولو الجودة والتكليف|Quality Officers/i, key: 'quality-officers' },
-        { name: /الهيكل المؤسسي|Units/i, key: 'units' }
+      const tabs: Array<{ testId: string; key: string }> = [
+        { testId: 'nav-dashboard-tab', key: 'dashboard' },
+        { testId: 'nav-directory-tab', key: 'directory' },
+        { testId: 'nav-audits-tab', key: 'audits' },
+        { testId: 'nav-submissions-tab', key: 'submissions' },
+        { testId: 'nav-policies-tab', key: 'policies' },
+        { testId: 'nav-governance-tab', key: 'governance' },
+        { testId: 'nav-system-config-tab', key: 'system-config' }
       ];
 
       for (const tab of tabs) {
-        await page.getByRole('button', { name: tab.name }).first().click();
+        await page.getByTestId(tab.testId).click();
         await page.waitForLoadState('networkidle');
         await assertNoHorizontalOverflow(`rtl-${tab.key}`);
         if (viewport.name === 'desktop-1440') {
@@ -65,7 +65,7 @@ test.describe('04. Arabic RTL / English LTR Bilingual Layout & Visual Responsive
       await page.waitForFunction(() => (document.documentElement.dir || document.querySelector('[dir]')?.getAttribute('dir')) === 'ltr');
 
       for (const tab of tabs) {
-        await page.getByRole('button', { name: tab.name }).first().click();
+        await page.getByTestId(tab.testId).click();
         await page.waitForLoadState('networkidle');
         await assertNoHorizontalOverflow(`ltr-${tab.key}`);
         if (viewport.name === 'desktop-1440') {

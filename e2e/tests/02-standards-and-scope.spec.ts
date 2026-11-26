@@ -31,7 +31,8 @@ test.describe('02. Standards Catalog Honesty, Decree Validation & Scope Snapshot
     const telemetry = attachTelemetry(page, { allowHttpStatuses: [400, 409, 422] });
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
-    await page.getByRole('button', { name: /المعايير القياسية|Standards/i }).first().click();
+    await page.getByTestId('nav-policies-tab').click();
+    await page.getByTestId('policies-subtab-standards').click();
     await page.getByRole('button', { name: /ISO_21001_2025/i }).click();
 
     await expect(
@@ -59,7 +60,8 @@ test.describe('02. Standards Catalog Honesty, Decree Validation & Scope Snapshot
     const telemetry = attachTelemetry(page, { allowHttpStatuses: [400] });
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
-    await page.getByRole('button', { name: /المعايير القياسية|Standards/i }).first().click();
+    await page.getByTestId('nav-policies-tab').click();
+    await page.getByTestId('policies-subtab-standards').click();
     await page.getByRole('button', { name: /ISO_9001_2015/i }).click();
 
     const decreeInput = page.locator('input[placeholder*="DECREE"], input[placeholder*="DEC-"], input[placeholder*="قرار"]').first();
@@ -87,7 +89,8 @@ test.describe('02. Standards Catalog Honesty, Decree Validation & Scope Snapshot
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
     // 1. Ratify synthetic test standard E2E_SYNTH_2026 in UI
-    await page.getByRole('button', { name: /المعايير القياسية|Standards/i }).first().click();
+    await page.getByTestId('nav-policies-tab').click();
+    await page.getByTestId('policies-subtab-standards').click();
     await page.getByRole('button', { name: new RegExp(SYNTH_E2E_STANDARD_CODE, 'i') }).click();
 
     const alreadyRatified = await page.getByText(/معتمد رسمياً|Officially Ratified/i).first().isVisible().catch(() => false);

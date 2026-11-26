@@ -267,5 +267,69 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal(HttpStatusCode.Forbidden, (await hcRep.GetAsync("/api/v1/checklist/entities/FAC_ARTS/guide")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await hcRep.GetAsync($"/api/v1/submissions?unitId={unitByCode["LIBRARY"]}")).StatusCode);
         }
+
+        [Fact]
+        public async Task Scenario_M_Policies_AreUniversityWideForQm_AndStrictlyUnitScopedForRepresentatives()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            var itCode = $"POL-IT-{Guid.NewGuid():N}"[..16];
+            var libCode = $"POL-LIB-{Guid.NewGuid():N}"[..16];
+
+            var createItResp = await qmClient.PostAsJsonAsync("/api/v1/policies", new SavePolicyRequest
+            {
+                PolicyCode = itCode,
+                TitleAr = "سياسة كلية تكنولوجيا المعلومات",
+                TitleEn = "IT Faculty Policy",
+                Category = "QualityPolicy",
+                UnitCode = "FAC_IT",
+                Version = "1.0",
+                Status = "Active",
+                SummaryAr = "ملخص سياسة تكنولوجيا المعلومات",
+                SummaryEn = "IT policy summary"
+            });
+            Assert.Equal(HttpStatusCode.Created, createItResp.StatusCode);
+
+            var createLibResp = await qmClient.PostAsJsonAsync("/api/v1/policies", new SavePolicyRequest
+            {
+                PolicyCode = libCode,
+                TitleAr = "سياسة المكتبة الجامعية",
+                TitleEn = "Library Policy",
+                Category = "Procedure",
+                UnitCode = "LIBRARY",
+                Version = "1.0",
+                Status = "Active",
+                SummaryAr = "ملخص سياسة المكتبة",
+                SummaryEn = "Library policy summary"
+            });
+            Assert.Equal(HttpStatusCode.Created, createLibResp.StatusCode);
+
+            var qmItFiltered = await qmClient.GetFromJsonAsync<List<PolicyDto>>("/api/v1/policies?unitCode=FAC_IT");
+            Assert.NotNull(qmItFiltered);
+            Assert.Contains(qmItFiltered!, p => p.PolicyCode == itCode && p.UnitCode == "FAC_IT");
+            Assert.DoesNotContain(qmItFiltered!, p => p.PolicyCode == libCode);
+
+            var qmLibFiltered = await qmClient.GetFromJsonAsync<List<PolicyDto>>("/api/v1/policies?unitCode=LIBRARY");
+            Assert.NotNull(qmLibFiltered);
+            Assert.Contains(qmLibFiltered!, p => p.PolicyCode == libCode && p.UnitCode == "LIBRARY");
+            Assert.DoesNotContain(qmLibFiltered!, p => p.PolicyCode == itCode);
+
+            // Unit submission representatives remain strictly scoped to submissions/guides and get 403 on /api/v1/policies
+            var (_, _, itRep) = await CreateAndAuthenticateRepAsync(unitByCode["FAC_IT"]);
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.GetAsync("/api/v1/policies?unitCode=FAC_IT")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.GetAsync("/api/v1/policies?unitCode=LIBRARY")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.PostAsJsonAsync("/api/v1/policies", new SavePolicyRequest
+            {
+                PolicyCode = $"POL-UNAUTH-{Guid.NewGuid():N}"[..16],
+                TitleAr = "محاولة غير مصرح بها",
+                UnitCode = "FAC_IT",
+                Version = "1.0",
+                Status = "Active",
+                SummaryAr = "غير مصرح"
+            })).StatusCode);
+        }
     }
 }

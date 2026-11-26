@@ -30,7 +30,8 @@ test.describe('13. V2-05-B Institutional Authorization, Rep Lifecycle & All 16-C
     await expect(page.getByTestId('kpi-total-colleges')).toHaveText('16');
 
     // 2. QM opens Representative Governance tab & inspects 23-entity assignment table + history
-    await page.getByTestId('nav-submission-officer-tab').click();
+    await page.getByTestId('nav-governance-tab').click();
+    await page.getByTestId('nav-unit-reps-tab').click();
     const repSection = page.getByTestId('unit-representatives-section');
     await expect(repSection).toBeVisible();
     await expect(page.getByTestId('unit-rep-row-FAC_ARTS')).toBeVisible();
@@ -93,7 +94,8 @@ test.describe('13. V2-05-B Institutional Authorization, Rep Lifecycle & All 16-C
     // 5. QM replaces FAC_ARTS rep (9909) via UI -> 9909 immediately loses FAC_ARTS access (403)
     await page.locator('button[title="تسجيل الخروج"], button[title="Sign Out"]').click();
     await loginViaUi(page, '9901', TEST_ACCOUNTS.QM.password);
-    await page.getByTestId('nav-submission-officer-tab').click();
+    await page.getByTestId('nav-governance-tab').click();
+    await page.getByTestId('nav-unit-reps-tab').click();
 
     const qmLogin = await request.post(`${API_URL}/api/v1/auth/login`, {
       data: { employeeNumber: '9901', password: TEST_ACCOUNTS.QM.password }
@@ -119,7 +121,7 @@ test.describe('13. V2-05-B Institutional Authorization, Rep Lifecycle & All 16-C
     expect(revokedAccess.status()).toBe(403);
 
     // QM still has full university-wide command center access
-    await page.getByText('لوحة تحكم مدير الجودة').click();
+    await page.getByTestId('nav-dashboard-tab').click();
     await expect(page.getByTestId('qm-command-center')).toBeVisible();
 
     telemetry.assertClean();

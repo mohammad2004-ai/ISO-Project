@@ -48,19 +48,19 @@ import { AuditScopeModal } from './components/audits/AuditScopeModal';
 import { AuditChecklistModal } from './components/audits/AuditChecklistModal';
 import { AuditFindingsCapModal } from './components/audits/AuditFindingsCapModal';
 import { QmCommandCenter } from './components/dashboard/QmCommandCenter';
+import { SystemConfigurationView } from './components/governance/SystemConfigurationView';
 import { V2EntityWorkspace } from './entities/V2EntityWorkspace';
 import { isOperationalEntityUnit, type V2EntityCode } from './entities/entityExperiences';
+import { fetchV2EvidenceOverview } from './services/api';
+import type { V2CrossEntityEvidenceOverviewDto } from './types/api';
 import { 
   Building2, 
-  CheckCircle2, 
   AlertCircle, 
   FileText, 
   ShieldCheck, 
   RefreshCw, 
   Globe, 
-  Plus, 
   Database, 
-  UserCheck, 
   Users,
   X, 
   ClipboardList,
@@ -68,7 +68,9 @@ import {
   BookOpen,
   ListTree,
   LayoutList,
-  Inbox
+  Inbox,
+  Settings2,
+  FolderOpen
 } from 'lucide-react';
 
 export default function App() {
@@ -82,8 +84,32 @@ export default function App() {
   const [auditCycles, setAuditCycles] = useState<AuditCycle[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'audits' | 'submissions' | 'standards' | 'policies' | 'officers' | 'quality-officers' | 'units' | 'v2-entities'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'directory' | 'audits' | 'submissions' | 'policies' | 'governance' | 'system-config'>('dashboard');
+  const [directoryView, setDirectoryView] = useState<'workspaces' | 'hierarchy'>('workspaces');
+  const [submissionsView, setSubmissionsView] = useState<'incoming' | 'evidence'>('incoming');
+  const [policiesView, setPoliciesView] = useState<'policies' | 'standards'>('policies');
+  const [governanceView, setGovernanceView] = useState<'hc-rep' | 'unit-reps' | 'quality-officers'>('hc-rep');
+  const [crossEntityEvidence, setCrossEntityEvidence] = useState<V2CrossEntityEvidenceOverviewDto | null>(null);
+  const [loadingCrossEvidence, setLoadingCrossEvidence] = useState<boolean>(false);
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
+
+  const navigateQmTab = (tab: 'audits' | 'submissions' | 'policies' | 'standards' | 'units' | 'v2-entities' | 'directory' | 'governance' | 'system-config') => {
+    if (tab === 'v2-entities') {
+      setActiveTab('directory');
+      setDirectoryView('workspaces');
+    } else if (tab === 'units') {
+      setActiveTab('directory');
+      setDirectoryView('hierarchy');
+    } else if (tab === 'standards') {
+      setActiveTab('policies');
+      setPoliciesView('standards');
+    } else if (tab === 'policies') {
+      setActiveTab('policies');
+      setPoliciesView('policies');
+    } else {
+      setActiveTab(tab);
+    }
+  };
   const [selectedWorkspaceEntityCode, setSelectedWorkspaceEntityCode] = useState<V2EntityCode | undefined>(undefined);
   const [selectedWorkspaceUnitId, setSelectedWorkspaceUnitId] = useState<string | undefined>(undefined);
 
@@ -687,6 +713,7 @@ export default function App() {
           ) : (
             <div className="flex gap-2 overflow-x-auto min-w-0 flex-1">
               <button
+                data-testid="nav-dashboard-tab"
                 onClick={() => setActiveTab('dashboard')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
                   activeTab === 'dashboard'
@@ -695,10 +722,27 @@ export default function App() {
                 }`}
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{isRtl ? 'لوحة تحكم مدير الجودة' : 'Quality Manager Dashboard'}</span>
+                <span>{isRtl ? 'مركز القيادة' : 'Command Center'}</span>
               </button>
 
               <button
+                data-testid="nav-directory-tab"
+                onClick={() => setActiveTab('directory')}
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  activeTab === 'directory'
+                    ? 'border-zu-primary text-zu-primary'
+                    : 'border-transparent text-zu-text-muted hover:text-zu-text'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span>{isRtl ? 'الدليل المؤسسي' : 'Institutional Directory'}</span>
+                <span className="text-[11px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded-full">
+                  {units.length > 0 ? units.filter((u) => isOperationalEntityUnit(u.code, u.unitType)).length : '—'}
+                </span>
+              </button>
+
+              <button
+                data-testid="nav-audits-tab"
                 onClick={() => setActiveTab('audits')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
                   activeTab === 'audits'
@@ -707,7 +751,7 @@ export default function App() {
                 }`}
               >
                 <ClipboardList className="w-4 h-4" />
-                <span>{isRtl ? 'عمليات التدقيق' : 'Audits'}</span>
+                <span>{isRtl ? 'جميع عمليات التدقيق' : 'All Audits'}</span>
                 <span className="text-[11px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-full">
                   {audits.length}
                 </span>
@@ -724,7 +768,7 @@ export default function App() {
                   }`}
                 >
                   <Inbox className="w-4 h-4" />
-                  <span>{isRtl ? 'التسليمات الواردة' : 'Submissions'}</span>
+                  <span>{isRtl ? 'التسليمات والأدلة' : 'Submissions & Evidence'}</span>
                   {metrics?.submissions && metrics.submissions.incomingSubmittedForReview > 0 && (
                     <span className="text-[11px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded-full">
                       {metrics.submissions.incomingSubmittedForReview}
@@ -733,94 +777,49 @@ export default function App() {
                 </button>
               )}
 
-            <button
-              onClick={() => setActiveTab('standards')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                activeTab === 'standards'
-                  ? 'border-zu-primary text-zu-primary'
-                  : 'border-transparent text-zu-text-muted hover:text-zu-text'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>{isRtl ? 'المعايير القياسية' : 'Standards Catalog'}</span>
-              <span className="text-[11px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded-full">
-                {standards.length}
-              </span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('policies')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                activeTab === 'policies'
-                  ? 'border-zu-primary text-zu-primary'
-                  : 'border-transparent text-zu-text-muted hover:text-zu-text'
-              }`}
-            >
-              <FileText className="w-4 h-4" />
-              <span>{isRtl ? 'السياسات والإجراءات' : 'Policies & Procedures'}</span>
-            </button>
-
-            {isQualityManager && (
               <button
-                data-testid="nav-submission-officer-tab"
-                onClick={() => setActiveTab('officers')}
+                data-testid="nav-policies-tab"
+                onClick={() => setActiveTab('policies')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                  activeTab === 'officers'
+                  activeTab === 'policies'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
                 }`}
               >
-                <UserCheck className="w-4 h-4" />
-                <span>{isRtl ? 'المكلّف برفع تقارير المركز الصحي' : 'Health Center Submission Officer'}</span>
+                <FileText className="w-4 h-4" />
+                <span>{isRtl ? 'السياسات والمعايير' : 'Policies & Standards'}</span>
               </button>
-            )}
 
-            {isQualityManager && (
-              <button
-                data-testid="nav-quality-officers-tab"
-                onClick={() => setActiveTab('quality-officers')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                  activeTab === 'quality-officers'
-                    ? 'border-zu-primary text-zu-primary'
-                    : 'border-transparent text-zu-text-muted hover:text-zu-text'
-                }`}
-              >
-                <Users className="w-4 h-4" />
-                <span>{isRtl ? 'مسؤولو الجودة والتكليف' : 'Quality Officers'}</span>
-              </button>
-            )}
+              {isQualityManager && (
+                <button
+                  data-testid="nav-governance-tab"
+                  onClick={() => setActiveTab('governance')}
+                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                    activeTab === 'governance'
+                      ? 'border-zu-primary text-zu-primary'
+                      : 'border-transparent text-zu-text-muted hover:text-zu-text'
+                  }`}
+                >
+                  <Users className="w-4 h-4" />
+                  <span>{isRtl ? 'التكليفات والحوكمة' : 'Assignments & Governance'}</span>
+                </button>
+              )}
 
-            <button
-              onClick={() => setActiveTab('units')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                activeTab === 'units'
-                  ? 'border-zu-primary text-zu-primary'
-                  : 'border-transparent text-zu-text-muted hover:text-zu-text'
-              }`}
-            >
-              <Building2 className="w-4 h-4" />
-              <span>{isRtl ? 'الهيكل المؤسسي' : 'Organizational Units'}</span>
-              <span className="text-[11px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded-full">
-                {units.length}
-              </span>
-            </button>
-
-            <button
-              data-testid="nav-v2-entities-tab"
-              onClick={() => setActiveTab('v2-entities')}
-              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                activeTab === 'v2-entities'
-                  ? 'border-zu-primary text-zu-primary'
-                  : 'border-transparent text-zu-text-muted hover:text-zu-text'
-              }`}
-            >
-              <ListTree className="w-4 h-4" />
-              <span>{isRtl ? 'مساحات عمل الجهات' : 'Entity Workspaces'}</span>
-              <span className="text-[11px] bg-indigo-100 text-indigo-800 font-bold px-1.5 py-0.5 rounded-full">
-                {units.filter((u) => isOperationalEntityUnit(u.code, u.unitType)).length || 23}
-              </span>
-            </button>
-          </div>
+              {isQualityManager && (
+                <button
+                  data-testid="nav-system-config-tab"
+                  onClick={() => setActiveTab('system-config')}
+                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                    activeTab === 'system-config'
+                      ? 'border-zu-primary text-zu-primary'
+                      : 'border-transparent text-zu-text-muted hover:text-zu-text'
+                  }`}
+                >
+                  <Settings2 className="w-4 h-4" />
+                  <span>{isRtl ? 'إعدادات النظام' : 'System Configuration'}</span>
+                </button>
+              )}
+            </div>
           )}
 
           <button
@@ -878,7 +877,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Tab 1: Quality Manager Dashboard */}
+        {/* Tab 1: Quality Manager Command Center (Single Primary Landing Page) */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
             {isQualityManager && (
@@ -886,7 +885,9 @@ export default function App() {
                 isRtl={isRtl}
                 audits={audits}
                 legacyMetrics={metrics}
-                onNavigateTab={(tab) => setActiveTab(tab)}
+                loadingAuditId={loadingAuditId}
+                onUrgentReview={handleUrgentReview}
+                onNavigateTab={navigateQmTab}
                 onDrilldownAudits={(status, unitId) => {
                   if (unitId) setFilterUnitId(unitId);
                   handleDrilldownFromDashboard(status || '');
@@ -894,7 +895,8 @@ export default function App() {
                 onOpenEntityWorkspace={(unitId, expCode) => {
                   setSelectedWorkspaceUnitId(unitId);
                   setSelectedWorkspaceEntityCode(expCode);
-                  setActiveTab('v2-entities');
+                  setDirectoryView('workspaces');
+                  setActiveTab('directory');
                 }}
                 onScheduleAudit={(unitId) => openScheduleModal(unitId)}
                 onOpenAuditDetails={openAuditDetails}
@@ -903,163 +905,6 @@ export default function App() {
                 onOpenReport={setAuditForReport}
               />
             )}
-
-            {/* Split Section: Institutional Audit Records + QM Urgent Actions */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 bg-white rounded-xl border border-zu-border shadow-xs p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h2 className="text-base font-bold text-zu-text">
-                      {isRtl ? 'سجل عمليات التدقيق المؤسسي' : 'Institutional Audit Records'}
-                    </h2>
-                    <p className="text-xs text-zu-text-muted">
-                      {isRtl ? 'العمليات المعتمدة والمجدولة في دورات التدقيق' : 'Active and scheduled audits across cycles'}
-                    </p>
-                  </div>
-                  {isQualityManager && (
-                    <button 
-                      onClick={() => openScheduleModal()}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zu-primary text-white text-xs font-medium hover:bg-zu-primary-dark transition-colors shadow-xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{isRtl ? 'جدولة تدقيق إداري جديد' : 'Schedule Audit'}</span>
-                    </button>
-                  )}
-                </div>
-
-                {metrics && metrics.recentAudits.length === 0 ? (
-                  <div className="text-center py-12 px-4 border border-dashed border-zu-border rounded-lg bg-zu-subtle/50">
-                    <div className="w-12 h-12 rounded-full bg-blue-50 text-zu-primary flex items-center justify-center mx-auto mb-3">
-                      <FileText className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-sm font-bold text-zu-text mb-1">
-                      {isRtl ? 'لا توجد عمليات تدقيق جارية حاليًا' : 'No active audits currently'}
-                    </h3>
-                    <p className="text-xs text-zu-text-muted max-w-md mx-auto mb-4">
-                      {isRtl 
-                        ? 'قاعدة البيانات الفعلية خالية من العمليات المجدولة (لا توجد بيانات وهمية). يمكنك البدء بجدولة أول عملية تدقيق إداري لوحدات الجامعة.'
-                        : 'Database contains zero operational records (no mock data). Start by scheduling the first administrative audit.'}
-                    </p>
-                    {isQualityManager && (
-                      <button
-                        onClick={() => openScheduleModal()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zu-primary text-white text-xs font-semibold hover:bg-zu-primary-dark transition-colors shadow-xs"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{isRtl ? 'جدولة أول تدقيق الآن' : 'Schedule First Audit Now'}</span>
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-right border-collapse">
-                      <thead>
-                        <tr className="bg-zu-subtle border-b border-zu-border text-zu-text-muted">
-                          <th className="p-3 font-semibold">{isRtl ? 'الوحدة التنظيمية' : 'Unit'}</th>
-                          <th className="p-3 font-semibold">{isRtl ? 'المعيار' : 'Standard'}</th>
-                          <th className="p-3 font-semibold">{isRtl ? 'الحالة' : 'Status'}</th>
-                          <th className="p-3 font-semibold">{isRtl ? 'المدقق الرئيس' : 'Lead Auditor'}</th>
-                          <th className="p-3 font-semibold">{isRtl ? 'الفترة' : 'Dates'}</th>
-                          <th className="p-3 font-semibold text-center">{isRtl ? 'الإجراء' : 'Action'}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zu-border">
-                        {metrics?.recentAudits.map(a => {
-                          const badge = getStatusBadge(a.currentStatus);
-                          return (
-                            <tr key={a.id} className="hover:bg-zu-subtle/40 transition-colors">
-                              <td className="p-3 font-medium text-zu-text">
-                                {isRtl ? a.organizationalUnitNameAr : a.organizationalUnitNameEn}
-                                <span className="block font-mono text-[10px] text-zu-text-muted" dir="ltr">{a.organizationalUnitCode}</span>
-                              </td>
-                              <td className="p-3 font-mono text-[11px] font-semibold text-zu-primary" dir="ltr">
-                                {a.standardCode}
-                              </td>
-                              <td className="p-3">
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge.bg}`}>
-                                  {badge.label}
-                                </span>
-                                <span className="block text-[10px] text-zu-text-muted mt-0.5">
-                                  {isRtl
-                                    ? `${a.evidenceCount} أدلة • ${a.openFindingsCount} ملاحظات`
-                                    : `${a.evidenceCount} evidence • ${a.openFindingsCount} open findings`}
-                                </span>
-                              </td>
-                              <td className="p-3 text-zu-text-muted">
-                                {a.leadAuditorNameAr || (isRtl ? 'غير محدد' : 'Unassigned')}
-                              </td>
-                              <td className="p-3 text-zu-text-muted font-mono text-[10px]" dir="ltr">
-                                {a.startDate} → {a.endDate}
-                              </td>
-                              <td className="p-3 text-center">
-                                <button
-                                  onClick={() => openAuditFullDetails(a.id)}
-                                  disabled={Boolean(loadingAuditId)}
-                                  className="px-2 py-1 rounded border border-zu-border bg-white hover:bg-zu-subtle text-zu-text text-[11px] font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                  {loadingAuditId === a.id ? (isRtl ? 'جاري التحميل...' : 'Loading...') : (isRtl ? 'عرض التفاصيل' : 'Details')}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              <div className="bg-white rounded-xl border border-zu-border shadow-xs p-6 flex flex-col">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-base font-bold text-zu-text">
-                    {isRtl ? 'إجراءات مدير الجودة العاجلة' : 'Quality Manager Urgent Actions'}
-                  </h2>
-                  <span className="text-xs bg-red-100 text-red-800 font-bold px-2 py-0.5 rounded-full">
-                    {metrics ? metrics.urgentActions : 0}
-                  </span>
-                </div>
-
-                {metrics && metrics.urgentActionItems.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-center justify-center py-8 text-center border border-dashed border-zu-border rounded-lg bg-zu-subtle/50 px-4">
-                    <CheckCircle2 className="w-10 h-10 text-status-success mb-2" />
-                    <h3 className="text-xs font-bold text-zu-text mb-1">
-                      {isRtl ? 'لا توجد مهام مستعجلة معلقة' : 'No pending urgent actions'}
-                    </h3>
-                    <p className="text-[11px] text-zu-text-muted">
-                      {isRtl ? 'لا توجد تقارير تدقيق بانتظار الاعتماد أو ملاحظات متأخرة.' : 'No audit reports awaiting approval or overdue findings.'}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {metrics?.urgentActionItems.map((item, idx) => (
-                      <div key={`${item.auditId}-${item.actionType}-${idx}`} className="p-3 rounded-lg border border-red-200 bg-red-50/50 text-xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-red-900">{item.unitNameAr}</span>
-                          <span className="text-[10px] font-semibold text-red-700 bg-red-100 px-1.5 py-0.5 rounded">
-                            {item.severity}
-                          </span>
-                        </div>
-                        <p className="text-zu-text-muted mb-2">{item.descriptionAr}</p>
-                        <div className="flex items-center justify-between text-[10px] text-red-700">
-                          <span>{isRtl ? 'تاريخ الاستحقاق: ' : 'Due: '}{item.dueDate}</span>
-                          <button 
-                            type="button"
-                            data-testid={`urgent-review-btn-${item.auditId}`}
-                            disabled={!item.auditId || Boolean(loadingAuditId)}
-                            onClick={() => handleUrgentReview(item)}
-                            className="font-bold underline hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {loadingAuditId === item.auditId
-                              ? (isRtl ? 'جاري التحميل...' : 'Loading...')
-                              : (isRtl ? 'مراجعة الآن' : 'Review')}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
           </div>
         )}
 
@@ -1097,74 +942,286 @@ export default function App() {
           />
         )}
 
-        {/* Tab 2S: Health Center Submissions & QM Review */}
+        {/* Tab: Submissions & Evidence Oversight (Distinct Domain Views) */}
         {activeTab === 'submissions' && isQualityManager && (
-          <QmIncomingSubmissionsView
-            isRtl={isRtl}
-            onSubmissionsChanged={() => loadData()}
-          />
+          <div className="space-y-4">
+            <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap gap-2 shadow-xs">
+              <button
+                type="button"
+                data-testid="submissions-subtab-incoming"
+                onClick={() => setSubmissionsView('incoming')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                  submissionsView === 'incoming' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                <Inbox className="w-3.5 h-3.5" />
+                <span>{isRtl ? 'التسليمات الواردة والمراجعة' : 'Incoming Submissions'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="submissions-subtab-evidence"
+                onClick={() => {
+                  setSubmissionsView('evidence');
+                  if (!crossEntityEvidence) {
+                    setLoadingCrossEvidence(true);
+                    fetchV2EvidenceOverview()
+                      .then(setCrossEntityEvidence)
+                      .catch(() => setCrossEntityEvidence(null))
+                      .finally(() => setLoadingCrossEvidence(false));
+                  }
+                }}
+                className={`px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                  submissionsView === 'evidence' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>{isRtl ? 'إشراف الأدلة والنواقص المؤسسية' : 'Cross-Entity Evidence & Missing Items'}</span>
+              </button>
+            </div>
+
+            {submissionsView === 'incoming' ? (
+              <QmIncomingSubmissionsView
+                isRtl={isRtl}
+                onSubmissionsChanged={() => loadData()}
+              />
+            ) : (
+              <div className="bg-white rounded-xl border border-zu-border p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-zu-text">
+                      {isRtl ? 'الإشراف المؤسسي على الأدلة والفحص الأمني' : 'Institutional Evidence & Security Scan Oversight'}
+                    </h2>
+                    <p className="text-xs text-zu-text-muted">
+                      {isRtl
+                        ? 'متابعة حالة الأدلة المرفوعة، البصمة الرقمية، ونواقص الأدلة عبر جميع الجهات بشكل منفصل عن مسار التسليمات.'
+                        : 'Track uploaded evidence integrity, security scan gates, and missing evidence across entities independently of submissions.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoadingCrossEvidence(true);
+                      fetchV2EvidenceOverview()
+                        .then(setCrossEntityEvidence)
+                        .finally(() => setLoadingCrossEvidence(false));
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-zu-border text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingCrossEvidence ? 'animate-spin' : ''}`} />
+                    <span>{isRtl ? 'تحديث' : 'Refresh'}</span>
+                  </button>
+                </div>
+
+                {crossEntityEvidence && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-zu-text-muted">{isRtl ? 'وثائق الأدلة' : 'Documents'}</div>
+                      <div className="text-lg font-bold text-zu-text">{crossEntityEvidence.totalDocuments}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                      <div className="text-emerald-800">{isRtl ? 'النسخ المفحوصة' : 'Verified Versions'}</div>
+                      <div className="text-lg font-bold text-emerald-700">{crossEntityEvidence.totalVerifiedVersions}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+                      <div className="text-amber-800">{isRtl ? 'تدقيقات ذات نواقص' : 'Audits with Gaps'}</div>
+                      <div className="text-lg font-bold text-amber-700">{crossEntityEvidence.missingEvidenceAudits.length}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-rose-50 border border-rose-200">
+                      <div className="text-rose-800">{isRtl ? 'بنود ناقصة' : 'Missing Items'}</div>
+                      <div className="text-lg font-bold text-rose-700">{crossEntityEvidence.totalMissingQuestions}</div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {audits.map((a) => (
+                    <div key={a.id} className="p-3 rounded-lg border border-zu-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-zu-text">{isRtl ? a.organizationalUnitNameAr : a.organizationalUnitNameEn}</span>
+                        <span className="ms-2 font-mono text-zu-primary">{a.standardCode}</span>
+                        <span className="ms-2 text-zu-text-muted">({a.currentStatus})</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveAuditForEvidence(a)}
+                        className="px-3 py-1.5 rounded-lg bg-zu-primary text-white font-semibold hover:bg-zu-primary-dark"
+                      >
+                        {isRtl ? 'فتح ساحة الأدلة' : 'Open Evidence Workspace'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
-        {/* Tab 2A: ISO Standards Catalog & Ratification */}
-        {activeTab === 'standards' && (
-          <StandardsCatalogView
-            standards={standards}
-            isRtl={isRtl}
-            isQualityManager={isQualityManager}
-            onRefreshStandards={() => loadData()}
-          />
-        )}
-
-        {/* Tab 2B: Policies & Procedures Management (Versioned Quality Policies Registry) */}
+        {/* Tab: Policies & Standards (Two Clearly Separated Sub-Tabs) */}
         {activeTab === 'policies' && (
-          <PolicyManagerView
-            isQualityManager={isQualityManager}
-            isRtl={isRtl}
-            audits={audits}
-            standards={standards}
-          />
-        )}
+          <div className="space-y-4">
+            <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap gap-2 shadow-xs">
+              <button
+                type="button"
+                data-testid="policies-subtab-registry"
+                onClick={() => setPoliciesView('policies')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                  policiesView === 'policies' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{isRtl ? 'السياسات والإجراءات' : 'Policies & Procedures'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="policies-subtab-standards"
+                onClick={() => setPoliciesView('standards')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                  policiesView === 'standards' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{isRtl ? 'المعايير القياسية المرجعية (ISO)' : 'ISO Reference Standards'}</span>
+                <span className="text-[11px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded-full">
+                  {standards.length}
+                </span>
+              </button>
+            </div>
 
-        {/* Tab 3: Institutional & Health Center Representative Governance */}
-        {activeTab === 'officers' && isQualityManager && (
-          <div className="space-y-6">
-            <HealthCenterRepSection isRtl={isRtl} />
-            <UnitRepresentativesSection isRtl={isRtl} />
+            {policiesView === 'policies' ? (
+              <PolicyManagerView
+                isQualityManager={isQualityManager}
+                isRtl={isRtl}
+                audits={audits}
+                standards={standards}
+                units={units}
+                assignedUnitCode={currentUser?.assignedUnitCode || null}
+              />
+            ) : (
+              <StandardsCatalogView
+                standards={standards}
+                isRtl={isRtl}
+                isQualityManager={isQualityManager}
+                onRefreshStandards={() => loadData()}
+              />
+            )}
           </div>
         )}
 
-        {/* Tab 3B: Quality Officers Lifecycle Governance (QM Exclusive) */}
-        {activeTab === 'quality-officers' && isQualityManager && (
-          <div className="space-y-6">
-            <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
+        {/* Tab: Assignments & Governance (Three Separate Role/Assignment Sections) */}
+        {activeTab === 'governance' && isQualityManager && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap gap-2 shadow-xs">
+              <button
+                type="button"
+                data-testid="nav-submission-officer-tab"
+                onClick={() => setGovernanceView('hc-rep')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  governanceView === 'hc-rep' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                {isRtl ? 'ممثل المركز الصحي (V1)' : 'Health Center Representative'}
+              </button>
+              <button
+                type="button"
+                data-testid="nav-unit-reps-tab"
+                onClick={() => setGovernanceView('unit-reps')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  governanceView === 'unit-reps' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                {isRtl ? 'ممثلو الكليات والجهات (V2)' : 'College & Unit Representatives'}
+              </button>
+              <button
+                type="button"
+                data-testid="nav-quality-officers-tab"
+                onClick={() => setGovernanceView('quality-officers')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  governanceView === 'quality-officers' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                {isRtl ? 'مسؤولو الجودة والتكليف' : 'Quality Officers'}
+              </button>
+            </div>
+
+            {governanceView === 'hc-rep' && <HealthCenterRepSection isRtl={isRtl} />}
+            {governanceView === 'unit-reps' && <UnitRepresentativesSection isRtl={isRtl} />}
+            {governanceView === 'quality-officers' && (
+              <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
+            )}
           </div>
         )}
 
-        {/* Tab 3C: V2 Multi-Entity Experiences & Catalogue Governance */}
-        {activeTab === 'v2-entities' && (
-          <V2EntityWorkspace
-            lang={lang}
-            isQualityManager={isQualityManager}
-            units={units}
-            audits={audits}
-            initialEntityCode={selectedWorkspaceEntityCode}
-            initialUnitId={selectedWorkspaceUnitId}
-            onReturnToCommandCenter={() => setActiveTab('dashboard')}
-            onScheduleForUnit={(unitId) => openScheduleModal(unitId)}
-            onPromoteAudit={setAuditToPromote}
-            onStartEvidenceCollection={setAuditToStartEvidence}
-            onOpenScope={setAuditForScope}
-            onOpenChecklist={setAuditForChecklist}
-            onOpenEvidenceWorkspace={setActiveAuditForEvidence}
-            onOpenFindings={setAuditForFindings}
-            onV1Transition={setAuditToTransition}
-            onOpenAiReview={setAuditForAiReview}
-            onOpenReport={setAuditForReport}
-          />
+        {/* Tab: System Configuration (QM Technical Governance) */}
+        {activeTab === 'system-config' && isQualityManager && (
+          <SystemConfigurationView isRtl={isRtl} isQualityManager={isQualityManager} />
         )}
 
-        {/* Tab 4: Organizational Units Overview (Hierarchical Tree + Flat Table) */}
-        {activeTab === 'units' && (
+        {/* Tab: Institutional Directory (Operational Directory 23 + Organizational Hierarchy 25) */}
+        {activeTab === 'directory' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="nav-v2-entities-tab"
+                  onClick={() => setDirectoryView('workspaces')}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                    directoryView === 'workspaces' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                  }`}
+                >
+                  <ListTree className="w-3.5 h-3.5" />
+                  <span>
+                    {isRtl
+                      ? `الدليل التشغيلي ومساحات العمل (${units.length > 0 ? units.filter((u) => isOperationalEntityUnit(u.code, u.unitType)).length : '—'})`
+                      : `Operational Directory & Workspaces (${units.length > 0 ? units.filter((u) => isOperationalEntityUnit(u.code, u.unitType)).length : '—'})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="nav-units-hierarchy-tab"
+                  onClick={() => setDirectoryView('hierarchy')}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                    directoryView === 'hierarchy' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>
+                    {isRtl
+                      ? `الهيكل التنظيمي المعتمد (${units.length})`
+                      : `Organizational Hierarchy (${units.length})`}
+                  </span>
+                </button>
+              </div>
+              <div className="text-[11px] text-zu-text-muted px-2">
+                {isRtl
+                  ? '23 جهة تشغيلية + 2 وحدتان هيكليتان = 25 سجلاً تنظيمياً'
+                  : '23 operational entities + 2 structural units = 25 organizational records'}
+              </div>
+            </div>
+
+            {directoryView === 'workspaces' && (
+              <V2EntityWorkspace
+                lang={lang}
+                isQualityManager={isQualityManager}
+                units={units}
+                audits={audits}
+                initialEntityCode={selectedWorkspaceEntityCode}
+                initialUnitId={selectedWorkspaceUnitId}
+                onReturnToCommandCenter={() => setActiveTab('dashboard')}
+                onScheduleForUnit={(unitId) => openScheduleModal(unitId)}
+                onPromoteAudit={setAuditToPromote}
+                onStartEvidenceCollection={setAuditToStartEvidence}
+                onOpenScope={setAuditForScope}
+                onOpenChecklist={setAuditForChecklist}
+                onOpenEvidenceWorkspace={setActiveAuditForEvidence}
+                onOpenFindings={setAuditForFindings}
+                onV1Transition={setAuditToTransition}
+                onOpenAiReview={setAuditForAiReview}
+                onOpenReport={setAuditForReport}
+              />
+            )}
+
+            {directoryView === 'hierarchy' && (
           <div className="bg-white rounded-xl border border-zu-border shadow-xs p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
               <div>
@@ -1314,6 +1371,8 @@ export default function App() {
                 </table>
               </div>
             )}
+          </div>
+        )}
           </div>
         )}
         </>

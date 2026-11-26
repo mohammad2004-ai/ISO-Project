@@ -168,6 +168,7 @@ test.describe('07. Phase 2B & Addendum — Health Center Rep Lifecycle (UI) + Fu
 
     // 1. QM logs in, assigns Rep 1 via Submission Officer tab -> Health Center Submission Officer section
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
+    await page.getByTestId('nav-governance-tab').click();
     await page.getByTestId('nav-submission-officer-tab').click();
     await expect(page.getByTestId('hc-rep-section')).toBeVisible();
     await expect(page.getByTestId('hc-rep-unassigned-state')).toBeVisible();
@@ -333,6 +334,7 @@ test.describe('07. Phase 2B & Addendum — Health Center Rep Lifecycle (UI) + Fu
     await page.locator('div.fixed button[aria-label="إغلاق"], div.fixed button[aria-label="Close"]').click();
 
     // QM opens Submission Officer tab -> Replaces Rep 1 with Rep 2 transactionally via UI
+    await page.getByTestId('nav-governance-tab').click();
     await page.getByTestId('nav-submission-officer-tab').click();
     await page.getByTestId('hc-rep-replace-btn').click();
     await page.getByTestId('hc-rep-candidate-select').selectOption(rep2UserId);
@@ -377,6 +379,7 @@ test.describe('07. Phase 2B & Addendum — Health Center Rep Lifecycle (UI) + Fu
 
     // 8. QM revokes Rep 2 via UI -> verifies Unassigned, Rep 2 stale JWT denied, submissions & history preserved
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
+    await page.getByTestId('nav-governance-tab').click();
     await page.getByTestId('nav-submission-officer-tab').click();
     await page.getByTestId('hc-rep-revoke-btn').click();
     await page

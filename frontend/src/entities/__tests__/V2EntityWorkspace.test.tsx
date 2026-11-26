@@ -75,37 +75,11 @@ describe('V2EntityWorkspace — Distinct 8-Entity Experiences & Governance', () 
 
     expect(screen.getByTestId('v2-entity-workspace')).toHaveAttribute('dir', 'rtl');
     expect(screen.getByText(/توجيه المشرف: تجربة كليات مخصصة/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('v2-subtab-checklist'));
     expect(screen.getByText(/COM-01-Q01/)).toBeInTheDocument();
   });
 
-  it('switches to LIBRARY in English LTR, shows source fidelity notice, and runs V2 Dry-Run checks', async () => {
-    vi.mocked(api.runV2CatalogueImportDryRun).mockResolvedValue({
-      sourceJsonPath: 'source.json',
-      sourceJsonSha256: '92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a',
-      sourceCatalogueId: 'ZU-V2',
-      sourcePdfFileName: 'guide.pdf',
-      sourcePdfSha256: 'b739',
-      targetChecklistCode: 'ZU_OFFICIAL_INTERNAL_AUDIT_BOOK',
-      targetVersion: '2.0',
-      sourceValidationPassed: true,
-      validationErrors: [],
-      commonDomainsCount: 9,
-      commonQuestionsCount: 24,
-      commonEvidenceItemsCount: 28,
-      entitySpecificDomainsCount: 30,
-      entitySpecificQuestionsCount: 48,
-      entitySpecificEvidenceItemsCount: 55,
-      uniqueDomainsCount: 39,
-      uniqueQuestionsCount: 72,
-      uniqueEvidenceItemsCount: 83,
-      questionsWithMissingEnTranslation: 72,
-      evidenceItemsWithMissingEnTranslation: 83,
-      activationGatePassed: false,
-      activationGateBlockingReasons: ['AUDIT_GATE_NOT_ALL_ALREADY_BOUND'],
-      v2AlreadyActiveAndExactMatch: false,
-      dryRunFingerprint: 'fp-v2-1234567890abcdef'
-    });
-
+  it('switches to LIBRARY in English LTR and shows source fidelity notice without governance card', async () => {
     render(<V2EntityWorkspace lang="en" isQualityManager={true} />);
 
     expect(screen.getByTestId('v2-entity-workspace')).toHaveAttribute('dir', 'ltr');
@@ -116,11 +90,7 @@ describe('V2EntityWorkspace — Distinct 8-Entity Experiences & Governance', () 
       expect(screen.getByText(/Source Fidelity Notice:/)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByTestId('btn-v2-import-dry-run'));
-    await waitFor(() => {
-      expect(screen.getByTestId('v2-import-dry-run-result')).toHaveTextContent('Domains: 39 | Questions: 72 | Evidence: 83');
-      expect(screen.getByTestId('v2-import-dry-run-result')).toHaveTextContent('Missing EN — Questions: 72 | Evidence: 83');
-    });
+    expect(screen.queryByTestId('btn-v2-import-dry-run')).toBeNull();
   });
 
   it('renders all 16 official Zarqa University colleges with independent workspaces and sub-tabs', async () => {

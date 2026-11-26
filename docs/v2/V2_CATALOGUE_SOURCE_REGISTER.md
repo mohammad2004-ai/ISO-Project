@@ -7,6 +7,7 @@
 - **SHA-256:** `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`
 - **Cover status wording:** `نسخة رسمية للاعتماد` (official version for approval)
 - **Project status:** Adopted as the selected source for the university's institutional checklist questions and required-evidence catalogue, by explicit project-owner direction.
+- **Superseding Clarification (2026-11-25, TASK V2-08):** This source was selected by the project owner as the V2 institutional checklist catalogue source (`نسخة رسمية للاعتماد` on cover); formal university-wide ratification and any future English translation/ISO normative clause crosswalk remain subject to formal institutional governance approval. In the runtime UI (`SystemConfigurationView`), structural/source dry-run validation (`uniqueDomainsCount`, `uniqueQuestionsCount`, `uniqueEvidenceItemsCount`) is explicitly separated from bilingual English translation readiness (`questionsWithMissingEnTranslation`, `evidenceItemsWithMissingEnTranslation`).
 
 ## 1. Important classification
 

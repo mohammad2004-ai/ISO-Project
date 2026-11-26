@@ -162,7 +162,8 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
     const runTag = Date.now().toString().slice(-6);
     await loginViaUi(page, TEST_ACCOUNTS.QM.employeeNumber, TEST_ACCOUNTS.QM.password);
 
-    // 1. Both Governance tabs exist and remain cleanly separated
+    // 1. Both Governance tabs exist and remain cleanly separated under Governance
+    await page.getByTestId('nav-governance-tab').click();
     const repTab = page.getByTestId('nav-submission-officer-tab');
     const qoTab = page.getByTestId('nav-quality-officers-tab');
     await expect(repTab).toBeVisible({ timeout: 10000 });
@@ -228,6 +229,7 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
 
     // 3. Reload browser & confirm active QO appointment persists from backend
     await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('nav-governance-tab').click();
     await page.getByTestId('nav-quality-officers-tab').click();
     await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/Active|معين ونشط/i, { timeout: 15000 });
     await expect(page.getByTestId('qo-current-officer-HEALTH_CENTER')).toContainText(appointReason1);
@@ -278,6 +280,7 @@ test.describe('01. Authentication, Role Boundaries, Quality Officer Governance &
 
     // 6. Reload & inspect preserved history (Terminated + Superceded) in UI & Native JSON
     await page.reload({ waitUntil: 'networkidle' });
+    await page.getByTestId('nav-governance-tab').click();
     await page.getByTestId('nav-quality-officers-tab').click();
     await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/غير مكلّف|Unassigned/i, { timeout: 15000 });
 
