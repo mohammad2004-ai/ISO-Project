@@ -123,7 +123,7 @@ test.describe('11. V2-05 All 16 Official Colleges, 7 Service/Admin Entities & 30
 
     // 1. Login as Synthetic Dentistry Rep (9915)
     await loginViaUi(page, '9915', TEST_ACCOUNTS.QM.password);
-    await expect(page.getByTestId('hc-submissions-workspace')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('unit-submissions-workspace-FAC_DENTISTRY')).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/FAC_DENTISTRY/).first()).toBeVisible();
     await expect(page.getByText('Dentistry Evidence Package').first()).toBeVisible({ timeout: 15000 });
 

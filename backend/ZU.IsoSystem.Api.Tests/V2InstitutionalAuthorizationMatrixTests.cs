@@ -426,5 +426,313 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal(HttpStatusCode.Forbidden, (await procRep.GetAsync("/api/v1/checklist/entities/HEALTH_CENTER/guide")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await procRep.GetAsync($"/api/v1/submissions?unitId={unitByCode["HEALTH_CENTER"]}")).StatusCode);
         }
+
+        private async Task<SubmissionRequestDetailDto> CreateUnitSubmissionRequestAsync(HttpClient qmClient, Guid unitId, string title)
+        {
+            var auditResp = await qmClient.PostAsJsonAsync("/api/v1/audits", new CreateAuditRequest
+            {
+                OrganizationalUnitId = unitId,
+                IsoStandardId = Iso9001StandardId,
+                StartDate = DateTime.UtcNow.AddDays(1),
+                EndDate = DateTime.UtcNow.AddDays(10),
+                IdempotencyKey = $"V2091_AUD_{Guid.NewGuid():N}"
+            });
+            Assert.Equal(HttpStatusCode.Created, auditResp.StatusCode);
+            var audit = await auditResp.Content.ReadFromJsonAsync<AuditItemDto>();
+
+            var subResp = await qmClient.PostAsJsonAsync("/api/v1/submissions", new CreateSubmissionRequestDto
+            {
+                AuditId = audit!.Id,
+                Title = title,
+                Description = $"Isolated submission request for {unitId}"
+            });
+            Assert.True(subResp.IsSuccessStatusCode);
+            return (await subResp.Content.ReadFromJsonAsync<SubmissionRequestDetailDto>())!;
+        }
+
+        private static MultipartFormDataContent CreatePdfUploadContent(string fileName = "evidence.pdf")
+        {
+            var form = new MultipartFormDataContent();
+            var bytes = System.Text.Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF");
+            var fileContent = new ByteArrayContent(bytes);
+            fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
+            form.Add(fileContent, "file", fileName);
+            form.Add(new StringContent("Test attachment"), "description");
+            return form;
+        }
+
+        [Fact]
+        public async Task Scenario_P_V1HealthCenterRep_SubmissionEventsRecordHealthCenterRepRole()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var hcUnitId = overview!.Entities.First(e => e.Code == "HEALTH_CENTER").UnitId;
+
+            var sub = await CreateUnitSubmissionRequestAsync(qmClient, hcUnitId, "HC Actor Attribution");
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var activeHcReps = await db.UserRoleAssignments
+                    .Where(a => a.RoleName == CallerAccessContext.HealthCenterRepRole && a.RevokedAtUtc == null)
+                    .ToListAsync();
+                foreach (var a in activeHcReps)
+                {
+                    a.RevokedAtUtc = DateTime.UtcNow;
+                }
+                await db.SaveChangesAsync();
+            }
+            var (hcUserId, _, hcRep) = await CreateAndAuthenticateRepAsync(hcUnitId, CallerAccessContext.HealthCenterRepRole);
+
+            var draftResp = await hcRep.PutAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/draft", new
+            {
+                executiveSummary = "HC Draft Summary",
+                expectedVersionToken = sub.Request.VersionToken
+            });
+            Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+
+            using var uploadContent = CreatePdfUploadContent("hc-evidence.pdf");
+            var uploadResp = await hcRep.PostAsync($"/api/v1/submissions/{sub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+
+            var detailAfterUpload = await hcRep.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{sub.Request.Id}");
+            var submitResp = await hcRep.PostAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/submit", new
+            {
+                executiveSummary = "HC Final Summary",
+                expectedVersionToken = detailAfterUpload!.Request.VersionToken,
+                idempotencyKey = $"HC_SUB_{Guid.NewGuid():N}"
+            });
+            Assert.Equal(HttpStatusCode.OK, submitResp.StatusCode);
+            var submitted = await submitResp.Content.ReadFromJsonAsync<SubmissionRequestDetailDto>();
+
+            var repEvents = submitted!.Events.Where(e => e.ActorUserId == hcUserId).ToList();
+            Assert.Equal(3, repEvents.Count);
+            Assert.All(repEvents, e =>
+            {
+                Assert.Equal(CallerAccessContext.HealthCenterRepRole, e.ActorRole);
+                Assert.Equal(1, e.RevisionNumber);
+            });
+        }
+
+        [Fact]
+        public async Task Scenario_Q_V2UnitRep_SubmissionEventsRecordUnitRepresentativeRole()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var itUnitId = overview!.Entities.First(e => e.Code == "FAC_IT").UnitId;
+
+            var sub = await CreateUnitSubmissionRequestAsync(qmClient, itUnitId, "FAC_IT Actor Attribution");
+            var (itUserId, _, itRep) = await CreateAndAuthenticateRepAsync(itUnitId, CallerAccessContext.UnitRepRole);
+
+            var draftResp = await itRep.PutAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/draft", new
+            {
+                executiveSummary = "FAC_IT Draft Summary",
+                expectedVersionToken = sub.Request.VersionToken
+            });
+            Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+
+            using var uploadContent = CreatePdfUploadContent("it-evidence.pdf");
+            var uploadResp = await itRep.PostAsync($"/api/v1/submissions/{sub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+
+            var detailAfterUpload = await itRep.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{sub.Request.Id}");
+            var submitResp = await itRep.PostAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/submit", new
+            {
+                executiveSummary = "FAC_IT Final Summary",
+                expectedVersionToken = detailAfterUpload!.Request.VersionToken,
+                idempotencyKey = $"IT_SUB_{Guid.NewGuid():N}"
+            });
+            Assert.Equal(HttpStatusCode.OK, submitResp.StatusCode);
+            var submitted = await submitResp.Content.ReadFromJsonAsync<SubmissionRequestDetailDto>();
+
+            Assert.Equal(itUnitId, submitted!.Request.OrganizationalUnitId);
+            var repEvents = submitted.Events.Where(e => e.ActorUserId == itUserId).ToList();
+            Assert.Equal(3, repEvents.Count);
+            Assert.All(repEvents, e =>
+            {
+                Assert.Equal(CallerAccessContext.UnitRepRole, e.ActorRole);
+                Assert.NotEqual(CallerAccessContext.HealthCenterRepRole, e.ActorRole);
+                Assert.Equal(1, e.RevisionNumber);
+            });
+        }
+
+        [Fact]
+        public async Task Scenario_R_CrossUnitSubmissionMutation_IsRejected_With403_AndWritesNoEvent()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            var libSub = await CreateUnitSubmissionRequestAsync(qmClient, unitByCode["LIBRARY"], "LIBRARY Protected Request");
+            var (_, _, itRep) = await CreateAndAuthenticateRepAsync(unitByCode["FAC_IT"], CallerAccessContext.UnitRepRole);
+
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.GetAsync($"/api/v1/submissions/{libSub.Request.Id}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.PutAsJsonAsync($"/api/v1/submissions/{libSub.Request.Id}/draft", new
+            {
+                executiveSummary = "Cross-unit mutation attempt",
+                expectedVersionToken = libSub.Request.VersionToken
+            })).StatusCode);
+
+            using var uploadContent = CreatePdfUploadContent("cross-unit.pdf");
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.PostAsync($"/api/v1/submissions/{libSub.Request.Id}/attachments", uploadContent)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await itRep.PostAsJsonAsync($"/api/v1/submissions/{libSub.Request.Id}/submit", new
+            {
+                executiveSummary = "Cross-unit submit attempt",
+                expectedVersionToken = libSub.Request.VersionToken
+            })).StatusCode);
+
+            var libDetail = await qmClient.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{libSub.Request.Id}");
+            Assert.Equal("Requested", libDetail!.Request.Status);
+            Assert.Single(libDetail.Events);
+        }
+
+        [Fact]
+        public async Task Scenario_S_InvalidOrAmbiguousRepAssignment_IsRejected_WithoutHealthCenterFallback()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            var itSub = await CreateUnitSubmissionRequestAsync(qmClient, unitByCode["FAC_IT"], "Invalid Assignment Guard");
+            var hcSub = await CreateUnitSubmissionRequestAsync(qmClient, unitByCode["HEALTH_CENTER"], "Ambiguous HC Guard");
+
+            // 1. Storage integrity rejects ROLE_HEALTH_CENTER_REP assigned to non-HC unit (FAC_IT)
+            await Assert.ThrowsAsync<ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException>(async () =>
+            {
+                await CreateAndAuthenticateRepAsync(unitByCode["FAC_IT"], CallerAccessContext.HealthCenterRepRole);
+            });
+
+            // 2. Revoked assignment -> rejected
+            var (revokedUserId, _, revokedRep) = await CreateAndAuthenticateRepAsync(unitByCode["FAC_IT"], CallerAccessContext.UnitRepRole);
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var assignment = await db.UserRoleAssignments.FirstAsync(a => a.UserId == revokedUserId);
+                assignment.RevokedAtUtc = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal(HttpStatusCode.Forbidden, (await revokedRep.PutAsJsonAsync($"/api/v1/submissions/{itSub.Request.Id}/draft", new
+            {
+                executiveSummary = "Revoked rep attempt",
+                expectedVersionToken = itSub.Request.VersionToken
+            })).StatusCode);
+
+            // 3. Inactive user -> rejected
+            var (inactiveUserId, _, inactiveRep) = await CreateAndAuthenticateRepAsync(unitByCode["FAC_IT"], CallerAccessContext.UnitRepRole);
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var user = await db.Users.FirstAsync(u => u.Id == inactiveUserId);
+                user.IsActive = false;
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal(HttpStatusCode.Forbidden, (await inactiveRep.PutAsJsonAsync($"/api/v1/submissions/{itSub.Request.Id}/draft", new
+            {
+                executiveSummary = "Inactive user attempt",
+                expectedVersionToken = itSub.Request.VersionToken
+            })).StatusCode);
+
+            // 4. Ambiguous dual rep assignment on HEALTH_CENTER -> rejected cleanly
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var activeHcReps = await db.UserRoleAssignments
+                    .Where(a => a.RoleName == CallerAccessContext.HealthCenterRepRole && a.RevokedAtUtc == null)
+                    .ToListAsync();
+                foreach (var a in activeHcReps)
+                {
+                    a.RevokedAtUtc = DateTime.UtcNow;
+                }
+                await db.SaveChangesAsync();
+            }
+            var (ambUserId, _, ambRep) = await CreateAndAuthenticateRepAsync(unitByCode["HEALTH_CENTER"], CallerAccessContext.HealthCenterRepRole);
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                db.UserRoleAssignments.Add(new UserRoleAssignment
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ambUserId,
+                    RoleName = CallerAccessContext.UnitRepRole,
+                    OrganizationalUnitId = unitByCode["HEALTH_CENTER"],
+                    AssignedAtUtc = DateTime.UtcNow
+                });
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal(HttpStatusCode.Forbidden, (await ambRep.PutAsJsonAsync($"/api/v1/submissions/{hcSub.Request.Id}/draft", new
+            {
+                executiveSummary = "Ambiguous dual-role attempt",
+                expectedVersionToken = hcSub.Request.VersionToken
+            })).StatusCode);
+        }
+
+        [Fact]
+        public async Task Scenario_T_All23OperationalEntities_ExecuteSubmissionAndActorRoleMatrix()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            Assert.Equal(23, overview!.Entities.Count);
+
+            var unitByCode = overview.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+            foreach (var entity in overview.Entities)
+            {
+                var expectedRole = string.Equals(entity.Code, "HEALTH_CENTER", StringComparison.OrdinalIgnoreCase)
+                    ? CallerAccessContext.HealthCenterRepRole
+                    : CallerAccessContext.UnitRepRole;
+
+                if (expectedRole == CallerAccessContext.HealthCenterRepRole)
+                {
+                    using var scope = _factory.Services.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                    var activeHcReps = await db.UserRoleAssignments
+                        .Where(a => a.RoleName == CallerAccessContext.HealthCenterRepRole && a.RevokedAtUtc == null)
+                        .ToListAsync();
+                    foreach (var a in activeHcReps)
+                    {
+                        a.RevokedAtUtc = DateTime.UtcNow;
+                    }
+                    await db.SaveChangesAsync();
+                }
+
+                var sub = await CreateUnitSubmissionRequestAsync(qmClient, entity.UnitId, $"Matrix-{entity.Code}");
+                var (repUserId, _, repClient) = await CreateAndAuthenticateRepAsync(entity.UnitId, expectedRole);
+
+                // Own guide & submissions list succeed
+                Assert.Equal(HttpStatusCode.OK, (await repClient.GetAsync($"/api/v1/checklist/entities/{entity.Code}/guide")).StatusCode);
+                var listResp = await repClient.GetAsync($"/api/v1/submissions?unitId={entity.UnitId}");
+                Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
+
+                // Draft save + submit succeed and persist exact ActorRole
+                var draftResp = await repClient.PutAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/draft", new
+                {
+                    executiveSummary = $"Draft for {entity.Code}",
+                    expectedVersionToken = sub.Request.VersionToken
+                });
+                Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+                var afterDraft = await draftResp.Content.ReadFromJsonAsync<SubmissionRequestDetailDto>();
+
+                var submitResp = await repClient.PostAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/submit", new
+                {
+                    executiveSummary = $"Submit for {entity.Code}",
+                    expectedVersionToken = afterDraft!.Request.VersionToken,
+                    idempotencyKey = $"MTX_{entity.Code}_{Guid.NewGuid():N}"
+                });
+                Assert.Equal(HttpStatusCode.OK, submitResp.StatusCode);
+                var submitted = await submitResp.Content.ReadFromJsonAsync<SubmissionRequestDetailDto>();
+
+                var repEvents = submitted!.Events.Where(e => e.ActorUserId == repUserId).ToList();
+                Assert.Equal(2, repEvents.Count);
+                Assert.All(repEvents, e => Assert.Equal(expectedRole, e.ActorRole));
+
+                // Cross-entity access rejected with 403
+                var otherCode = entity.Code == "FAC_IT" ? "FAC_ARTS" : "FAC_IT";
+                Assert.Equal(HttpStatusCode.Forbidden, (await repClient.GetAsync($"/api/v1/submissions?unitId={unitByCode[otherCode]}")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await repClient.GetAsync($"/api/v1/checklist/entities/{otherCode}/guide")).StatusCode);
+            }
+        }
     }
 }
