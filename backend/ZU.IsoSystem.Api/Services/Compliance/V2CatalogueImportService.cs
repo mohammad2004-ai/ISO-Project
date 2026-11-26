@@ -26,7 +26,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
         public const string ExpectedCatalogueId = "ZU_INTERNAL_AUDIT_CATALOGUE_ISO21001_2025";
         public const string ExpectedPdfFileName = "كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf";
         public const string ExpectedPdfSha256 = "b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3";
-        public const string ExpectedSourceJsonSha256 = "92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a";
+        public const string ExpectedSourceJsonSha256 = "c36746f99ef8174d24873c1eb408a8a0a81a27a500b7bf9fff222ba5b775c23c";
         public const int ExpectedPdfPageCount = 10;
         public const long ExpectedPdfFileSizeBytes = 396258;
         public const string DefaultRelativeSourceJsonPath = "docs/v2/source-data/zu_university_internal_audit_catalogue_iso21001_2025.json";
@@ -693,7 +693,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                     }
                     if (!seenQuestionCodes.Add(q.Code))
                         errors.Add($"Duplicate question code '{q.Code}'.");
-                    if (q.TranslationEn == null) localMissingEnQ++;
+                    if (string.IsNullOrWhiteSpace(q.TranslationEn)) localMissingEnQ++;
 
                     qCount++;
                     qSeqInDom++;
@@ -723,7 +723,7 @@ namespace ZU.IsoSystem.Api.Services.Compliance
                     }
                     if (!seenEvidenceCodes.Add(e.Code))
                         errors.Add($"Duplicate evidence code '{e.Code}'.");
-                    if (e.TranslationEn == null) localMissingEnEv++;
+                    if (string.IsNullOrWhiteSpace(e.TranslationEn)) localMissingEnEv++;
 
                     eCount++;
                     eSeqInDom++;

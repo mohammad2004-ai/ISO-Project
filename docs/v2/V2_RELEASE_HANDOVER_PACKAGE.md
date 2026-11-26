@@ -1,9 +1,9 @@
 # ZU-ISO-System V2 — Release, Operations & University Handover Package
 
-- **Version:** `2.0.0-rc1`
+- **Version:** `2.0.0-rc2`
 - **Branch:** `v2/planning`
 - **Frozen V1 Baseline (`main`):** `61b0b1df647dea195ccdc3a51e3d673f5f39eedc`
-- **Target Standard:** Zarqa University Internal Audit Catalogue aligned to ISO 21001:2025 (`SHA-256: 92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a`)
+- **Target Standard:** Zarqa University Internal Audit Catalogue aligned to ISO 21001:2025 (PDF `SHA-256: b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`; Structured Bilingual JSON `SHA-256: c36746f99ef8174d24873c1eb408a8a0a81a27a500b7bf9fff222ba5b775c23c`, superseding historical Arabic-only JSON `92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a`)
 
 ---
 
