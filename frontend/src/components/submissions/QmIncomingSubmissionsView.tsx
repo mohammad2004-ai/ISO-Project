@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { SubmissionRequestSummaryDto } from '../../types/api';
 import { listSubmissions } from '../../services/api';
+import { mapSafeApiError } from '../../utils/safeApiError';
 import { SubmissionStatusBadge } from './SubmissionStatusBadge';
 import { CreateSubmissionRequestModal } from './CreateSubmissionRequestModal';
 import { SubmissionReviewModal } from './SubmissionReviewModal';
@@ -39,11 +40,8 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
     try {
       const data = await listSubmissions();
       setRequests(data);
-    } catch (err: any) {
-      setError(
-        err?.message ||
-          (isRtl ? 'تعذر تحميل تسليمات المركز الصحي الواردة' : 'Failed to load incoming Health Center submissions')
-      );
+    } catch (err: unknown) {
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setLoading(false);
     }

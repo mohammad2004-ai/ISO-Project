@@ -887,5 +887,114 @@ namespace ZU.IsoSystem.Api.Tests
             var att = reloaded.Revisions.SelectMany(r => r.Attachments).First(a => a.Id == uploaded.Id);
             Assert.False(att.IsRemoved);
         }
+
+        [Fact]
+        public async Task Scenario_X2_InactiveUser_CannotRemoveAttachment()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var itUnitId = overview!.Entities.First(e => e.Code == "FAC_IT").UnitId;
+
+            var sub = await CreateUnitSubmissionRequestAsync(qmClient, itUnitId, "Inactive User Attachment Removal Guard");
+            var (itUserId, _, itRep) = await CreateAndAuthenticateRepAsync(itUnitId, CallerAccessContext.UnitRepRole);
+
+            using var uploadContent = CreatePdfUploadContent("inactive-guard.pdf");
+            var uploadResp = await itRep.PostAsync($"/api/v1/submissions/{sub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<SubmissionAttachmentDto>();
+            Assert.NotNull(uploaded);
+            Assert.False(uploaded!.IsRemoved);
+
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var user = await db.Users.FirstAsync(u => u.Id == itUserId);
+                user.IsActive = false;
+                await db.SaveChangesAsync();
+            }
+
+            var inactiveDelete = await itRep.DeleteAsync($"/api/v1/submissions/{sub.Request.Id}/attachments/{uploaded.Id}");
+            Assert.Equal(HttpStatusCode.Forbidden, inactiveDelete.StatusCode);
+
+            var reloaded = await qmClient.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{sub.Request.Id}");
+            Assert.NotNull(reloaded);
+            Assert.DoesNotContain(reloaded!.Events, e => e.EventType == "AttachmentRemoved");
+            Assert.Contains(reloaded.Events, e => e.EventType == "AttachmentUploaded" && e.ActorUserId == itUserId);
+            var att = reloaded.Revisions.SelectMany(r => r.Attachments).First(a => a.Id == uploaded.Id);
+            Assert.False(att.IsRemoved);
+        }
+
+        [Fact]
+        public async Task Scenario_Y_AmbiguousDualRoleAssignment_CannotRemoveAttachment()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var hcUnitId = overview!.Entities.First(e => e.Code == "HEALTH_CENTER").UnitId;
+
+            var hcSub = await CreateUnitSubmissionRequestAsync(qmClient, hcUnitId, "Ambiguous Dual-Role Attachment Removal Guard");
+
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var activeHcReps = await db.UserRoleAssignments
+                    .Where(a => a.RoleName == CallerAccessContext.HealthCenterRepRole && a.RevokedAtUtc == null)
+                    .ToListAsync();
+                foreach (var a in activeHcReps)
+                {
+                    a.RevokedAtUtc = DateTime.UtcNow;
+                }
+                await db.SaveChangesAsync();
+            }
+
+            var (hcUserId, _, hcRep) = await CreateAndAuthenticateRepAsync(hcUnitId, CallerAccessContext.HealthCenterRepRole);
+
+            var draftResp = await hcRep.PutAsJsonAsync($"/api/v1/submissions/{hcSub.Request.Id}/draft", new
+            {
+                executiveSummary = "HC Draft Before Ambiguous Role Conflict",
+                expectedVersionToken = hcSub.Request.VersionToken
+            });
+            Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+
+            using var uploadContent = CreatePdfUploadContent("hc-ambiguous-guard.pdf");
+            var uploadResp = await hcRep.PostAsync($"/api/v1/submissions/{hcSub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<SubmissionAttachmentDto>();
+            Assert.NotNull(uploaded);
+            Assert.False(uploaded!.IsRemoved);
+
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                db.UserRoleAssignments.Add(new UserRoleAssignment
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = hcUserId,
+                    RoleName = CallerAccessContext.UnitRepRole,
+                    OrganizationalUnitId = hcUnitId,
+                    AssignedAtUtc = DateTime.UtcNow
+                });
+                await db.SaveChangesAsync();
+
+                var activeRoles = await db.UserRoleAssignments
+                    .Where(a => a.UserId == hcUserId && a.OrganizationalUnitId == hcUnitId && a.RevokedAtUtc == null)
+                    .Select(a => a.RoleName)
+                    .ToListAsync();
+                Assert.Contains(CallerAccessContext.HealthCenterRepRole, activeRoles);
+                Assert.Contains(CallerAccessContext.UnitRepRole, activeRoles);
+            }
+
+            var ambiguousDelete = await hcRep.DeleteAsync($"/api/v1/submissions/{hcSub.Request.Id}/attachments/{uploaded.Id}");
+            Assert.Equal(HttpStatusCode.Forbidden, ambiguousDelete.StatusCode);
+
+            var reloaded = await qmClient.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{hcSub.Request.Id}");
+            Assert.NotNull(reloaded);
+            Assert.Single(reloaded!.Revisions);
+            Assert.DoesNotContain(reloaded.Events, e => e.EventType == "AttachmentRemoved");
+            Assert.Contains(reloaded.Events, e => e.EventType == "AttachmentUploaded" && e.ActorUserId == hcUserId);
+            var att = reloaded.Revisions.SelectMany(r => r.Attachments).First(a => a.Id == uploaded.Id);
+            Assert.False(att.IsRemoved);
+        }
     }
 }
