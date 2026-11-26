@@ -22,6 +22,7 @@ import {
 } from '../../services/api';
 import { SubmissionStatusBadge } from './SubmissionStatusBadge';
 import { SubmissionRevisionTimeline } from './SubmissionRevisionTimeline';
+import { mapSafeApiError } from '../../utils/safeApiError';
 
 interface SubmissionPackageModalProps {
   requestId: string | null;
@@ -108,8 +109,8 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
     try {
       const data = await getSubmissionDetail(requestId);
       syncFormFromDetail(data);
-    } catch (err: any) {
-      setError(err?.message || (isRtl ? 'تعذر تحميل تفاصيل طلب التسليم' : 'Failed to load submission details'));
+    } catch (err: unknown) {
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setLoading(false);
     }
@@ -178,8 +179,8 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
       setSuccessMsg(isRtl ? 'تم رفع المرفق بنجاح ووضعه في قائمة المسودة.' : 'Attachment uploaded to draft.');
       await loadDetail();
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'فشل رفع المرفق' : 'Attachment upload failed'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setUploading(false);
     }
@@ -194,8 +195,8 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
       syncFormFromDetail(updated);
       setSuccessMsg(isRtl ? 'تمت إزالة المرفق من المسودة.' : 'Attachment removed from draft.');
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر إزالة المرفق' : 'Failed to remove attachment'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setRemovingId(null);
     }
@@ -219,8 +220,8 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
       syncFormFromDetail(updated);
       setSuccessMsg(isRtl ? 'تم حفظ المسودة بنجاح.' : 'Draft saved successfully.');
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر حفظ المسودة' : 'Failed to save draft'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setSavingDraft(false);
     }
@@ -281,8 +282,8 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
             : 'Submission package submitted for Quality Manager review.'
       );
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'فشل إرسال الحزمة' : 'Failed to submit package'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setSubmitting(false);
     }
@@ -302,8 +303,8 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر تنزيل المرفق' : 'Failed to download attachment'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setDownloadingId(null);
     }
@@ -324,7 +325,9 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
               {detail && <SubmissionStatusBadge status={detail.request.status} isRtl={isRtl} />}
             </div>
             <p className="text-[11px] text-zu-text-muted mt-0.5">
-              {isRtl ? 'بوابة المركز الصحي — إعداد وتقديم التقارير والملفات الداعمة' : 'Health Center Portal — Prepare & Submit Report Package'}
+              {isRtl
+                ? `بوابة ${detail?.request.unitNameAr || detail?.request.unitCode || 'الجهة'} — إعداد وتقديم التقارير والملفات الداعمة`
+                : `${detail?.request.unitNameEn || detail?.request.unitCode || 'Entity'} Portal — Prepare & Submit Report Package`}
             </p>
           </div>
           <button
@@ -489,7 +492,9 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
                         value={executiveSummary}
                         onChange={(e) => setExecutiveSummary(e.target.value)}
                         placeholder={
-                          isRtl ? 'أدخل ملخص التقرير التنفيذي للمركز الصحي...' : 'Enter Health Center executive summary...'
+                          isRtl
+                            ? `أدخل ملخص التقرير التنفيذي لـ ${detail?.request.unitNameAr || 'الجهة'}...`
+                            : `Enter ${detail?.request.unitNameEn || 'entity'} executive summary...`
                         }
                         className="w-full rounded-lg border border-zu-border px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/30"
                       />

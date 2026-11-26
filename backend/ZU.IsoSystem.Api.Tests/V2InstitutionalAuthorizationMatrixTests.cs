@@ -734,5 +734,158 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal(HttpStatusCode.Forbidden, (await repClient.GetAsync($"/api/v1/checklist/entities/{otherCode}/guide")).StatusCode);
             }
         }
+
+        [Fact]
+        public async Task Scenario_U_V1HealthCenterRep_AttachmentRemoval_RecordsHealthCenterRepRole()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var hcUnitId = overview!.Entities.First(e => e.Code == "HEALTH_CENTER").UnitId;
+
+            var sub = await CreateUnitSubmissionRequestAsync(qmClient, hcUnitId, "HC Attachment Removal Attribution");
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var activeHcReps = await db.UserRoleAssignments
+                    .Where(a => a.RoleName == CallerAccessContext.HealthCenterRepRole && a.RevokedAtUtc == null)
+                    .ToListAsync();
+                foreach (var a in activeHcReps)
+                {
+                    a.RevokedAtUtc = DateTime.UtcNow;
+                }
+                await db.SaveChangesAsync();
+            }
+            var (hcUserId, _, hcRep) = await CreateAndAuthenticateRepAsync(hcUnitId, CallerAccessContext.HealthCenterRepRole);
+
+            var draftResp = await hcRep.PutAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/draft", new
+            {
+                executiveSummary = "HC Draft Before Removal",
+                expectedVersionToken = sub.Request.VersionToken
+            });
+            Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+
+            using var uploadContent = CreatePdfUploadContent("hc-removable.pdf");
+            var uploadResp = await hcRep.PostAsync($"/api/v1/submissions/{sub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<SubmissionAttachmentDto>();
+            Assert.NotNull(uploaded);
+
+            var deleteResp = await hcRep.DeleteAsync($"/api/v1/submissions/{sub.Request.Id}/attachments/{uploaded!.Id}");
+            Assert.Equal(HttpStatusCode.OK, deleteResp.StatusCode);
+
+            var reloaded = await hcRep.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{sub.Request.Id}");
+            Assert.NotNull(reloaded);
+
+            var uploadEvent = reloaded!.Events.FirstOrDefault(e => e.EventType == "AttachmentUploaded" && e.ActorUserId == hcUserId);
+            var removeEvent = reloaded.Events.FirstOrDefault(e => e.EventType == "AttachmentRemoved" && e.ActorUserId == hcUserId);
+            Assert.NotNull(uploadEvent);
+            Assert.NotNull(removeEvent);
+            Assert.Equal(CallerAccessContext.HealthCenterRepRole, uploadEvent!.ActorRole);
+            Assert.Equal(CallerAccessContext.HealthCenterRepRole, removeEvent!.ActorRole);
+            Assert.Equal(1, removeEvent.RevisionNumber);
+            Assert.All(reloaded.Revisions.SelectMany(r => r.Attachments).Where(a => a.Id == uploaded.Id), a => Assert.True(a.IsRemoved));
+        }
+
+        [Fact]
+        public async Task Scenario_V_V2UnitRep_AttachmentRemoval_RecordsUnitRepresentativeRole()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var itUnitId = overview!.Entities.First(e => e.Code == "FAC_IT").UnitId;
+
+            var sub = await CreateUnitSubmissionRequestAsync(qmClient, itUnitId, "FAC_IT Attachment Removal Attribution");
+            var (itUserId, _, itRep) = await CreateAndAuthenticateRepAsync(itUnitId, CallerAccessContext.UnitRepRole);
+
+            var draftResp = await itRep.PutAsJsonAsync($"/api/v1/submissions/{sub.Request.Id}/draft", new
+            {
+                executiveSummary = "FAC_IT Draft Before Removal",
+                expectedVersionToken = sub.Request.VersionToken
+            });
+            Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+
+            using var uploadContent = CreatePdfUploadContent("it-removable.pdf");
+            var uploadResp = await itRep.PostAsync($"/api/v1/submissions/{sub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<SubmissionAttachmentDto>();
+            Assert.NotNull(uploaded);
+
+            var deleteResp = await itRep.DeleteAsync($"/api/v1/submissions/{sub.Request.Id}/attachments/{uploaded!.Id}");
+            Assert.Equal(HttpStatusCode.OK, deleteResp.StatusCode);
+
+            var reloaded = await itRep.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{sub.Request.Id}");
+            Assert.NotNull(reloaded);
+            Assert.Equal(itUnitId, reloaded!.Request.OrganizationalUnitId);
+
+            var uploadEvent = reloaded.Events.FirstOrDefault(e => e.EventType == "AttachmentUploaded" && e.ActorUserId == itUserId);
+            var removeEvent = reloaded.Events.FirstOrDefault(e => e.EventType == "AttachmentRemoved" && e.ActorUserId == itUserId);
+            Assert.NotNull(uploadEvent);
+            Assert.NotNull(removeEvent);
+            Assert.Equal(CallerAccessContext.UnitRepRole, uploadEvent!.ActorRole);
+            Assert.Equal(CallerAccessContext.UnitRepRole, removeEvent!.ActorRole);
+            Assert.NotEqual(CallerAccessContext.HealthCenterRepRole, removeEvent.ActorRole);
+            Assert.Equal(1, removeEvent.RevisionNumber);
+            Assert.All(reloaded.Revisions.SelectMany(r => r.Attachments).Where(a => a.Id == uploaded.Id), a => Assert.True(a.IsRemoved));
+        }
+
+        [Fact]
+        public async Task Scenario_W_CrossUnitAttachmentRemoval_IsRejected_With403_AndWritesNoEvent()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            var libSub = await CreateUnitSubmissionRequestAsync(qmClient, unitByCode["LIBRARY"], "LIBRARY Protected Attachment");
+            var (_, _, libRep) = await CreateAndAuthenticateRepAsync(unitByCode["LIBRARY"], CallerAccessContext.UnitRepRole);
+            var (_, _, itRep) = await CreateAndAuthenticateRepAsync(unitByCode["FAC_IT"], CallerAccessContext.UnitRepRole);
+
+            using var uploadContent = CreatePdfUploadContent("lib-protected.pdf");
+            var uploadResp = await libRep.PostAsync($"/api/v1/submissions/{libSub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<SubmissionAttachmentDto>();
+
+            var crossDelete = await itRep.DeleteAsync($"/api/v1/submissions/{libSub.Request.Id}/attachments/{uploaded!.Id}");
+            Assert.Equal(HttpStatusCode.Forbidden, crossDelete.StatusCode);
+
+            var reloaded = await qmClient.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{libSub.Request.Id}");
+            Assert.DoesNotContain(reloaded!.Events, e => e.EventType == "AttachmentRemoved");
+            var att = reloaded.Revisions.SelectMany(r => r.Attachments).First(a => a.Id == uploaded.Id);
+            Assert.False(att.IsRemoved);
+        }
+
+        [Fact]
+        public async Task Scenario_X_RevokedOrInvalidAssignment_CannotRemoveAttachment()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var itUnitId = overview!.Entities.First(e => e.Code == "FAC_IT").UnitId;
+
+            var sub = await CreateUnitSubmissionRequestAsync(qmClient, itUnitId, "Revoked Attachment Removal Guard");
+            var (itUserId, _, itRep) = await CreateAndAuthenticateRepAsync(itUnitId, CallerAccessContext.UnitRepRole);
+
+            using var uploadContent = CreatePdfUploadContent("revoked-guard.pdf");
+            var uploadResp = await itRep.PostAsync($"/api/v1/submissions/{sub.Request.Id}/attachments", uploadContent);
+            Assert.True(uploadResp.IsSuccessStatusCode);
+            var uploaded = await uploadResp.Content.ReadFromJsonAsync<SubmissionAttachmentDto>();
+
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                var assignment = await db.UserRoleAssignments.FirstAsync(a => a.UserId == itUserId);
+                assignment.RevokedAtUtc = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+            }
+
+            var revokedDelete = await itRep.DeleteAsync($"/api/v1/submissions/{sub.Request.Id}/attachments/{uploaded!.Id}");
+            Assert.Equal(HttpStatusCode.Forbidden, revokedDelete.StatusCode);
+
+            var reloaded = await qmClient.GetFromJsonAsync<SubmissionRequestDetailDto>($"/api/v1/submissions/{sub.Request.Id}");
+            Assert.DoesNotContain(reloaded!.Events, e => e.EventType == "AttachmentRemoved");
+            var att = reloaded.Revisions.SelectMany(r => r.Attachments).First(a => a.Id == uploaded.Id);
+            Assert.False(att.IsRemoved);
+        }
     }
 }

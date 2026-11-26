@@ -108,7 +108,8 @@ describe('Phase 2B Submission Workflow UI', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Network timeout')).toBeTruthy();
+      expect(screen.getByTestId('unit-submissions-error')).toBeTruthy();
+      expect(screen.queryByText('Network timeout')).toBeNull();
     });
 
     vi.mocked(api.listSubmissions).mockResolvedValueOnce([baseSummary]);

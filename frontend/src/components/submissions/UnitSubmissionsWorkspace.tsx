@@ -19,6 +19,7 @@ import type {
   UserProfile
 } from '../../types/api';
 import { fetchSubmissionSummary, listSubmissions } from '../../services/api';
+import { mapSafeApiError } from '../../utils/safeApiError';
 import { SubmissionPackageModal } from './SubmissionPackageModal';
 import { SubmissionStatusBadge } from './SubmissionStatusBadge';
 
@@ -85,22 +86,13 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
       setSummary(summaryData ?? null);
       setLoadStatus('success');
     } catch (err: unknown) {
-      const status = (err as { status?: number })?.status;
-      if (status === 401 || status === 403) {
+      const mapped = mapSafeApiError(err, isRtl);
+      if (mapped.category === 'forbidden' || mapped.category === 'auth') {
         setLoadStatus('forbidden');
-        setErrorMessage(
-          isRtl
-            ? 'لا تملك الصلاحية للوصول إلى تسليمات هذه الجهة.'
-            : 'You are not authorized to access submissions for this entity.'
-        );
+        setErrorMessage(mapped.message);
       } else {
         setLoadStatus('error');
-        setErrorMessage(
-          (err instanceof Error && err.message) ||
-            (isRtl
-              ? 'تعذر تحميل البيانات من الخادم. يرجى المحاولة مرة أخرى.'
-              : 'Unable to load data from the server. Please retry.')
-        );
+        setErrorMessage(mapped.message);
       }
     }
   }, [unit.id, unit.code, isRtl]);
