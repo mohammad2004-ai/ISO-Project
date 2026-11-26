@@ -51,6 +51,9 @@ import { QmCommandCenter } from './components/dashboard/QmCommandCenter';
 import { SystemConfigurationView } from './components/governance/SystemConfigurationView';
 import { V2EntityWorkspace } from './entities/V2EntityWorkspace';
 import { isOperationalEntityUnit, type V2EntityCode } from './entities/entityExperiences';
+import { resolveEntityWorkspace } from './entities/registry/entityWorkspaceResolver';
+import type { EntityWorkspaceSubTab } from './entities/registry/entityWorkspaceTypes';
+import { UnmappedEntityWorkspace } from './entities/shared/UnmappedEntityWorkspace';
 import { fetchV2EvidenceOverview } from './services/api';
 import type { V2CrossEntityEvidenceOverviewDto } from './types/api';
 import { 
@@ -92,6 +95,7 @@ export default function App() {
   const [crossEntityEvidence, setCrossEntityEvidence] = useState<V2CrossEntityEvidenceOverviewDto | null>(null);
   const [loadingCrossEvidence, setLoadingCrossEvidence] = useState<boolean>(false);
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
+  const [repSubTab, setRepSubTab] = useState<EntityWorkspaceSubTab>('submissions');
 
   const navigateQmTab = (tab: 'audits' | 'submissions' | 'policies' | 'standards' | 'units' | 'v2-entities' | 'directory' | 'governance' | 'system-config') => {
     if (tab === 'v2-entities') {
@@ -446,12 +450,11 @@ export default function App() {
   };
 
   const isQualityManager = currentUser?.roles.includes('ROLE_QUALITY_MANAGER') ?? false;
-  const isHealthCenterRep =
-    (currentUser?.roles.includes('ROLE_HEALTH_CENTER_REP') ||
-      currentUser?.roles.includes('ROLE_UNIT_REPRESENTATIVE')) ??
-    false;
-  const isPureHealthCenterRep = isHealthCenterRep && !isQualityManager;
-  const isOperationalV1User = isQualityManager || isPureHealthCenterRep;
+  const hasHcRepRole = currentUser?.roles.includes('ROLE_HEALTH_CENTER_REP') ?? false;
+  const hasUnitRepRole = currentUser?.roles.includes('ROLE_UNIT_REPRESENTATIVE') ?? false;
+  const isPureHealthCenterRep = hasHcRepRole && !isQualityManager;
+  const isPureV2UnitRep = hasUnitRepRole && !hasHcRepRole && !isQualityManager;
+  const isOperationalV1User = isQualityManager || isPureHealthCenterRep || isPureV2UnitRep;
 
   const handlePromoteSuccess = async (updatedAudit: AuditDetail) => {
     const opEpoch = ++auditsEpochRef.current;
@@ -710,6 +713,40 @@ export default function App() {
                 <span>{isRtl ? 'دليل المتطلبات والأدلة' : 'Requirements & Evidence Guide'}</span>
               </button>
             </div>
+          ) : isPureV2UnitRep ? (
+            <div className="flex gap-2 overflow-x-auto" data-testid="v2-rep-nav">
+              <button
+                type="button"
+                data-testid="hc-nav-submissions-tab"
+                onClick={() => setRepSubTab('submissions')}
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  repSubTab === 'submissions'
+                    ? 'border-indigo-700 text-indigo-800'
+                    : 'border-transparent text-zu-text-muted hover:text-zu-text'
+                }`}
+              >
+                <Inbox className="w-4 h-4" />
+                <span>
+                  {isRtl
+                    ? `بوابة تسليمات ${currentUser.assignedUnitNameAr || currentUser.assignedUnitCode || 'الجهة'}`
+                    : `${currentUser.assignedUnitNameEn || currentUser.assignedUnitCode || 'Entity'} Submissions`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hc-nav-guide-tab"
+                onClick={() => setRepSubTab('checklist')}
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  repSubTab === 'checklist'
+                    ? 'border-indigo-700 text-indigo-800'
+                    : 'border-transparent text-zu-text-muted hover:text-zu-text'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>{isRtl ? 'قائمة التحقق والأدلة المعتمدة' : 'Checklist & Evidence Guide'}</span>
+              </button>
+            </div>
           ) : (
             <div className="flex gap-2 overflow-x-auto min-w-0 flex-1">
               <button
@@ -865,6 +902,51 @@ export default function App() {
           ) : (
             <HealthCenterSubmissionsWorkspace currentUser={currentUser} isRtl={isRtl} />
           )
+        ) : isPureV2UnitRep ? (
+          (() => {
+            const assignedCode = currentUser?.assignedUnitCode || '';
+            const repUnit: OrganizationalUnit | null =
+              units.find((u) => u.code.toUpperCase() === assignedCode.toUpperCase()) ||
+              (assignedCode
+                ? {
+                    id: currentUser?.assignedUnitId || assignedCode,
+                    code: assignedCode,
+                    nameAr: currentUser?.assignedUnitNameAr || assignedCode,
+                    nameEn: currentUser?.assignedUnitNameEn || assignedCode,
+                    unitType: assignedCode.startsWith('FAC_') ? 'AcademicFaculty' : 'ServiceUnit',
+                    parentUnitId: null
+                  }
+                : null);
+
+            const resolution = resolveEntityWorkspace(
+              repUnit ?? assignedCode,
+              repUnit ? [repUnit] : units
+            );
+
+            if (resolution.status !== 'resolved') {
+              return (
+                <UnmappedEntityWorkspace
+                  unitCode={resolution.unitCode}
+                  reason={resolution.reason}
+                  isRtl={isRtl}
+                />
+              );
+            }
+
+            const DedicatedWorkspace = resolution.definition.component;
+            return (
+              <DedicatedWorkspace
+                unit={resolution.unit}
+                lang={lang}
+                isQualityManager={false}
+                isRepresentative={true}
+                currentUser={currentUser}
+                audits={audits}
+                subTab={repSubTab}
+                onSubTabChange={setRepSubTab}
+              />
+            );
+          })()
         ) : (
         <>
         {error && (

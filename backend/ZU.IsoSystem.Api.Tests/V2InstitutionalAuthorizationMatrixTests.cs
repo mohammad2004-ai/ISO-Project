@@ -331,5 +331,100 @@ namespace ZU.IsoSystem.Api.Tests
                 SummaryAr = "غير مصرح"
             })).StatusCode);
         }
+
+        [Fact]
+        public async Task Scenario_N_CrossUnitPolicyToAuditLink_IsRejected_With403()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            var unitByCode = overview!.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+
+            var itPolicyResp = await qmClient.PostAsJsonAsync("/api/v1/policies", new SavePolicyRequest
+            {
+                PolicyCode = $"POL-LINK-IT-{Guid.NewGuid():N}"[..16],
+                TitleAr = "سياسة ربط كلية تكنولوجيا المعلومات",
+                TitleEn = "IT Policy Link Scope",
+                Category = "QualityPolicy",
+                UnitCode = "FAC_IT",
+                Version = "1.0",
+                Status = "Active",
+                SummaryAr = "ملخص"
+            });
+            Assert.Equal(HttpStatusCode.Created, itPolicyResp.StatusCode);
+            var itPolicy = await itPolicyResp.Content.ReadFromJsonAsync<PolicyDetailDto>();
+
+            var itAudit = await (await qmClient.PostAsJsonAsync("/api/v1/audits", new CreateAuditRequest
+            {
+                OrganizationalUnitId = unitByCode["FAC_IT"],
+                IsoStandardId = Iso9001StandardId,
+                StartDate = DateTime.UtcNow.AddDays(1),
+                EndDate = DateTime.UtcNow.AddDays(10),
+                IdempotencyKey = $"V209_IT_{Guid.NewGuid():N}"
+            })).Content.ReadFromJsonAsync<AuditItemDto>();
+
+            var libAudit = await (await qmClient.PostAsJsonAsync("/api/v1/audits", new CreateAuditRequest
+            {
+                OrganizationalUnitId = unitByCode["LIBRARY"],
+                IsoStandardId = Iso9001StandardId,
+                StartDate = DateTime.UtcNow.AddDays(1),
+                EndDate = DateTime.UtcNow.AddDays(10),
+                IdempotencyKey = $"V209_LIB_{Guid.NewGuid():N}"
+            })).Content.ReadFromJsonAsync<AuditItemDto>();
+
+            // Same-unit link succeeds
+            var sameUnitLink = await qmClient.PostAsJsonAsync($"/api/v1/policies/{itPolicy!.Id}/links/audits", new LinkPolicyAuditRequest
+            {
+                AuditId = itAudit!.Id,
+                Notes = "Same-unit link"
+            });
+            Assert.Equal(HttpStatusCode.OK, sameUnitLink.StatusCode);
+
+            // Cross-unit link (FAC_IT policy -> LIBRARY audit) is rejected with 403 Forbidden
+            var crossUnitLink = await qmClient.PostAsJsonAsync($"/api/v1/policies/{itPolicy.Id}/links/audits", new LinkPolicyAuditRequest
+            {
+                AuditId = libAudit!.Id,
+                Notes = "Cross-unit attempt"
+            });
+            Assert.Equal(HttpStatusCode.Forbidden, crossUnitLink.StatusCode);
+        }
+
+        [Fact]
+        public async Task Scenario_O_All23OperationalEntities_EnforceExactIdentityAndCrossEntityIsolation()
+        {
+            var qmClient = _factory.CreateClient();
+            await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");
+            var overview = await qmClient.GetFromJsonAsync<V2InstitutionalOverviewDto>("/api/v1/dashboard/v2/overview");
+            Assert.NotNull(overview);
+            Assert.Equal(23, overview!.Entities.Count);
+
+            var allAdminService = new[]
+            {
+                "HEALTH_CENTER", "LIBRARY", "COMPUTER_CENTER", "ADMISSIONS_REGISTRATION",
+                "PROCUREMENT", "SCIENTIFIC_RESEARCH", "PRESIDENCY_DIWAN"
+            };
+            var all23 = All16Colleges.Concat(allAdminService).ToArray();
+            Assert.Equal(23, all23.Length);
+
+            foreach (var code in all23)
+            {
+                var entity = overview.Entities.FirstOrDefault(e => e.Code == code);
+                Assert.NotNull(entity);
+                var guideResp = await qmClient.GetAsync($"/api/v1/checklist/entities/{code}/guide");
+                Assert.Equal(HttpStatusCode.OK, guideResp.StatusCode);
+            }
+
+            // Explicitly verify LIBRARY vs PROCUREMENT and PROCUREMENT vs HEALTH_CENTER isolation
+            var unitByCode = overview.Entities.ToDictionary(e => e.Code, e => e.UnitId);
+            var (_, _, libRep) = await CreateAndAuthenticateRepAsync(unitByCode["LIBRARY"]);
+            Assert.Equal(HttpStatusCode.OK, (await libRep.GetAsync("/api/v1/checklist/entities/LIBRARY/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await libRep.GetAsync("/api/v1/checklist/entities/PROCUREMENT/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await libRep.GetAsync($"/api/v1/submissions?unitId={unitByCode["PROCUREMENT"]}")).StatusCode);
+
+            var (_, _, procRep) = await CreateAndAuthenticateRepAsync(unitByCode["PROCUREMENT"]);
+            Assert.Equal(HttpStatusCode.OK, (await procRep.GetAsync("/api/v1/checklist/entities/PROCUREMENT/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await procRep.GetAsync("/api/v1/checklist/entities/HEALTH_CENTER/guide")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await procRep.GetAsync($"/api/v1/submissions?unitId={unitByCode["HEALTH_CENTER"]}")).StatusCode);
+        }
     }
 }

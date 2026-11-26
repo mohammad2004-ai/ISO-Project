@@ -124,7 +124,7 @@ test.describe('11. V2-05 All 16 Official Colleges, 7 Service/Admin Entities & 30
     // 1. Login as Synthetic Dentistry Rep (9915)
     await loginViaUi(page, '9915', TEST_ACCOUNTS.QM.password);
     await expect(page.getByTestId('hc-submissions-workspace')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText(/FAC_DENTISTRY/)).toBeVisible();
+    await expect(page.getByText(/FAC_DENTISTRY/).first()).toBeVisible();
     await expect(page.getByText('Dentistry Evidence Package').first()).toBeVisible({ timeout: 15000 });
 
     // Open FAC_DENTISTRY Requirements Guide (real backend call to /entities/FAC_DENTISTRY/guide)
@@ -140,14 +140,14 @@ test.describe('11. V2-05 All 16 Official Colleges, 7 Service/Admin Entities & 30
     // Logout & verify Graduate Studies Rep (9922) and Technical College Rep (9923)
     await page.getByRole('button', { name: /خروج|Logout/i }).click();
     await loginViaUi(page, '9922', TEST_ACCOUNTS.QM.password);
-    await expect(page.getByText(/FAC_GRADUATE_STUDIES/)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/FAC_GRADUATE_STUDIES/).first()).toBeVisible({ timeout: 15000 });
     await page.getByTestId('hc-nav-guide-tab').click();
     await expect(page.getByTestId('hc-requirements-guide')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('hc-guide-total-domains')).not.toHaveText('0', { timeout: 15000 });
 
     await page.getByRole('button', { name: /خروج|Logout/i }).click();
     await loginViaUi(page, '9923', TEST_ACCOUNTS.QM.password);
-    await expect(page.getByText(/FAC_TECHNICAL_COLLEGE/)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/FAC_TECHNICAL_COLLEGE/).first()).toBeVisible({ timeout: 15000 });
     await page.getByTestId('hc-nav-guide-tab').click();
     await expect(page.getByTestId('hc-requirements-guide')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('hc-guide-total-domains')).not.toHaveText('0', { timeout: 15000 });
