@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 import {
   X,
   AlertOctagon,
@@ -114,7 +115,7 @@ export const AuditFindingsCapModal: React.FC<AuditFindingsCapModalProps> = ({
   const [reviewNotes, setReviewNotes] = useState('');
   const [submittingCap, setSubmittingCap] = useState(false);
 
-  const isHealthCenter = audit?.organizationalUnitCode === 'HEALTH_CENTER';
+  const isHealthCenter = isOperationalEntityUnit(audit?.organizationalUnitCode);
   const canMutate = Boolean(audit) && isHealthCenter && isQualityManager && audit?.currentStatus !== 'Closed';
 
   const loadFindingsData = async () => {

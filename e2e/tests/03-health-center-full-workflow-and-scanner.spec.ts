@@ -155,7 +155,7 @@ test.describe('03. Complete HEALTH_CENTER Audit Lifecycle, Scanner Fail-Closed G
     await createDocModal.locator('input').nth(1).fill(`بروتوكول التوثيق الطبي التجريبي ${runTag}`);
     await createDocModal.getByRole('button', { name: /حفظ الوثيقة|Save Document/i }).click();
     await expect(createDocModal).toBeHidden({ timeout: 20000 });
-    await expect(evWorkspace.getByText(docCode)).toBeVisible({ timeout: 20000 });
+    await expect(evWorkspace.getByText(docCode).first()).toBeVisible({ timeout: 20000 });
 
     // Try double-extension malicious file client rejection first
     await evWorkspace.getByRole('button', { name: /رفع نسخة دليل|Upload Evidence/i }).click();
@@ -441,8 +441,9 @@ test.describe('03. Complete HEALTH_CENTER Audit Lifecycle, Scanner Fail-Closed G
     await polInputs.nth(2).fill(`سياسة ضبط العدوى وسلامة المختبر ${runTag}`);
     await polInputs.nth(3).fill(`Health Center Safety Policy ${runTag}`);
     const polSelects = polModal.locator('select');
-    await polSelects.nth(0).selectOption('HealthCenterProtocol');
-    await polSelects.nth(1).selectOption('Active');
+    await page.getByTestId('policy-form-unit-select').selectOption('HEALTH_CENTER');
+    await polSelects.nth(1).selectOption('HealthCenterProtocol');
+    await polSelects.nth(2).selectOption('Active');
     await polModal.locator('textarea').first().fill('سياسة مرجعية تجريبية لدورة تدقيق المركز الصحي الكاملة.');
     await polModal.getByRole('button', { name: /حفظ السياسة|Save Policy/i }).click();
     await expect(polModal).toBeHidden({ timeout: 15000 });

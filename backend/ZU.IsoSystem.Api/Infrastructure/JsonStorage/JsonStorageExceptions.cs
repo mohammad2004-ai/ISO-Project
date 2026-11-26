@@ -70,5 +70,18 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             ConstraintName = constraintName;
         }
     }
+
+    public sealed class JsonStartupIntegrityException : JsonStorageException
+    {
+        public System.Collections.Generic.IReadOnlyList<string> Errors { get; }
+
+        public JsonStartupIntegrityException(System.Collections.Generic.IReadOnlyList<string> errors)
+            : base(
+                "STARTUP_INTEGRITY_FAILED",
+                $"Native JSON startup integrity validation failed with {errors.Count} error(s): {string.Join(" | ", errors)}")
+        {
+            Errors = errors;
+        }
+    }
 }
 

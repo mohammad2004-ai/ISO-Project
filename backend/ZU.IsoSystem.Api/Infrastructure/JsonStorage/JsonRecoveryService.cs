@@ -137,6 +137,24 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         manifest.SchemaVersion ?? "<missing>",
                         $"Storage manifest schema version mismatch at '{manifestPath}': expected '{_options.SchemaVersion}', found '{manifest.SchemaVersion}'.");
                 }
+
+                if (manifest.CollectionInventory != null && manifest.CollectionInventory.Count > 0)
+                {
+                    var knownCollections = new System.Collections.Generic.HashSet<string>(
+                        JsonCollectionNames.All.Select(c => c.CollectionName),
+                        StringComparer.OrdinalIgnoreCase);
+                    var unknownKeys = manifest.CollectionInventory.Keys
+                        .Where(k => !knownCollections.Contains(k))
+                        .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    if (unknownKeys.Count > 0)
+                    {
+                        throw new JsonStartupIntegrityException(new[]
+                        {
+                            $"Storage manifest at '{manifestPath}' contains {unknownKeys.Count} unknown CollectionInventory key(s): {string.Join(", ", unknownKeys)}."
+                        });
+                    }
+                }
             }
 
             // 4. Verify all existing state/*.json collection files parse cleanly & match schema version

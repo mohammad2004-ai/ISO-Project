@@ -106,9 +106,12 @@ builder.Services.AddHttpClient<IAiAnalysisClient, AiAnalysisClient>((sp, client)
 builder.Services.AddScoped<IAiAdvisoryService, AiAdvisoryService>();
 builder.Services.AddScoped<IAuditReportService, AuditReportService>();
 builder.Services.AddScoped<IInstitutionalChecklistService, InstitutionalChecklistService>();
+builder.Services.AddScoped<ZU.IsoSystem.Api.Services.Compliance.ILegacyAuditChecklistBackfillService, ZU.IsoSystem.Api.Services.Compliance.LegacyAuditChecklistBackfillService>();
+builder.Services.AddScoped<ZU.IsoSystem.Api.Services.Compliance.IV2CatalogueImportService, ZU.IsoSystem.Api.Services.Compliance.V2CatalogueImportService>();
 builder.Services.AddScoped<IResourceAuthorizationService, ResourceAuthorizationService>();
 builder.Services.AddScoped<ISubmissionService, SubmissionService>();
 builder.Services.AddScoped<IHealthCenterRepService, HealthCenterRepService>();
+builder.Services.AddScoped<IUnitRepresentativeService, UnitRepresentativeService>();
 
 // 3. JWT Authentication & Authorization Configuration
 var rawJwtSecret = builder.Configuration["JwtSettings:SecretKey"] 
@@ -424,6 +427,46 @@ using (var startupScope = app.Services.CreateScope())
                 {
                     var migrationService = startupScope.ServiceProvider.GetRequiredService<IJsonMigrationService>();
                     await migrationService.MigrateFromDumpFileAsync(dumpPath, preserveExistingDataIfNonEmpty: true);
+                }
+            }
+        }
+
+        if (jsonOptions.AutoSeedInstitutionalCatalog)
+        {
+            var startupDb = startupScope.ServiceProvider.GetRequiredService<IsoDbContext>();
+            var presidency = await startupDb.OrganizationalUnits.FirstOrDefaultAsync(u =>
+                u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") ||
+                u.Code == "PRESIDENCY");
+            if (presidency != null)
+            {
+                var existingCodes = (await startupDb.OrganizationalUnits.Select(u => u.Code).ToListAsync())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var addedV2Units = false;
+                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateAllMissingV2Units(presidency.Id, DateTime.UtcNow))
+                {
+                    if (!existingCodes.Contains(v2Unit.Code))
+                    {
+                        startupDb.OrganizationalUnits.Add(v2Unit);
+                        addedV2Units = true;
+                    }
+                }
+                if (addedV2Units)
+                {
+                    await startupDb.SaveChangesAsync();
+                }
+
+                if (app.Environment.IsDevelopment())
+                {
+                    var devSeedHash = (await startupDb.Users.AsNoTracking()
+                        .Where(u => !string.IsNullOrEmpty(u.PasswordHash))
+                        .Select(u => u.PasswordHash)
+                        .FirstOrDefaultAsync())
+                        ?? "AQAAAAIAAYagAAAAEHPtTWAT/kTWwaf37ZYNVPjYOQj+pdqq0789LTTJSBDwQbrMymaNZpd13mO/LGI+Ew==";
+
+                    await ZU.IsoSystem.Api.Services.Security.SyntheticV2TestUsers.SeedIntoIsolatedEnvironmentAsync(
+                        startupDb,
+                        app.Environment,
+                        devSeedHash);
                 }
             }
         }

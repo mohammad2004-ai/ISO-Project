@@ -40,6 +40,10 @@ namespace ZU.IsoSystem.Api.Controllers
             {
                 return StatusCode(403, new ErrorResponseDto { ErrorCode = ex.ErrorCode, Message = ex.Message });
             }
+            catch (TransitionValidationException ex)
+            {
+                return Conflict(new ErrorResponseDto { ErrorCode = ex.ErrorCode, Message = ex.Message });
+            }
         }
 
         [HttpPost("preview")]
@@ -62,6 +66,10 @@ namespace ZU.IsoSystem.Api.Controllers
             catch (QualityManagerAuthorizationException ex)
             {
                 return StatusCode(403, new ErrorResponseDto { ErrorCode = ex.ErrorCode, Message = ex.Message });
+            }
+            catch (TransitionValidationException ex)
+            {
+                return Conflict(new ErrorResponseDto { ErrorCode = ex.ErrorCode, Message = ex.Message });
             }
         }
 
@@ -121,6 +129,10 @@ namespace ZU.IsoSystem.Api.Controllers
             catch (ArgumentException ex)
             {
                 return BadRequest(new ErrorResponseDto { ErrorCode = "INVALID_EXPORT_FORMAT", Message = ex.Message });
+            }
+            catch (TransitionValidationException ex)
+            {
+                return Conflict(new ErrorResponseDto { ErrorCode = ex.ErrorCode, Message = ex.Message });
             }
         }
 

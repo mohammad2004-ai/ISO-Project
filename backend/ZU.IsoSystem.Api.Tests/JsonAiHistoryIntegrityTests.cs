@@ -935,6 +935,8 @@ namespace ZU.IsoSystem.Api.Tests
                 db.IsoClauses.AddRange(snap.IsoClauses);
                 db.IsoRequirements.AddRange(snap.IsoRequirements);
                 db.AuditCycles.AddRange(snap.AuditCycles);
+                var originalAuditStatuses = snap.Audits.ToDictionary(a => a.Id, a => a.CurrentStatus);
+                foreach (var a in snap.Audits) a.CurrentStatus = "Ready";
                 db.Audits.AddRange(snap.Audits);
                 db.EvidenceDocuments.AddRange(snap.EvidenceDocuments);
                 db.EvidenceVersions.AddRange(snap.EvidenceVersions);
@@ -943,6 +945,9 @@ namespace ZU.IsoSystem.Api.Tests
                 db.AiAnalysisRunEvidenceVersions.AddRange(snap.AiAnalysisRunEvidenceVersions);
                 db.AiFindingDrafts.AddRange(snap.AiFindingDrafts);
                 db.AiAgentTraces.AddRange(snap.AiAgentTraces);
+                await db.SaveChangesAsync();
+
+                foreach (var a in snap.Audits) a.CurrentStatus = originalAuditStatuses[a.Id];
                 await db.SaveChangesAsync();
             }
 

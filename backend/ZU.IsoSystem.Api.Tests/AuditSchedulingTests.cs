@@ -125,7 +125,7 @@ namespace ZU.IsoSystem.Api.Tests
 
             var request = new CreateAuditRequest
             {
-                OrganizationalUnitId = FacultyOfItUnitId, // Non-pilot unit
+                OrganizationalUnitId = Guid.Parse("11111111-1111-1111-1111-111111111111"), // Non-operational unit (PRESIDENCY)
                 IsoStandardId = Iso9001StandardId,
                 StartDate = DateTime.UtcNow.AddDays(7),
                 EndDate = DateTime.UtcNow.AddDays(10),

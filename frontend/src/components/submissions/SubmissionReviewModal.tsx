@@ -18,6 +18,7 @@ import {
 } from '../../services/api';
 import { SubmissionStatusBadge } from './SubmissionStatusBadge';
 import { SubmissionRevisionTimeline } from './SubmissionRevisionTimeline';
+import { mapSafeApiError } from '../../utils/safeApiError';
 
 interface SubmissionReviewModalProps {
   requestId: string | null;
@@ -53,8 +54,8 @@ export const SubmissionReviewModal: React.FC<SubmissionReviewModalProps> = ({
     try {
       const data = await getSubmissionDetail(requestId);
       setDetail(data);
-    } catch (err: any) {
-      setError(err?.message || (isRtl ? 'تعذر تحميل تفاصيل المراجعة' : 'Failed to load review details'));
+    } catch (err: unknown) {
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setLoading(false);
     }
@@ -87,8 +88,8 @@ export const SubmissionReviewModal: React.FC<SubmissionReviewModalProps> = ({
       setDetail(updated);
       setSuccessMsg(isRtl ? 'بدأت مراجعة الحزمة من مدير الجودة.' : 'Quality Manager review started.');
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر بدء المراجعة' : 'Failed to start review'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setBusyAction(null);
     }
@@ -122,8 +123,8 @@ export const SubmissionReviewModal: React.FC<SubmissionReviewModalProps> = ({
           : 'Submission returned to Health Center for correction.'
       );
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر إعادة الحزمة للتصحيح' : 'Failed to return package'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setBusyAction(null);
     }
@@ -147,8 +148,8 @@ export const SubmissionReviewModal: React.FC<SubmissionReviewModalProps> = ({
           : 'Submission accepted for audit review. Official audit and report states remain unchanged.'
       );
       await onUpdated();
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر اعتماد الحزمة' : 'Failed to accept submission'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setBusyAction(null);
     }
@@ -168,8 +169,8 @@ export const SubmissionReviewModal: React.FC<SubmissionReviewModalProps> = ({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setActionError(err?.message || (isRtl ? 'تعذر تنزيل المرفق' : 'Failed to download attachment'));
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setDownloadingId(null);
     }
@@ -192,10 +193,8 @@ export const SubmissionReviewModal: React.FC<SubmissionReviewModalProps> = ({
       );
       await loadDetail();
       await onUpdated();
-    } catch (err: any) {
-      setActionError(
-        err?.message || (isRtl ? 'تعذر ترحيل المرفق إلى الأدلة الرسمية' : 'Failed to promote attachment')
-      );
+    } catch (err: unknown) {
+      setActionError(mapSafeApiError(err, isRtl).message);
     } finally {
       setPromotingId(null);
     }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -13,6 +14,22 @@ using ZU.IsoSystem.Api.Services.Security;
 
 namespace ZU.IsoSystem.Api.Services
 {
+    public enum AuditChecklistResolutionOutcome
+    {
+        ALREADY_BOUND,
+        RESOLVABLE_FROM_ARTIFACTS,
+        RESOLVABLE_BY_VERIFIED_SOLE_V1_RULE,
+        CONFLICTING_REFERENCES,
+        MISSING_CHILD,
+        MANUAL_REVIEW_REQUIRED,
+        NO_CATALOGUE_APPLICABLE
+    }
+
+    public sealed record AuditChecklistResolutionResult(
+        AuditChecklistResolutionOutcome Outcome,
+        InstitutionalChecklist? Checklist,
+        string? ErrorCode,
+        string? Reason);
     /// <summary>
     /// First-class institutional checklist execution, required evidence tracking,
     /// finding/CAP traceability, historical baseline reference, and current-cycle authorization gate service.
@@ -68,7 +85,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             var effectiveUnitCode = string.IsNullOrWhiteSpace(unitCode)
                 ? QualityManagerAuthorizationGuard.V1PilotUnitCode
-                : unitCode.Trim().ToUpperInvariant();
+                : (ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(unitCode) ?? unitCode.Trim().ToUpperInvariant());
 
             var checklist = await LoadActiveChecklistHeaderAsync();
             var domains = await LoadApplicableDomainsAsync(checklist.Id, effectiveUnitCode);
@@ -154,8 +171,9 @@ namespace ZU.IsoSystem.Api.Services
         public async Task<AuditChecklistWorkspaceDto> GetAuditChecklistWorkspaceAsync(Guid auditId)
         {
             var audit = await LoadAuditWithUnitAsync(auditId);
-            var unitCode = (audit.OrganizationalUnit?.Code ?? QualityManagerAuthorizationGuard.V1PilotUnitCode).ToUpperInvariant();
-            var checklist = await LoadActiveChecklistHeaderAsync();
+            var unitCode = ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit)
+                ?? throw new AuditScopeException($"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
+            var checklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
             var domains = await LoadApplicableDomainsAsync(checklist.Id, unitCode);
             var domainIds = domains.Select(d => d.Id).ToHashSet();
             var questions = domains.SelectMany(d => d.Questions).OrderBy(q => q.SequenceGlobal).ToList();
@@ -347,6 +365,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, callerUserId);
             var audit = await EnsureEditablePilotAuditAsync(auditId);
+            var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
 
             var cleanStatus = (request.AssessmentStatus ?? string.Empty).Trim();
             if (!ValidAssessmentStatuses.Contains(cleanStatus))
@@ -364,8 +383,20 @@ namespace ZU.IsoSystem.Api.Services
             {
                 throw new KeyNotFoundException($"سؤال قائمة التدقيق '{questionId}' غير موجود.");
             }
+            if (question.Domain == null || question.Domain.Checklist == null)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CHILD_MISSING",
+                    $"المجال أو القائمة المرتبطة بسؤال التدقيق '{questionId}' غير موجودة.");
+            }
+            if (question.Domain.ChecklistId != boundChecklist.Id)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"سؤال قائمة التدقيق '{questionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+            }
 
-            EnsureQuestionApplicableToAuditUnit(question, audit.OrganizationalUnit!.Code);
+            EnsureQuestionApplicableToAuditUnit(question, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var existing = await _db.AuditChecklistAssessments
                 .FirstOrDefaultAsync(a => a.AuditId == auditId && a.QuestionId == questionId);
@@ -379,8 +410,8 @@ namespace ZU.IsoSystem.Api.Services
                 {
                     Id = Guid.NewGuid(),
                     AuditId = auditId,
-                    ChecklistId = question.Domain.ChecklistId,
-                    ChecklistVersion = question.Domain.Checklist.Version,
+                    ChecklistId = boundChecklist.Id,
+                    ChecklistVersion = boundChecklist.Version,
                     QuestionId = question.Id,
                     AssessmentStatus = cleanStatus,
                     AuditorObservation = string.IsNullOrWhiteSpace(request.AuditorObservation) ? null : request.AuditorObservation.Trim(),
@@ -393,6 +424,8 @@ namespace ZU.IsoSystem.Api.Services
             }
             else
             {
+                existing.ChecklistId = boundChecklist.Id;
+                existing.ChecklistVersion = boundChecklist.Version;
                 existing.AssessmentStatus = cleanStatus;
                 existing.AuditorObservation = string.IsNullOrWhiteSpace(request.AuditorObservation) ? null : request.AuditorObservation.Trim();
                 existing.AssessedByUserId = isAssessed ? callerUserId : null;
@@ -415,6 +448,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, callerUserId);
             var audit = await EnsureEditablePilotAuditAsync(auditId);
+            var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
 
             var cleanCondition = (request.SlotCondition ?? string.Empty).Trim();
             if (!ValidSlotConditions.Contains(cleanCondition))
@@ -430,8 +464,20 @@ namespace ZU.IsoSystem.Api.Services
             {
                 throw new KeyNotFoundException($"عنصر الدليل المطلوب '{requiredEvidenceItemId}' غير موجود.");
             }
+            if (item.Domain == null)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CHILD_MISSING",
+                    $"المجال المرتبط بعنصر الدليل '{requiredEvidenceItemId}' غير موجود.");
+            }
+            if (item.Domain.ChecklistId != boundChecklist.Id)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"عنصر الدليل المطلوب '{requiredEvidenceItemId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+            }
 
-            EnsureDomainApplicableToUnit(item.Domain, audit.OrganizationalUnit!.Code);
+            EnsureDomainApplicableToUnit(item.Domain, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var existing = await _db.AuditChecklistEvidenceSlotObservations
                 .FirstOrDefaultAsync(o => o.AuditId == auditId && o.RequiredEvidenceItemId == requiredEvidenceItemId);
@@ -473,6 +519,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, callerUserId);
             var audit = await EnsureEditablePilotAuditAsync(auditId);
+            var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
 
             var item = await _db.InstitutionalRequiredEvidenceItems
                 .Include(e => e.Domain)
@@ -481,7 +528,19 @@ namespace ZU.IsoSystem.Api.Services
             {
                 throw new KeyNotFoundException($"عنصر الدليل المطلوب '{requiredEvidenceItemId}' غير موجود.");
             }
-            EnsureDomainApplicableToUnit(item.Domain, audit.OrganizationalUnit!.Code);
+            if (item.Domain == null)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CHILD_MISSING",
+                    $"المجال المرتبط بعنصر الدليل '{requiredEvidenceItemId}' غير موجود.");
+            }
+            if (item.Domain.ChecklistId != boundChecklist.Id)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"عنصر الدليل المطلوب '{requiredEvidenceItemId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+            }
+            EnsureDomainApplicableToUnit(item.Domain, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var evVersion = await _db.EvidenceVersions
                 .Include(v => v.EvidenceDocument)
@@ -493,9 +552,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new KeyNotFoundException($"إصدار الدليل '{request.EvidenceVersionId}' غير موجود.");
             }
 
-            if (!string.Equals(evVersion.EvidenceDocument?.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (evVersion.EvidenceDocument == null || evVersion.EvidenceDocument.OrganizationalUnitId != audit.OrganizationalUnitId)
             {
-                throw new AuditScopeException("يمنع ربط دليل يتبع لوحدة غير المركز الصحي (HEALTH_CENTER).");
+                throw new AuditScopeException("يمنع ربط دليل يتبع لوحدة تنظيمية أخرى غير وحدة التدقيق.");
             }
 
             if (evVersion.AuditId.HasValue && evVersion.AuditId.Value != auditId)
@@ -571,14 +630,42 @@ namespace ZU.IsoSystem.Api.Services
         public async Task DeactivateEvidenceLinkAsync(Guid auditId, Guid linkId, Guid callerUserId)
         {
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, callerUserId);
-            await EnsureEditablePilotAuditAsync(auditId);
+            var audit = await EnsureEditablePilotAuditAsync(auditId);
 
             var link = await _db.AuditChecklistEvidenceLinks
+                .Include(l => l.RequiredEvidenceItem)
+                    .ThenInclude(e => e.Domain)
                 .FirstOrDefaultAsync(l => l.Id == linkId && l.AuditId == auditId);
 
             if (link == null)
             {
                 throw new KeyNotFoundException($"رابط الدليل '{linkId}' غير موجود ضمن هذا التدقيق.");
+            }
+
+            var item = link.RequiredEvidenceItem ?? await _db.InstitutionalRequiredEvidenceItems
+                .Include(e => e.Domain)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.Id == link.RequiredEvidenceItemId);
+            if (item == null || item.Domain == null)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CHILD_MISSING",
+                    $"عنصر الدليل المطلوب '{link.RequiredEvidenceItemId}' أو مجاله غير موجود.");
+            }
+
+            if (audit.InstitutionalChecklistId.HasValue && item.Domain.ChecklistId != audit.InstitutionalChecklistId.Value)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"رابط الدليل '{linkId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+            }
+
+            var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
+            if (item.Domain.ChecklistId != boundChecklist.Id)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"رابط الدليل '{linkId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
             }
 
             link.IsActive = false;
@@ -593,6 +680,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, callerUserId);
             var audit = await EnsureEditablePilotAuditAsync(auditId);
+            var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
 
             var cleanType = (request.FindingType ?? string.Empty).Trim();
             if (!AllowedFindingTypes.Contains(cleanType))
@@ -613,8 +701,20 @@ namespace ZU.IsoSystem.Api.Services
             {
                 throw new KeyNotFoundException($"سؤال قائمة التدقيق '{questionId}' غير موجود.");
             }
+            if (question.Domain == null)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CHILD_MISSING",
+                    $"المجال المرتبط بسؤال التدقيق '{questionId}' غير موجود.");
+            }
+            if (question.Domain.ChecklistId != boundChecklist.Id)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"سؤال قائمة التدقيق '{questionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+            }
 
-            EnsureQuestionApplicableToAuditUnit(question, audit.OrganizationalUnit!.Code);
+            EnsureQuestionApplicableToAuditUnit(question, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             Guid? verifiedIsoReqId = null;
             if (request.OptionalIsoRequirementId.HasValue && request.OptionalIsoRequirementId.Value != Guid.Empty)
@@ -672,6 +772,7 @@ namespace ZU.IsoSystem.Api.Services
         {
             await QualityManagerAuthorizationGuard.EnsureActiveQualityManagerAsync(_db, callerUserId);
             var audit = await EnsureEditablePilotAuditAsync(auditId);
+            var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
 
             var question = await _db.InstitutionalChecklistQuestions
                 .Include(q => q.Domain)
@@ -680,7 +781,19 @@ namespace ZU.IsoSystem.Api.Services
             {
                 throw new KeyNotFoundException($"سؤال قائمة التدقيق '{questionId}' غير موجود.");
             }
-            EnsureQuestionApplicableToAuditUnit(question, audit.OrganizationalUnit!.Code);
+            if (question.Domain == null)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CHILD_MISSING",
+                    $"المجال المرتبط بسؤال التدقيق '{questionId}' غير موجود.");
+            }
+            if (question.Domain.ChecklistId != boundChecklist.Id)
+            {
+                throw new TransitionValidationException(
+                    "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                    $"سؤال قائمة التدقيق '{questionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+            }
+            EnsureQuestionApplicableToAuditUnit(question, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
 
             var finding = await _db.AuditFindings
                 .Include(f => f.ActionProjection)
@@ -739,19 +852,9 @@ namespace ZU.IsoSystem.Api.Services
                 throw new ArgumentException($"حالة تفويض التدقيق '{cleanStatus}' غير صالحة.");
             }
 
-            // DEV-09 Total Post-Finalization Freeze: zero mutations to authorization gate or provenance once report is Finalized.
-            var hasFinalizedReport = await _db.OfficialAuditReports
-                .AsNoTracking()
-                .AnyAsync(r => r.AuditId == auditId && r.ReportStatus == "Finalized");
-            if (hasFinalizedReport)
-            {
-                throw new TransitionValidationException(
-                    AuditTransitionErrorCodes.AuditAuthorizationRequired,
-                    "لا يمكن تعديل بوابة التفويض أو المرجع أو الدورة أو البيانات الداعمة بعد اعتماد وتثبيت التقرير الرسمي النهائي (Post-Finalization Freeze).");
-            }
-
             var activeCycle = await AuditAuthorizationGatePolicy.ResolveValidatedActiveAcademicCycleAsync(_db, _authSettings);
-            var unitCode = audit.OrganizationalUnit?.Code ?? "HEALTH_CENTER";
+            var unitCode = ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit)
+                ?? throw new AuditScopeException($"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             var outcome = AuditAuthorizationGatePolicy.EvaluateAndValidateGateUpdate(request, unitCode, activeCycle);
 
             var gate = await _db.AuditAuthorizationGates.FirstOrDefaultAsync(g => g.AuditId == auditId);
@@ -896,10 +999,15 @@ namespace ZU.IsoSystem.Api.Services
 
         public async Task<List<ReportRecommendationItemDto>> GetReportRecommendationsAsync(Guid auditId)
         {
-            var exists = await _db.Audits.AsNoTracking().AnyAsync(a => a.Id == auditId);
-            if (!exists)
+            var audit = await LoadAuditWithUnitAsync(auditId);
+
+            var hasAnyLinkedRecommendation = await _db.OfficialAuditReportRecommendations
+                .AsNoTracking()
+                .AnyAsync(r => r.AuditId == auditId && r.ChecklistQuestionId.HasValue);
+
+            if (hasAnyLinkedRecommendation)
             {
-                throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
+                await ResolveRequiredAuditBoundChecklistAsync(audit);
             }
 
             var rows = await _db.OfficialAuditReportRecommendations
@@ -941,6 +1049,7 @@ namespace ZU.IsoSystem.Api.Services
             InstitutionalChecklistQuestion? linkedQ = null;
             if (request.ChecklistQuestionId.HasValue && request.ChecklistQuestionId.Value != Guid.Empty)
             {
+                var boundChecklist = await ResolveRequiredAuditBoundChecklistAsync(audit);
                 linkedQ = await _db.InstitutionalChecklistQuestions
                     .Include(q => q.Domain)
                     .FirstOrDefaultAsync(q => q.Id == request.ChecklistQuestionId.Value);
@@ -948,7 +1057,19 @@ namespace ZU.IsoSystem.Api.Services
                 {
                     throw new KeyNotFoundException($"سؤال قائمة التدقيق '{request.ChecklistQuestionId}' غير موجود.");
                 }
-                EnsureQuestionApplicableToAuditUnit(linkedQ, audit.OrganizationalUnit!.Code);
+                if (linkedQ.Domain == null)
+                {
+                    throw new TransitionValidationException(
+                        "CHECKLIST_CHILD_MISSING",
+                        $"المجال المرتبط بسؤال التدقيق '{request.ChecklistQuestionId}' غير موجود.");
+                }
+                if (linkedQ.Domain.ChecklistId != boundChecklist.Id)
+                {
+                    throw new TransitionValidationException(
+                        "CHECKLIST_CROSS_VERSION_ARTIFACT",
+                        $"سؤال قائمة التدقيق '{request.ChecklistQuestionId}' لا ينتمي إلى إصدار القائمة المرتبط بهذا التدقيق.");
+                }
+                EnsureQuestionApplicableToAuditUnit(linkedQ, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(audit.OrganizationalUnit) ?? audit.OrganizationalUnit!.Code);
             }
 
             var entity = new OfficialAuditReportRecommendation
@@ -995,8 +1116,12 @@ namespace ZU.IsoSystem.Api.Services
 
         public async Task<ReportChecklistAppendixDto?> BuildReportAppendixAsync(Guid auditId)
         {
-            var hasChecklist = await _db.InstitutionalChecklists.AnyAsync(c => c.IsActive);
-            if (!hasChecklist) return null;
+            var audit = await LoadAuditWithUnitAsync(auditId);
+            var resolution = await EvaluateAuditChecklistResolutionAsync(audit);
+            if (resolution.Outcome == AuditChecklistResolutionOutcome.NO_CATALOGUE_APPLICABLE)
+            {
+                return null;
+            }
 
             var ws = await GetAuditChecklistWorkspaceAsync(auditId);
             var items = new List<ReportChecklistAppendixItemDto>(ws.TotalQuestions);
@@ -1094,6 +1219,354 @@ namespace ZU.IsoSystem.Api.Services
         // Private Helpers
         // ---------------------------------------------------------------------
 
+        public async Task<AuditChecklistResolutionResult> EvaluateAuditChecklistResolutionAsync(Guid auditId)
+        {
+            var audit = await LoadAuditWithUnitAsync(auditId);
+            return await EvaluateAuditChecklistResolutionAsync(audit);
+        }
+
+        private async Task<InstitutionalChecklist> ResolveRequiredAuditBoundChecklistAsync(Audit audit)
+        {
+            var resolution = await EvaluateAuditChecklistResolutionAsync(audit);
+            if (resolution.Checklist == null)
+            {
+                throw new TransitionValidationException(
+                    resolution.ErrorCode ?? "NO_CATALOGUE_APPLICABLE",
+                    resolution.Reason ?? "تعذر تحديد قائمة التدقيق المرتبطة بهذا التدقيق.");
+            }
+
+            return resolution.Checklist;
+        }
+
+        private async Task<AuditChecklistResolutionResult> EvaluateAuditChecklistResolutionAsync(Audit audit)
+        {
+            var checklistsById = (await _db.InstitutionalChecklists.AsNoTracking().ToListAsync())
+                .ToDictionary(c => c.Id);
+            var domainsById = (await _db.InstitutionalAuditDomains.AsNoTracking().ToListAsync())
+                .ToDictionary(d => d.Id);
+            var questionsById = (await _db.InstitutionalChecklistQuestions.AsNoTracking().ToListAsync())
+                .ToDictionary(q => q.Id);
+            var evItemsById = (await _db.InstitutionalRequiredEvidenceItems.AsNoTracking().ToListAsync())
+                .ToDictionary(e => e.Id);
+
+            var assessments = await _db.AuditChecklistAssessments
+                .AsNoTracking()
+                .Where(a => a.AuditId == audit.Id)
+                .ToListAsync();
+            var slotObservations = await _db.AuditChecklistEvidenceSlotObservations
+                .AsNoTracking()
+                .Where(o => o.AuditId == audit.Id)
+                .ToListAsync();
+            var evLinks = await _db.AuditChecklistEvidenceLinks
+                .AsNoTracking()
+                .Where(l => l.AuditId == audit.Id)
+                .ToListAsync();
+            var findingLinks = await _db.AuditChecklistFindingLinks
+                .AsNoTracking()
+                .Where(fl => fl.AuditId == audit.Id)
+                .ToListAsync();
+            var auditFindings = await _db.AuditFindings
+                .AsNoTracking()
+                .Where(f => f.AuditId == audit.Id)
+                .ToListAsync();
+            var recommendations = await _db.OfficialAuditReportRecommendations
+                .AsNoTracking()
+                .Where(r => r.AuditId == audit.Id)
+                .ToListAsync();
+            var finalizedReports = await _db.OfficialAuditReports
+                .AsNoTracking()
+                .Where(r => r.AuditId == audit.Id && r.ReportStatus == "Finalized")
+                .ToListAsync();
+
+            var discoveredChecklistIds = new HashSet<Guid>();
+
+            if (audit.InstitutionalChecklistId.HasValue)
+            {
+                if (!checklistsById.ContainsKey(audit.InstitutionalChecklistId.Value))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"قائمة التدقيق المرتبطة '{audit.InstitutionalChecklistId.Value}' غير موجودة في قاعدة البيانات.");
+                }
+                discoveredChecklistIds.Add(audit.InstitutionalChecklistId.Value);
+            }
+
+            foreach (var ass in assessments)
+            {
+                if (!checklistsById.TryGetValue(ass.ChecklistId, out var assChk))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"قائمة التدقيق '{ass.ChecklistId}' المشار إليها في التقييم '{ass.Id}' غير موجودة.");
+                }
+                if (!questionsById.TryGetValue(ass.QuestionId, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var qDom) ||
+                    !checklistsById.ContainsKey(qDom.ChecklistId))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"سؤال قائمة التدقيق '{ass.QuestionId}' أو مجاله المشار إليه في التقييم '{ass.Id}' غير موجود.");
+                }
+                if (!string.Equals(ass.ChecklistVersion, assChk.Version, StringComparison.Ordinal))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                        null,
+                        "CHECKLIST_VERSION_MISMATCH",
+                        $"إصدار القائمة في التقييم '{ass.Id}' ('{ass.ChecklistVersion}') لا يطابق إصدار القائمة الفعلي ('{assChk.Version}').");
+                }
+
+                discoveredChecklistIds.Add(ass.ChecklistId);
+                discoveredChecklistIds.Add(qDom.ChecklistId);
+            }
+
+            foreach (var obs in slotObservations)
+            {
+                if (!evItemsById.TryGetValue(obs.RequiredEvidenceItemId, out var item) ||
+                    !domainsById.TryGetValue(item.DomainId, out var dom) ||
+                    !checklistsById.ContainsKey(dom.ChecklistId))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"عنصر الدليل المطلوب '{obs.RequiredEvidenceItemId}' أو مجاله المشار إليه في الملاحظة '{obs.Id}' غير موجود.");
+                }
+                discoveredChecklistIds.Add(dom.ChecklistId);
+            }
+
+            foreach (var link in evLinks)
+            {
+                if (!evItemsById.TryGetValue(link.RequiredEvidenceItemId, out var item) ||
+                    !domainsById.TryGetValue(item.DomainId, out var dom) ||
+                    !checklistsById.ContainsKey(dom.ChecklistId))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"عنصر الدليل المطلوب '{link.RequiredEvidenceItemId}' أو مجاله المشار إليه في رابط الدليل '{link.Id}' غير موجود.");
+                }
+                discoveredChecklistIds.Add(dom.ChecklistId);
+            }
+
+            foreach (var fl in findingLinks)
+            {
+                if (!questionsById.TryGetValue(fl.QuestionId, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var dom) ||
+                    !checklistsById.ContainsKey(dom.ChecklistId))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"سؤال قائمة التدقيق '{fl.QuestionId}' أو مجاله المشار إليه في رابط الملاحظة '{fl.Id}' غير موجود.");
+                }
+                discoveredChecklistIds.Add(dom.ChecklistId);
+            }
+
+            foreach (var f in auditFindings)
+            {
+                if (!f.ChecklistQuestionId.HasValue) continue;
+                if (!questionsById.TryGetValue(f.ChecklistQuestionId.Value, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var dom) ||
+                    !checklistsById.ContainsKey(dom.ChecklistId))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"سؤال قائمة التدقيق '{f.ChecklistQuestionId.Value}' المشار إليه في الملاحظة '{f.Id}' غير موجود.");
+                }
+                discoveredChecklistIds.Add(dom.ChecklistId);
+            }
+
+            var recommendationChecklistIds = new HashSet<Guid>();
+            foreach (var rec in recommendations)
+            {
+                if (!rec.ChecklistQuestionId.HasValue) continue;
+                if (!questionsById.TryGetValue(rec.ChecklistQuestionId.Value, out var q) ||
+                    !domainsById.TryGetValue(q.DomainId, out var dom) ||
+                    !checklistsById.ContainsKey(dom.ChecklistId))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.MISSING_CHILD,
+                        null,
+                        "CHECKLIST_CHILD_MISSING",
+                        $"سؤال قائمة التدقيق '{rec.ChecklistQuestionId.Value}' المشار إليه في التوصية '{rec.Id}' غير موجود.");
+                }
+                recommendationChecklistIds.Add(dom.ChecklistId);
+            }
+
+            foreach (var rpt in finalizedReports)
+            {
+                if (rpt.ChecklistId.HasValue)
+                {
+                    if (!checklistsById.TryGetValue(rpt.ChecklistId.Value, out var rptChk))
+                    {
+                        return new AuditChecklistResolutionResult(
+                            AuditChecklistResolutionOutcome.MISSING_CHILD,
+                            null,
+                            "CHECKLIST_CHILD_MISSING",
+                            $"قائمة التدقيق '{rpt.ChecklistId.Value}' المشار إليها في التقرير الرسمي المعتمد '{rpt.Id}' غير موجودة.");
+                    }
+                    if (!string.IsNullOrWhiteSpace(rpt.ChecklistVersion) &&
+                        !string.Equals(rpt.ChecklistVersion, rptChk.Version, StringComparison.Ordinal))
+                    {
+                        return new AuditChecklistResolutionResult(
+                            AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                            null,
+                            "CHECKLIST_VERSION_MISMATCH",
+                            $"إصدار القائمة في التقرير المعتمد '{rpt.Id}' ('{rpt.ChecklistVersion}') لا يطابق إصدار القائمة الفعلي ('{rptChk.Version}').");
+                    }
+                    discoveredChecklistIds.Add(rpt.ChecklistId.Value);
+                }
+
+                if (!string.IsNullOrWhiteSpace(rpt.SnapshotPayloadJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(rpt.SnapshotPayloadJson);
+                        if (TryGetJsonPropertyIgnoreCase(doc.RootElement, "checklistAppendix", out var appEl) &&
+                            appEl.ValueKind == JsonValueKind.Object)
+                        {
+                            if (!TryGetJsonPropertyIgnoreCase(appEl, "checklistId", out var chkIdEl) ||
+                                chkIdEl.ValueKind != JsonValueKind.String ||
+                                !Guid.TryParse(chkIdEl.GetString(), out var appChkId) ||
+                                !checklistsById.TryGetValue(appChkId, out var appChk))
+                            {
+                                return new AuditChecklistResolutionResult(
+                                    AuditChecklistResolutionOutcome.MISSING_CHILD,
+                                    null,
+                                    "CHECKLIST_CHILD_MISSING",
+                                    $"قائمة التدقيق المشار إليها في ملحق التقرير المعتمد '{rpt.Id}' غير موجودة أو غير صالحة.");
+                            }
+
+                            if (TryGetJsonPropertyIgnoreCase(appEl, "checklistVersion", out var appVerEl) &&
+                                appVerEl.ValueKind == JsonValueKind.String)
+                            {
+                                var appVer = appVerEl.GetString();
+                                if (!string.IsNullOrWhiteSpace(appVer) &&
+                                    !string.Equals(appVer, appChk.Version, StringComparison.Ordinal))
+                                {
+                                    return new AuditChecklistResolutionResult(
+                                        AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                                        null,
+                                        "CHECKLIST_VERSION_MISMATCH",
+                                        $"إصدار القائمة في ملحق التقرير المعتمد '{rpt.Id}' ('{appVer}') لا يطابق إصدار القائمة الفعلي ('{appChk.Version}').");
+                                }
+                            }
+
+                            discoveredChecklistIds.Add(appChkId);
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                        // Snapshot JSON syntax integrity is checked by AuditReportService / JsonIntegrityValidator.
+                    }
+                }
+            }
+
+            if (discoveredChecklistIds.Count > 1)
+            {
+                return new AuditChecklistResolutionResult(
+                    AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                    null,
+                    "CHECKLIST_BINDING_CONFLICT",
+                    "تعارض في مراجع قائمة التدقيق المؤسسية المرتبطة بعملية التدقيق.");
+            }
+
+            if (discoveredChecklistIds.Count == 1)
+            {
+                var resolved = checklistsById[discoveredChecklistIds.Single()];
+                if (recommendationChecklistIds.Any(id => id != resolved.Id))
+                {
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                        null,
+                        "CHECKLIST_BINDING_CONFLICT",
+                        "تعارض في مراجع قائمة التدقيق المؤسسية بين التوصيات والمرجع المعتمد لعملية التدقيق.");
+                }
+                var outcome = audit.InstitutionalChecklistId.HasValue
+                    ? AuditChecklistResolutionOutcome.ALREADY_BOUND
+                    : AuditChecklistResolutionOutcome.RESOLVABLE_FROM_ARTIFACTS;
+                return new AuditChecklistResolutionResult(outcome, resolved, null, null);
+            }
+
+            if (finalizedReports.Count > 0)
+            {
+                return new AuditChecklistResolutionResult(
+                    AuditChecklistResolutionOutcome.MANUAL_REVIEW_REQUIRED,
+                    null,
+                    "FINALIZED_REPORT_CHECKLIST_UNBOUND",
+                    "يوجد تقرير رسمي معتمد لعملية التدقيق دون مرجع قائمة تدقيق موثق؛ يُمنع الاستنتاج التاريخي التلقائي ويتطلب مراجعة يدوية.");
+            }
+
+            if (checklistsById.Count == 0)
+            {
+                return new AuditChecklistResolutionResult(
+                    AuditChecklistResolutionOutcome.NO_CATALOGUE_APPLICABLE,
+                    null,
+                    "NO_CATALOGUE_APPLICABLE",
+                    "لا توجد قائمة تدقيق مؤسسية معتمدة في قاعدة البيانات.");
+            }
+
+            if (checklistsById.Count == 1)
+            {
+                var sole = checklistsById.Values.Single();
+                if (string.Equals(sole.ChecklistCode, "ZU_OFFICIAL_INTERNAL_AUDIT_BOOK", StringComparison.Ordinal) &&
+                    string.Equals(sole.Version, "1.0", StringComparison.Ordinal))
+                {
+                    if (recommendationChecklistIds.Any(id => id != sole.Id))
+                    {
+                        return new AuditChecklistResolutionResult(
+                            AuditChecklistResolutionOutcome.CONFLICTING_REFERENCES,
+                            null,
+                            "CHECKLIST_BINDING_CONFLICT",
+                            "تعارض في مراجع قائمة التدقيق المؤسسية بين التوصيات وقائمة التدقيق الوحيدة المعتمدة.");
+                    }
+                    return new AuditChecklistResolutionResult(
+                        AuditChecklistResolutionOutcome.RESOLVABLE_BY_VERIFIED_SOLE_V1_RULE,
+                        sole,
+                        null,
+                        null);
+                }
+            }
+
+            return new AuditChecklistResolutionResult(
+                AuditChecklistResolutionOutcome.MANUAL_REVIEW_REQUIRED,
+                null,
+                "LEGACY_AUDIT_UNBOUND_IN_MULTI_CATALOGUE_STORE",
+                "عملية التدقيق التاريخية غير مرتبطة بقائمة تدقيق محددة ولا تحتوي على سجلات مرجعية في متجر متعدد الإصدارات.");
+        }
+
+        private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+        {
+            if (obj.ValueKind == JsonValueKind.Object)
+            {
+                if (obj.TryGetProperty(name, out value))
+                {
+                    return true;
+                }
+                foreach (var prop in obj.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        value = prop.Value;
+                        return true;
+                    }
+                }
+            }
+            value = default;
+            return false;
+        }
+
         private async Task<InstitutionalChecklist> LoadActiveChecklistHeaderAsync()
         {
             var checklist = await _db.InstitutionalChecklists
@@ -1176,23 +1649,33 @@ namespace ZU.IsoSystem.Api.Services
                 throw new AuditNotFoundException("عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (!string.Equals(audit.OrganizationalUnit?.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.OrdinalIgnoreCase))
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
-                throw new AuditScopeException($"نطاق العمليات التشغيلية في النسخة V1 مقصور حصراً على المركز الصحي ({QualityManagerAuthorizationGuard.V1PilotUnitCode}).");
+                throw new AuditScopeException($"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
             {
                 throw new TransitionValidationException(
-                    AuditTransitionErrorCodes.AuditNotEditable,
-                    "لا يمكن تعديل قائمة التدقيق أو الملاحظات بعد الإغلاق النهائي للتدقيق.");
+                    "AUDIT_CLOSED_CHECKLIST_IMMUTABLE",
+                    "لا يمكن تعديل قائمة التدقيق أو الملاحظات أو بوابة التفويض أو التوصيات بعد الإغلاق النهائي للتدقيق.");
+            }
+
+            var hasFinalizedReport = await _db.OfficialAuditReports
+                .AsNoTracking()
+                .AnyAsync(r => r.AuditId == auditId && r.ReportStatus == "Finalized");
+            if (hasFinalizedReport)
+            {
+                throw new TransitionValidationException(
+                    "POST_FINALIZATION_CHECKLIST_IMMUTABLE",
+                    "لا يمكن تعديل قائمة التدقيق أو الأدلة أو الملاحظات أو بوابة التفويض أو التوصيات بعد اعتماد التقرير الرسمي النهائي.");
             }
 
             return audit;
         }
 
         private static void EnsureQuestionApplicableToAuditUnit(InstitutionalChecklistQuestion question, string unitCode)
-            => EnsureDomainApplicableToUnit(question.Domain, unitCode);
+            => EnsureDomainApplicableToUnit(question.Domain, ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.ResolveCatalogueProfileCode(unitCode) ?? unitCode);
 
         private static void EnsureDomainApplicableToUnit(InstitutionalAuditDomain domain, string unitCode)
         {

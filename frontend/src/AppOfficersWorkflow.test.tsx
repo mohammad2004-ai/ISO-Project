@@ -250,6 +250,11 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
     render(<App />);
 
     await waitFor(() => {
+      expect(screen.getByTestId('nav-governance-tab')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('nav-governance-tab'));
+
+    await waitFor(() => {
       expect(screen.getByTestId('nav-submission-officer-tab')).toBeInTheDocument();
       expect(screen.getByTestId('nav-quality-officers-tab')).toBeInTheDocument();
     });
@@ -302,9 +307,13 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('الهيكل المؤسسي')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-directory-tab')).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByText('الهيكل المؤسسي'));
+    fireEvent.click(screen.getByTestId('nav-directory-tab'));
+    await waitFor(() => {
+      expect(screen.getByTestId('nav-units-hierarchy-tab')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('nav-units-hierarchy-tab'));
 
     await waitFor(() => {
       expect(screen.getByText('المركز الصحي الجامعي')).toBeInTheDocument();

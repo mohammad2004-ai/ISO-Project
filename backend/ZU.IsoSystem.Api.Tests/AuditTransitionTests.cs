@@ -50,12 +50,19 @@ namespace ZU.IsoSystem.Api.Tests
             var start = startDate ?? DateTime.UtcNow.AddDays(7);
             var end = endDate ?? DateTime.UtcNow.AddDays(14);
 
+            var isInitialAllowed = string.Equals(status, "Draft", StringComparison.Ordinal) ||
+                                   string.Equals(status, "Ready", StringComparison.Ordinal);
+            var isClosingSeed = string.Equals(status, "Closed", StringComparison.Ordinal);
+            var initialStatus = isInitialAllowed
+                ? status
+                : (leadAuditorId.HasValue ? "Ready" : "Draft");
+
             var audit = new Audit
             {
                 Id = Guid.NewGuid(),
                 OrganizationalUnitId = unitId ?? HealthCenterUnitId,
                 IsoStandardId = Iso9001StandardId,
-                CurrentStatus = status,
+                CurrentStatus = initialStatus,
                 StartDate = start,
                 EndDate = end,
                 LeadAuditorUserId = leadAuditorId,
@@ -69,7 +76,7 @@ namespace ZU.IsoSystem.Api.Tests
                 Id = Guid.NewGuid(),
                 AuditId = audit.Id,
                 FromStatus = "None",
-                ToStatus = status,
+                ToStatus = initialStatus,
                 TriggeredByUserId = QmUserId,
                 TransitionedAtUtc = DateTime.UtcNow,
                 Reason = "إنشاء سجل التدقيق الأولي لأغراض الاختبار",
@@ -78,6 +85,76 @@ namespace ZU.IsoSystem.Api.Tests
 
             db.WorkflowTransitions.Add(initTransition);
             await db.SaveChangesAsync();
+
+            if (!isInitialAllowed && !isClosingSeed)
+            {
+                audit.CurrentStatus = status;
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    FromStatus = initialStatus,
+                    ToStatus = status,
+                    TriggeredByUserId = QmUserId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "تهيئة حالة التدقيق لأغراض الاختبار",
+                    IdempotencyKey = $"SEED_{audit.Id}"
+                });
+                await db.SaveChangesAsync();
+            }
+            else if (isClosingSeed)
+            {
+                db.AuditAuthorizationGates.Add(new AuditAuthorizationGate
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    AuthorizationStatus = "AuthorizedByReference",
+                    ProvenanceStatus = "QmAttestedWithSupportingDocument",
+                    CycleLabel = "2026/2027",
+                    ApplicableUnitCode = "HEALTH_CENTER",
+                    ProgrammeReferenceCode = "TOP-2026-001",
+                    HistoricalReferenceCode = "TOP-0365",
+                    AuthorizedByUserId = QmUserId,
+                    AuthorizedAtUtc = DateTime.UtcNow,
+                    IssuingAuthority = "Presidency",
+                    DocumentTitle = "Authorization Decree",
+                    IssueDate = DateTime.UtcNow.AddDays(-1),
+                    SourceDocumentId = "DOC-2026-1",
+                    SourceDocumentSha256 = new string('f', 64),
+                    AttestedByUserId = QmUserId,
+                    AttestedAtUtc = DateTime.UtcNow,
+                    AttestationStatement = "Verified by QM",
+                    RevisionNumber = 1,
+                    UpdatedAtUtc = DateTime.UtcNow
+                });
+                audit.CurrentStatus = "ReadyForClosure";
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    FromStatus = initialStatus,
+                    ToStatus = "ReadyForClosure",
+                    TriggeredByUserId = QmUserId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "تهيئة جاهزية الإغلاق لأغراض الاختبار",
+                    IdempotencyKey = $"READY_CLOSE_{audit.Id}"
+                });
+                await db.SaveChangesAsync();
+
+                audit.CurrentStatus = "Closed";
+                db.WorkflowTransitions.Add(new WorkflowTransition
+                {
+                    Id = Guid.NewGuid(),
+                    AuditId = audit.Id,
+                    FromStatus = "ReadyForClosure",
+                    ToStatus = "Closed",
+                    TriggeredByUserId = QmUserId,
+                    TransitionedAtUtc = DateTime.UtcNow,
+                    Reason = "إغلاق سجل التدقيق لأغراض الاختبار",
+                    IdempotencyKey = $"CLOSE_{audit.Id}"
+                });
+                await db.SaveChangesAsync();
+            }
 
             return audit;
         }
@@ -128,7 +205,7 @@ namespace ZU.IsoSystem.Api.Tests
         [Fact]
         public async Task Transition_OnNonPilotUnitAudit_Returns403Forbidden()
         {
-            var audit = await CreateTestAuditAsync(status: "Draft", leadAuditorId: LeadAuditorUserId, unitId: FacultyOfItUnitId);
+            var audit = await CreateTestAuditAsync(status: "Draft", leadAuditorId: LeadAuditorUserId, unitId: Guid.Parse("11111111-1111-1111-1111-111111111111"));
 
             var qmClient = _factory.CreateClient();
             await TestAuthHelper.CreateAuthenticatedClientAsync(qmClient, "qm.dev");

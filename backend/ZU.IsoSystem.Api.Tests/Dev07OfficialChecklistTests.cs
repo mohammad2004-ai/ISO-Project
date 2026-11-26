@@ -493,9 +493,10 @@ namespace ZU.IsoSystem.Api.Tests
             factory.Store.OrganizationalUnits.Add(new OrganizationalUnit
             {
                 Id = itUnitId,
-                Code = "FAC_IT",
-                NameAr = "كلية تكنولوجيا المعلومات",
-                NameEn = "Faculty of IT",
+                Code = "PRESIDENCY",
+                NameAr = "رئاسة الجامعة",
+                NameEn = "University Presidency",
+                UnitType = "Presidency",
                 IsActive = true
             });
 

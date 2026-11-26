@@ -789,7 +789,7 @@ namespace ZU.IsoSystem.Api.Tests
             db.SeedBasicHealthCenterScenario(out var qmId, out _, out _, out _, out _, out _, out _);
 
             var foreignUnitId = Guid.NewGuid();
-            db.Store.OrganizationalUnits.Add(new OrganizationalUnit { Id = foreignUnitId, Code = "FAC_ENG", NameAr = "الهندسة", NameEn = "Eng", UnitType = "Faculty", IsActive = true });
+            db.Store.OrganizationalUnits.Add(new OrganizationalUnit { Id = foreignUnitId, Code = "PRESIDENCY_EXEC", NameAr = "الرئاسة", NameEn = "Presidency Exec", UnitType = "Executive", IsActive = true });
             db.Store.FixupNavigations();
 
             var qmClient = factory.CreateClient();

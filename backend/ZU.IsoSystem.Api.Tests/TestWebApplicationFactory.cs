@@ -186,6 +186,21 @@ namespace ZU.IsoSystem.Api.Tests
 
             var changed = false;
 
+            var presidencyUnit = db.OrganizationalUnits.FirstOrDefault(u =>
+                u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") || u.Code == "PRESIDENCY");
+            if (presidencyUnit != null)
+            {
+                var existingCodes = db.OrganizationalUnits.Select(u => u.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateAllMissingV2Units(presidencyUnit.Id, DateTime.UtcNow))
+                {
+                    if (!existingCodes.Contains(v2Unit.Code))
+                    {
+                        db.OrganizationalUnits.Add(v2Unit);
+                        changed = true;
+                    }
+                }
+            }
+
             // Ensure baseline dual-role user fixture (Lead Auditor + IT Quality Officer) exists
             if (db.Users.Find(dualRoleUserId) == null)
             {
@@ -238,33 +253,44 @@ namespace ZU.IsoSystem.Api.Tests
                 (Guid.Parse("66666666-aaaa-bbbb-cccc-000000000006"), "EvidenceCollection", leadAuditorId),
             };
 
+            var pendingTransitions = new List<(Audit audit, string initialStatus, string targetStatus)>();
             foreach (var (id, status, leadId) in auditsToSeed)
             {
                 if (db.Audits.Find(id) == null)
                 {
-                    db.Audits.Add(new Audit
+                    var initialStatus = (status == "Draft" || status == "Ready")
+                        ? status
+                        : (leadId.HasValue ? "Ready" : "Draft");
+
+                    var audit = new Audit
                     {
                         Id = id,
                         OrganizationalUnitId = healthUnitId,
                         IsoStandardId = iso9001StdId,
-                        CurrentStatus = status,
+                        CurrentStatus = initialStatus,
                         StartDate = DateTime.UtcNow.AddDays(7),
                         EndDate = DateTime.UtcNow.AddDays(14),
                         LeadAuditorUserId = leadId,
                         CreatedAtUtc = DateTime.UtcNow
-                    });
+                    };
+                    db.Audits.Add(audit);
 
                     db.WorkflowTransitions.Add(new WorkflowTransition
                     {
                         Id = Guid.NewGuid(),
                         AuditId = id,
                         FromStatus = "None",
-                        ToStatus = status,
+                        ToStatus = initialStatus,
                         TriggeredByUserId = qmUserId,
                         TransitionedAtUtc = DateTime.UtcNow,
                         Reason = "تهيئة بيانات التدقيق التشغيلي لمركز صحي الجامعة لأغراض الاختبار",
                         IdempotencyKey = $"SEED_{id:N}"
                     });
+
+                    if (!string.Equals(status, initialStatus, StringComparison.Ordinal))
+                    {
+                        pendingTransitions.Add((audit, initialStatus, status));
+                    }
                     changed = true;
                 }
             }
@@ -272,6 +298,25 @@ namespace ZU.IsoSystem.Api.Tests
             if (changed)
             {
                 db.SaveChanges();
+                if (pendingTransitions.Count > 0)
+                {
+                    foreach (var (audit, initialStatus, targetStatus) in pendingTransitions)
+                    {
+                        audit.CurrentStatus = targetStatus;
+                        db.WorkflowTransitions.Add(new WorkflowTransition
+                        {
+                            Id = Guid.NewGuid(),
+                            AuditId = audit.Id,
+                            FromStatus = initialStatus,
+                            ToStatus = targetStatus,
+                            TriggeredByUserId = qmUserId,
+                            TransitionedAtUtc = DateTime.UtcNow,
+                            Reason = "تهيئة الحالة التشغيلية لبيانات الاختبار",
+                            IdempotencyKey = $"SEED_STEP2_{audit.Id:N}"
+                        });
+                    }
+                    db.SaveChanges();
+                }
             }
         }
 

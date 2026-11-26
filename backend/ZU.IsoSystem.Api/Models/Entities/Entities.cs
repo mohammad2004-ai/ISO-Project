@@ -327,6 +327,12 @@ namespace ZU.IsoSystem.Api.Models.Entities
         [ForeignKey(nameof(IsoStandardId))]
         public IsoStandard IsoStandard { get; set; } = null!;
 
+        [Column("institutional_checklist_id")]
+        public Guid? InstitutionalChecklistId { get; set; }
+
+        [ForeignKey(nameof(InstitutionalChecklistId))]
+        public InstitutionalChecklist? InstitutionalChecklist { get; set; }
+
         [Column("current_status")]
         [MaxLength(50)]
         public string CurrentStatus { get; set; } = "Draft";
