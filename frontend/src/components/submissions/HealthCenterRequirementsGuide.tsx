@@ -22,6 +22,7 @@ import type {
   InstitutionalRequiredEvidenceCatalogDto,
 } from '../../types/api';
 import { fetchEntityRequirementsGuide, fetchHealthCenterRequirementsGuide } from '../../services/api';
+import { mapSafeApiError } from '../../utils/safeApiError';
 
 interface HealthCenterRequirementsGuideProps {
   isRtl: boolean;
@@ -72,16 +73,7 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
         return data.domains.length > 0 ? new Set([data.domains[0].id]) : new Set();
       });
     } catch (err: unknown) {
-      const displayUnit = isRtl
-        ? (unitNameAr || unitCode || 'المركز الصحي')
-        : (unitNameEn || unitCode || 'Health Center');
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : isRtl
-            ? `تعذر تحميل دليل المتطلبات والأدلة للوحدة (${displayUnit}).`
-            : `Failed to load Requirements & Evidence Guide for ${displayUnit}.`;
-      setError(msg);
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setLoading(false);
     }

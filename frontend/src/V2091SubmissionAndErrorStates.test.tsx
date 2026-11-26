@@ -122,10 +122,21 @@ describe('TASK V2-09.1 / V2-09.2 — All-23 Entity Submissions, Safe Error Mappi
     expect(mapSafeApiError(err404, false).category).toBe('not_found');
     expect(mapSafeApiError(err404, false).message).not.toContain('storage');
 
-    const err409Safe = Object.assign(new Error('Version conflict: please refresh.'), { status: 409 });
-    expect(mapSafeApiError(err409Safe, false)).toEqual({
+    const err409WithoutCode = Object.assign(new Error('Version conflict: please refresh.'), { status: 409 });
+    expect(mapSafeApiError(err409WithoutCode, false)).toEqual({
       category: 'conflict',
-      message: 'Version conflict: please refresh.'
+      errorCode: undefined,
+      message: 'A state or version conflict occurred. Please refresh and try again.'
+    });
+
+    const err409Known = Object.assign(new Error('Internal conflict detail'), {
+      status: 409,
+      errorCode: 'SUBMISSION_CONCURRENCY_CONFLICT'
+    });
+    expect(mapSafeApiError(err409Known, false)).toEqual({
+      category: 'conflict',
+      errorCode: 'SUBMISSION_CONCURRENCY_CONFLICT',
+      message: 'The record was modified concurrently. Please refresh and try again.'
     });
 
     const err500 = Object.assign(new Error('Npgsql.PostgresException: relation "submissions" at System.Data'), { status: 500 });
