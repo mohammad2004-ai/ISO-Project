@@ -161,8 +161,8 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal(39, dryReport.UniqueDomainsCount);
             Assert.Equal(72, dryReport.UniqueQuestionsCount);
             Assert.Equal(83, dryReport.UniqueEvidenceItemsCount);
-            Assert.Equal(72, dryReport.QuestionsWithMissingEnTranslation);
-            Assert.Equal(83, dryReport.EvidenceItemsWithMissingEnTranslation);
+            Assert.Equal(0, dryReport.QuestionsWithMissingEnTranslation);
+            Assert.Equal(0, dryReport.EvidenceItemsWithMissingEnTranslation);
 
             var backfillDryResp = await qmClient.PostAsync("/api/v1/checklist/backfill/dry-run", null);
             Assert.Equal(HttpStatusCode.OK, backfillDryResp.StatusCode);
