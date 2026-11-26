@@ -857,7 +857,8 @@ describe('V1 Quality Manager UI Completion Workflows', () => {
       expect(screen.getByText('80%')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /الهيكل المؤسسي/i }));
+    fireEvent.click(screen.getByTestId('nav-directory-tab'));
+    fireEvent.click(screen.getByTestId('nav-units-hierarchy-tab'));
     await waitFor(() => {
       expect(screen.getByText('رئاسة الجامعة')).toBeInTheDocument();
       expect(screen.getByText('★ الوحدة التجريبية المفعّلة V1')).toBeInTheDocument();

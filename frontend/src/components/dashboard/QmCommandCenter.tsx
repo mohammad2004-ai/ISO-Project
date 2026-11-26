@@ -35,13 +35,15 @@ import type {
   V2CrossEntityReportItemDto
 } from '../../types/api';
 import { COLLEGE_PROFILE_BY_CODE } from '../../entities/collegeProfiles';
-import type { V2EntityCode } from '../../entities/entityExperiences';
+import { resolveEntityExperienceCode, type V2EntityCode } from '../../entities/entityExperiences';
 
 interface QmCommandCenterProps {
   isRtl: boolean;
   audits: AuditItem[];
   legacyMetrics?: DashboardMetrics | null;
-  onNavigateTab: (tab: 'audits' | 'submissions' | 'policies' | 'standards' | 'units' | 'v2-entities') => void;
+  loadingAuditId?: string | null;
+  onUrgentReview?: (item: DashboardMetrics['urgentActionItems'][number]) => void;
+  onNavigateTab: (tab: 'audits' | 'submissions' | 'policies' | 'standards' | 'units' | 'v2-entities' | 'directory' | 'governance' | 'system-config') => void;
   onDrilldownAudits: (status?: string, unitId?: string) => void;
   onOpenEntityWorkspace: (unitId: string, experienceCode: V2EntityCode) => void;
   onScheduleAudit: (unitId?: string) => void;
@@ -57,6 +59,8 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
   isRtl,
   audits,
   legacyMetrics,
+  loadingAuditId,
+  onUrgentReview,
   onNavigateTab,
   onDrilldownAudits,
   onOpenEntityWorkspace,
@@ -178,7 +182,8 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
 
   const renderEntityCard = (entity: V2EntityOperationalSummaryDto) => {
     const collegeMeta = COLLEGE_PROFILE_BY_CODE[entity.code.toUpperCase()];
-    const expCode = (entity.experienceCode || 'HEALTH_CENTER') as V2EntityCode;
+    const expCode = (entity.experienceCode || resolveEntityExperienceCode(entity.code)) as V2EntityCode | null;
+    const hasCapDue = entity.openFindingsCount > 0 || entity.outstandingCapCount > 0;
     return (
       <div
         key={entity.unitId}
@@ -193,19 +198,23 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
                   {entity.code}
                 </span>
                 <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    entity.activeAuditCount > 0
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    hasCapDue
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
                       : entity.pendingSubmissionCount > 0
-                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : entity.activeAuditCount > 0
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200'
                   }`}
                 >
-                  {entity.activeAuditCount > 0
-                    ? (isRtl ? 'تدقيق نشط' : 'Active Audit')
+                  {hasCapDue
+                    ? (isRtl ? 'إجراء تصحيحي مستحق' : 'Corrective Action Due')
                     : entity.pendingSubmissionCount > 0
-                    ? (isRtl ? 'تسليمات معلقة' : 'Pending Submission')
-                    : (isRtl ? 'جاهز للتشغيل' : 'Operational')}
+                    ? (isRtl ? 'تسليم معلق' : 'Pending Submission')
+                    : entity.activeAuditCount > 0
+                    ? (isRtl ? 'تدقيق نشط' : 'Active Audit')
+                    : (isRtl ? 'لا توجد تدقيقات نشطة' : 'No Active Audits')}
                 </span>
               </div>
               <h4 className="text-sm font-bold text-zu-text mt-2 truncate" title={isRtl ? entity.nameAr : entity.nameEn}>
@@ -249,15 +258,21 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
         </div>
 
         <div className="flex items-center gap-2 pt-2 border-t border-zu-border/70">
-          <button
-            type="button"
-            data-testid={`qm-open-entity-${entity.code}`}
-            onClick={() => onOpenEntityWorkspace(entity.unitId, expCode)}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-zu-primary hover:bg-zu-primary-dark text-white text-xs font-semibold transition-colors"
-          >
-            <span>{isRtl ? 'فتح مساحة العمل' : 'Open Workspace'}</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+          {expCode ? (
+            <button
+              type="button"
+              data-testid={`qm-open-entity-${entity.code}`}
+              onClick={() => onOpenEntityWorkspace(entity.unitId, expCode)}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-zu-primary hover:bg-zu-primary-dark text-white text-xs font-semibold transition-colors"
+            >
+              <span>{isRtl ? 'فتح مساحة العمل' : 'Open Workspace'}</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <span className="flex-1 text-center px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+              {isRtl ? 'بانتظار ربط مساحة العمل' : 'Workspace Unmapped'}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => onScheduleAudit(entity.unitId)}
@@ -422,10 +437,12 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
             <Building2 className="w-4 h-4 text-zu-primary" />
           </div>
           <div className="text-2xl font-bold text-zu-text mt-1" data-testid="kpi-total-entities">
-            {overview ? overview.totalSupportedEntities : (loading ? '—' : 0)}
+            {overview ? overview.totalSupportedEntities : '—'}
           </div>
           <div className="text-[10px] text-zu-text-muted mt-1">
-            {isRtl ? '16 كلية + 7 جهات' : '16 colleges + 7 units'}
+            {overview
+              ? (isRtl ? `${overview.totalColleges} كلية + ${overview.totalAdminAndServiceEntities} جهات` : `${overview.totalColleges} colleges + ${overview.totalAdminAndServiceEntities} units`)
+              : (isRtl ? 'بانتظار التحميل' : 'Loading...')}
           </div>
         </button>
 
@@ -439,7 +456,7 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
             <GraduationCap className="w-4 h-4 text-indigo-600" />
           </div>
           <div className="text-2xl font-bold text-indigo-700 mt-1" data-testid="kpi-total-colleges">
-            {overview ? overview.totalColleges : (loading ? '—' : 0)}
+            {overview ? overview.totalColleges : '—'}
           </div>
           <div className="text-[10px] text-zu-text-muted mt-1">
             {isRtl ? 'كليات جامعة الزرقاء' : 'Official ZU Colleges'}
@@ -456,7 +473,7 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
             <ClipboardList className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-2xl font-bold text-zu-text mt-1" data-testid="kpi-active-audits">
-            {overview ? overview.activeAudits : (loading ? '—' : 0)}
+            {overview ? overview.activeAudits : '—'}
           </div>
           <div className="text-[10px] text-zu-text-muted mt-1">
             {overview ? `${overview.draftAudits} ${isRtl ? 'مسودة' : 'draft'} · ${overview.completedAudits} ${isRtl ? 'مغلق' : 'closed'}` : ''}
@@ -473,7 +490,7 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
             <Inbox className="w-4 h-4 text-sky-600" />
           </div>
           <div className="text-2xl font-bold text-sky-700 mt-1" data-testid="kpi-pending-submissions">
-            {overview ? overview.pendingSubmissions : (loading ? '—' : 0)}
+            {overview ? overview.pendingSubmissions : '—'}
           </div>
           <div className="text-[10px] text-zu-text-muted mt-1">
             {overview ? `${overview.incomingSubmissions} ${isRtl ? 'واردة للمراجعة' : 'incoming review'}` : ''}
@@ -490,7 +507,7 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl font-bold text-emerald-700 mt-1" data-testid="kpi-verified-evidence">
-            {overview ? overview.verifiedEvidence : (loading ? '—' : 0)}
+            {overview ? overview.verifiedEvidence : '—'}
           </div>
           <div className="text-[10px] text-amber-700 mt-1">
             {overview ? `${overview.missingEvidence} ${isRtl ? 'بند ناقص' : 'missing items'}` : ''}
@@ -507,7 +524,7 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
             <AlertTriangle className="w-4 h-4 text-rose-600" />
           </div>
           <div className="text-2xl font-bold text-rose-700 mt-1" data-testid="kpi-open-findings">
-            {overview ? overview.openFindings : (loading ? '—' : 0)}
+            {overview ? overview.openFindings : '—'}
           </div>
           <div className="text-[10px] text-rose-700 mt-1">
             {overview ? `${overview.overdueCorrectiveActions} ${isRtl ? 'متأخر' : 'overdue'} · ${overview.correctiveActionsInProgress} CAP` : ''}
@@ -515,11 +532,62 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
         </button>
       </div>
 
+      {/* 2B. Quality Manager Pending & Urgent Actions */}
+      {legacyMetrics && (
+        <div className="bg-white rounded-xl border border-zu-border shadow-xs p-5" data-testid="qm-urgent-actions-panel">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-zu-text">
+              {isRtl ? 'إجراءات مدير الجودة العاجلة' : 'Quality Manager Urgent Actions'}
+            </h3>
+            <span className="text-xs bg-red-100 text-red-800 font-bold px-2 py-0.5 rounded-full">
+              {legacyMetrics.urgentActions}
+            </span>
+          </div>
+          {legacyMetrics.urgentActionItems.length === 0 ? (
+            <div className="py-4 px-4 text-center border border-dashed border-zu-border rounded-lg bg-zu-subtle/50 text-xs text-zu-text-muted">
+              {isRtl ? 'لا توجد مهام مستعجلة معلقة.' : 'No pending urgent actions.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {legacyMetrics.urgentActionItems.map((item, idx) => (
+                <div key={`${item.auditId}-${item.actionType}-${idx}`} className="p-3 rounded-lg border border-red-200 bg-red-50/50 text-xs flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-bold text-red-900">{item.unitNameAr}</span>
+                      <span className="text-[10px] font-semibold text-red-700 bg-red-100 px-1.5 py-0.5 rounded">
+                        {item.severity}
+                      </span>
+                    </div>
+                    <p className="text-zu-text-muted mb-2">{item.descriptionAr}</p>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-red-700 pt-1 border-t border-red-200/60">
+                    <span>{isRtl ? 'تاريخ الاستحقاق: ' : 'Due: '}{item.dueDate}</span>
+                    {onUrgentReview && (
+                      <button
+                        type="button"
+                        data-testid={`urgent-review-btn-${item.auditId}`}
+                        disabled={!item.auditId || Boolean(loadingAuditId)}
+                        onClick={() => onUrgentReview(item)}
+                        className="font-bold underline hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {loadingAuditId === item.auditId
+                          ? (isRtl ? 'جاري التحميل...' : 'Loading...')
+                          : (isRtl ? 'مراجعة الآن' : 'Review')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 3. Cross-Entity Command Center Mode Switcher */}
       <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap items-center justify-between gap-2 shadow-xs">
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: 'overview' as const, labelAr: 'دليل الجهات والكليات (23)', labelEn: 'Institutional Directory (23)', icon: Layers },
+            { id: 'overview' as const, labelAr: `دليل الجهات والكليات (${overview ? overview.totalSupportedEntities : '—'})`, labelEn: `Institutional Directory (${overview ? overview.totalSupportedEntities : '—'})`, icon: Layers },
             { id: 'findings' as const, labelAr: 'الملاحظات والإجراءات التصحيحية', labelEn: 'Findings & CAP', icon: AlertTriangle },
             { id: 'evidence' as const, labelAr: 'الأدلة والنواقص المؤسسية', labelEn: 'Evidence & Missing Items', icon: FolderOpen },
             { id: 'reports' as const, labelAr: 'التقارير الجامعية', labelEn: 'University Reports', icon: BarChart3 }

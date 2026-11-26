@@ -119,6 +119,7 @@ test.describe('05. Cross-Restart Persistence Verification (After Fresh Backend R
     await polDetailModal.locator('button:has(svg)').first().click();
 
     // Verify restored Quality Officers management tab & preserved appointment history survive backend restart
+    await page.getByTestId('nav-governance-tab').click();
     await expect(page.getByTestId('nav-submission-officer-tab')).toBeVisible({ timeout: 10000 });
     await page.getByTestId('nav-quality-officers-tab').click();
     await expect(page.getByTestId('qo-management-section')).toBeVisible({ timeout: 10000 });

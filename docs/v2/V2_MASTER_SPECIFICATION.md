@@ -6,6 +6,10 @@
 - **Planning branch:** `v2/planning`
 - **Frozen V1 baseline:** `61b0b1df647dea195ccdc3a51e3d673f5f39eedc`
 - **Prepared:** 2026-11-22; scope corrections recorded 2026-11-22.
+- **Superseding Clarification (2026-11-25, TASK V2-08):**
+  - **Synthetic Dev/Test Users:** Superseding the earlier 15-identity baseline in Section 2.9, isolated Development/Testing environments seed **30** clearly synthetic institutional accounts (`9901`..`9930`: `1` Quality Manager, `16` college representatives, `7` service/admin entity representatives, `6` quality officers/candidates). These remain strictly restricted to Development/Testing (`ZU_ALLOW_DEV_USER_SEED=true` + non-Production environment) and must never be seeded into Production.
+  - **Operational Entity Scope:** Active operational workspaces cover **23** operational entities (**16** independent Zarqa University college workspaces + **7** administrative/service entities), within **25** total organizational hierarchy units (`ROOT` + `ACADEMIC_AFFAIRS` + `23` operational entities).
+  - **Catalogue Provenance:** The `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf` catalogue (`SHA-256: b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`) is selected by project-owner direction for V2 checklist ingestion; formal university-level ratification remains an institutional governance responsibility.
 
 ## 1. Executive direction
 

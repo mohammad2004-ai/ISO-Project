@@ -103,7 +103,7 @@ test.describe('12. V2-05-A Quality Manager University Command Center & Entity In
 
     // 12. Switch to English LTR on Command Center & capture screenshot
     await page.getByTitle('تبديل اللغة / Toggle Language').click();
-    await page.getByText('Quality Manager Dashboard').click();
+    await page.getByTestId('nav-dashboard-tab').click();
     await expect(page.getByText('University-Wide Quality Manager Command Center')).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-qm-command-center-ltr.png'), fullPage: true });
 
