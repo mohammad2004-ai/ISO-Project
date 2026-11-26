@@ -109,6 +109,14 @@ namespace ZU.IsoSystem.Api.Controllers
             {
                 return Conflict(new { message = ex.Message });
             }
+            catch (TransitionValidationException ex)
+            {
+                return Conflict(new ErrorResponseDto
+                {
+                    ErrorCode = ex.ErrorCode,
+                    Message = ex.Message
+                });
+            }
             catch (AuditScopeException ex)
             {
                 return StatusCode(403, new ErrorResponseDto

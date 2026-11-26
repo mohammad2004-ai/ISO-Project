@@ -130,7 +130,8 @@ namespace ZU.IsoSystem.Api.Services.Reporting
                 new[] { BilingualLabel("المعيار المرجعي", "Reference Standard", lang), SelectLang(s1.ReferenceStandardAr, s1.ReferenceStandardEn, lang) },
                 new[] { BilingualLabel("رقم التقرير", "Report Number", lang), s1.ReportNumber },
                 new[] { BilingualLabel("حالة التفويض والمصدر المؤسسي", "Authorization & Provenance", lang), $"{s1.AuthorizationGateStatus} / {s1.AuthorizationProvenanceStatus ?? "Unverified"} | Ref: {s1.AuthorizationProgrammeRef ?? "-"} | Cycle: {s1.AuthorizationCycleLabel ?? "-"}" },
-                new[] { BilingualLabel("مرجع الوثيقة المُقرّ من مدير الجودة", "QM-Attested Document Reference", lang), $"{s1.AuthorizationSourceDocumentId ?? "-"} | {s1.AuthorizationIssuingAuthority ?? "-"}" }
+                new[] { BilingualLabel("مرجع الوثيقة المُقرّ من مدير الجودة", "QM-Attested Document Reference", lang), $"{s1.AuthorizationSourceDocumentId ?? "-"} | {s1.AuthorizationIssuingAuthority ?? "-"}" },
+                new[] { BilingualLabel("عنوان وثيقة التفويض", "Authorization Document Title", lang), string.IsNullOrWhiteSpace(s1.AuthorizationDocumentTitle) ? "-" : s1.AuthorizationDocumentTitle }
             };
             body.Add(CreateTable(new[] { BilingualLabel("البيان", "Field", lang), BilingualLabel("التفاصيل", "Details", lang) }, s1Rows, isRtlPrimary));
 

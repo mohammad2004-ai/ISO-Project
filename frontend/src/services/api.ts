@@ -86,7 +86,10 @@ import type {
   HealthCenterRepHistoryItemDto,
   AssignHealthCenterRepPayload,
   RevokeHealthCenterRepPayload,
-  ReplaceHealthCenterRepPayload
+  ReplaceHealthCenterRepPayload,
+  V2EntityProfileDescriptor,
+  V2CatalogueImportDryRunReport,
+  AuditChecklistBackfillDryRunReport
 } from '../types/api';
 
 const API_BASE = '/api/v1';
@@ -1153,22 +1156,24 @@ export async function deleteOfficialReportRecommendation(auditId: string, recomm
 
 // --- Phase 2B: Health Center Submission & Quality Manager Review Workflow ---
 
-export async function fetchSubmissionSummary(): Promise<DashboardSubmissionSummary> {
-  const res = await authFetch(`${API_BASE}/submissions/summary`);
-  if (!res.ok) await throwApiError(res, 'Failed to fetch Health Center submissions summary');
+export async function fetchSubmissionSummary(unitId?: string): Promise<DashboardSubmissionSummary> {
+  const qs = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await authFetch(`${API_BASE}/submissions/summary${qs}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch unit submissions summary');
   return res.json();
 }
 
 export async function getEligibleSubmissionAudits(): Promise<SubmissionRequestEligibleAuditDto[]> {
   const res = await authFetch(`${API_BASE}/submissions/eligible-audits`);
-  if (!res.ok) await throwApiError(res, 'Failed to fetch eligible Health Center audits');
+  if (!res.ok) await throwApiError(res, 'Failed to fetch eligible unit audits');
   return res.json();
 }
 
-export async function listSubmissions(params?: { auditId?: string; status?: string }): Promise<SubmissionRequestSummaryDto[]> {
+export async function listSubmissions(params?: { auditId?: string; status?: string; unitId?: string }): Promise<SubmissionRequestSummaryDto[]> {
   const qs = new URLSearchParams();
   if (params?.auditId) qs.set('auditId', params.auditId);
   if (params?.status) qs.set('status', params.status);
+  if (params?.unitId) qs.set('unitId', params.unitId);
   const query = qs.toString();
   const res = await authFetch(`${API_BASE}/submissions${query ? `?${query}` : ''}`);
   if (!res.ok) await throwApiError(res, 'Failed to load submissions');
@@ -1372,4 +1377,164 @@ export async function replaceHealthCenterRep(
   if (!res.ok) await throwApiError(res, 'Failed to replace Health Center representative');
   return res.json();
 }
+
+export async function fetchV2EntityProfiles(): Promise<V2EntityProfileDescriptor[]> {
+  const res = await authFetch(`${API_BASE}/checklist/entity-profiles`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch V2 entity profiles');
+  return res.json();
+}
+
+export async function fetchEntityRequirementsGuide(
+  unitCode: string
+): Promise<InstitutionalChecklistCatalogDto> {
+  const res = await authFetch(`${API_BASE}/checklist/entities/${encodeURIComponent(unitCode)}/guide`);
+  if (!res.ok) await throwApiError(res, `Failed to fetch requirements guide for ${unitCode}`);
+  return res.json();
+}
+
+export async function runV2CatalogueImportDryRun(): Promise<V2CatalogueImportDryRunReport> {
+  const res = await authFetch(`${API_BASE}/checklist/v2-import/dry-run`, {
+    method: 'POST'
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to execute V2 catalogue import dry-run');
+  return res.json();
+}
+
+export async function runLegacyBackfillDryRun(): Promise<AuditChecklistBackfillDryRunReport> {
+  const res = await authFetch(`${API_BASE}/checklist/backfill/dry-run`, {
+    method: 'POST'
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to execute legacy audit backfill dry-run');
+  return res.json();
+}
+
+// ==========================================
+// V2-05-A: Quality Manager Command Center APIs
+// ==========================================
+
+export async function fetchV2InstitutionalOverview(params?: {
+  unitId?: string;
+  category?: string;
+  search?: string;
+}): Promise<import('../types/api').V2InstitutionalOverviewDto> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.category) qs.set('category', params.category);
+  if (params?.search) qs.set('search', params.search);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/overview${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch V2 institutional overview');
+  return res.json();
+}
+
+export async function searchV2Institutional(params: {
+  q?: string;
+  unitId?: string;
+  type?: string;
+}): Promise<import('../types/api').V2GlobalSearchResponseDto> {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set('q', params.q);
+  if (params.unitId) qs.set('unitId', params.unitId);
+  if (params.type) qs.set('type', params.type);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/search${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to search institutional records');
+  return res.json();
+}
+
+export async function fetchV2Findings(params?: {
+  unitId?: string;
+  status?: string;
+  severity?: string;
+  overdueOnly?: boolean;
+}): Promise<import('../types/api').V2CrossEntityFindingDto[]> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.severity) qs.set('severity', params.severity);
+  if (params?.overdueOnly) qs.set('overdueOnly', 'true');
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/findings${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch cross-entity findings');
+  return res.json();
+}
+
+export async function fetchV2EvidenceOverview(params?: {
+  unitId?: string;
+  auditId?: string;
+  search?: string;
+}): Promise<import('../types/api').V2CrossEntityEvidenceOverviewDto> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.auditId) qs.set('auditId', params.auditId);
+  if (params?.search) qs.set('search', params.search);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/evidence${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch cross-entity evidence overview');
+  return res.json();
+}
+
+export async function fetchV2Reports(params?: {
+  unitId?: string;
+  fromUtc?: string;
+  toUtc?: string;
+}): Promise<import('../types/api').V2CrossEntityReportItemDto[]> {
+  const qs = new URLSearchParams();
+  if (params?.unitId) qs.set('unitId', params.unitId);
+  if (params?.fromUtc) qs.set('fromUtc', params.fromUtc);
+  if (params?.toUtc) qs.set('toUtc', params.toUtc);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authFetch(`${API_BASE}/dashboard/v2/reports${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch cross-entity reports');
+  return res.json();
+}
+
+// ==========================================
+// V2-05-B: University-Wide Representative Lifecycle APIs
+// ==========================================
+
+export async function fetchUnitRepresentativesOverview(unitId?: string): Promise<import('../types/api').UnitRepresentativeOverviewDto> {
+  const queryStr = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await authFetch(`${API_BASE}/unit-representatives${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch unit representatives overview');
+  return res.json();
+}
+
+export async function fetchUnitRepresentativesHistory(unitId?: string): Promise<import('../types/api').UnitRepresentativeAssignmentDto[]> {
+  const queryStr = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await authFetch(`${API_BASE}/unit-representatives/history${queryStr}`);
+  if (!res.ok) await throwApiError(res, 'Failed to fetch unit representative history');
+  return res.json();
+}
+
+export async function assignUnitRepresentative(payload: { userId: string; organizationalUnitId: string }): Promise<import('../types/api').UnitRepresentativeAssignmentDto> {
+  const res = await authFetch(`${API_BASE}/unit-representatives/assign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to assign unit representative');
+  return res.json();
+}
+
+export async function replaceUnitRepresentative(payload: { userId: string; organizationalUnitId: string }): Promise<import('../types/api').UnitRepresentativeAssignmentDto> {
+  const res = await authFetch(`${API_BASE}/unit-representatives/replace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to replace unit representative');
+  return res.json();
+}
+
+export async function revokeUnitRepresentative(assignmentId: string): Promise<import('../types/api').UnitRepresentativeAssignmentDto> {
+  const res = await authFetch(`${API_BASE}/unit-representatives/revoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assignmentId })
+  });
+  if (!res.ok) await throwApiError(res, 'Failed to revoke unit representative');
+  return res.json();
+}
+
 

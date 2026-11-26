@@ -56,11 +56,15 @@ namespace ZU.IsoSystem.Api.Services
                 .Include(a => a.OrganizationalUnit)
                 .Include(a => a.IsoStandard)
                 .Include(a => a.AuditCycle)
-                .Where(a => a.OrganizationalUnit.Code == QualityManagerAuthorizationGuard.V1PilotUnitCode
+                .Where(a => a.OrganizationalUnit != null
                     && a.OrganizationalUnit.IsActive
                     && a.CurrentStatus != "Closed")
                 .OrderByDescending(a => a.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
+
+            audits = audits
+                .Where(a => ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(a.OrganizationalUnit))
+                .ToList();
 
             return audits.Select(a => new SubmissionRequestEligibleAuditDto
             {
@@ -80,19 +84,21 @@ namespace ZU.IsoSystem.Api.Services
             Guid callerUserId,
             Guid? auditId = null,
             string? status = null,
+            Guid? unitId = null,
             CancellationToken cancellationToken = default)
         {
-            var (isAllowed, _, hcUnitId) = await _authz.AuthorizeHealthCenterSubmissionAsync(
+            var (isAllowed, caller, resolvedUnitId) = await _authz.AuthorizeUnitSubmissionAsync(
                 callerUserId,
+                targetUnitId: unitId,
                 allowQualityManager: true,
-                allowHealthCenterRep: true,
+                allowUnitRep: true,
                 cancellationToken);
 
-            if (!isAllowed || !hcUnitId.HasValue)
+            if (!isAllowed || (!caller.IsQualityManager && !resolvedUnitId.HasValue))
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenRole,
-                    "الوصول إلى طلبات تسليم المركز الصحي مقصور على مدير الجودة وممثل المركز الصحي المفعّلين فقط.");
+                    "الوصول إلى طلبات التسليم مقصور على مدير الجودة أو ممثل الوحدة التنظيمية المفعّل فقط.");
             }
 
             var query = _db.UnitSubmissionRequests
@@ -105,8 +111,24 @@ namespace ZU.IsoSystem.Api.Services
                 .Include(r => r.CreatedByUser)
                 .Include(r => r.LatestRevision)
                 .Include(r => r.Attachments)
-                .Where(r => r.OrganizationalUnitId == hcUnitId.Value
-                    && r.UnitCode == QualityManagerAuthorizationGuard.V1PilotUnitCode);
+                .AsQueryable();
+
+            if (!caller.IsQualityManager)
+            {
+                if (unitId.HasValue)
+                {
+                    query = query.Where(r => r.OrganizationalUnitId == resolvedUnitId!.Value && r.OrganizationalUnit.IsActive);
+                }
+                else
+                {
+                    var allowedIds = caller.ActiveUnitIds.ToHashSet();
+                    query = query.Where(r => allowedIds.Contains(r.OrganizationalUnitId) && r.OrganizationalUnit.IsActive);
+                }
+            }
+            else if (unitId.HasValue)
+            {
+                query = query.Where(r => r.OrganizationalUnitId == unitId.Value);
+            }
 
             if (auditId.HasValue)
             {
@@ -132,17 +154,18 @@ namespace ZU.IsoSystem.Api.Services
             Guid callerUserId,
             CancellationToken cancellationToken = default)
         {
-            var (isAllowed, _, hcUnitId) = await _authz.AuthorizeHealthCenterSubmissionAsync(
+            var (isAllowed, caller, resolvedUnitId) = await _authz.AuthorizeUnitSubmissionAsync(
                 callerUserId,
+                targetUnitId: null,
                 allowQualityManager: true,
-                allowHealthCenterRep: true,
+                allowUnitRep: true,
                 cancellationToken);
 
-            if (!isAllowed || !hcUnitId.HasValue)
+            if (!isAllowed || (!caller.IsQualityManager && !resolvedUnitId.HasValue))
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenRole,
-                    "الوصول إلى تفاصيل التسليم مقصور على مدير الجودة وممثل المركز الصحي المفعّلين فقط.");
+                    "الوصول إلى تفاصيل التسليم مقصور على مدير الجودة أو ممثل الوحدة التنظيمية المفعّل فقط.");
             }
 
             var request = await LoadSubmissionGraphAsync(requestId, cancellationToken);
@@ -153,12 +176,12 @@ namespace ZU.IsoSystem.Api.Services
                     "طلب التسليم المطلوب غير موجود.");
             }
 
-            if (request.OrganizationalUnitId != hcUnitId.Value ||
-                !string.Equals(request.UnitCode, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.Ordinal))
+            if (!caller.IsQualityManager &&
+                (!caller.ActiveUnitIds.Contains(request.OrganizationalUnitId) || !request.OrganizationalUnit.IsActive))
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenUnitAccess,
-                    "لا يُسمح بالوصول إلى طلب تسليم خارج نطاق المركز الصحي في الإصدار الأول.");
+                    "لا يُسمح بالوصول إلى طلب تسليم خارج نطاق الوحدة التنظيمية المفوّضة.");
             }
 
             return MapDetailDto(request);
@@ -215,13 +238,11 @@ namespace ZU.IsoSystem.Api.Services
                     "عملية التدقيق المحددة غير موجودة.");
             }
 
-            if (audit.OrganizationalUnit == null ||
-                !string.Equals(audit.OrganizationalUnit.Code, QualityManagerAuthorizationGuard.V1PilotUnitCode, StringComparison.Ordinal) ||
-                !audit.OrganizationalUnit.IsActive)
+            if (!ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
             {
                 throw new SubmissionValidationException(
                     SubmissionErrorCodes.UnitNotHealthCenter,
-                    "في الإصدار الأول يُحظر إنشاء طلبات تسليم إلا للوحدة التجريبية المعتمدة (HEALTH_CENTER) فقط.");
+                    $"الوحدة التنظيمية المرتبطة بالتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي المعتمد للتسليمات.");
             }
 
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
@@ -240,7 +261,7 @@ namespace ZU.IsoSystem.Api.Services
                 Id = Guid.NewGuid(),
                 AuditId = audit.Id,
                 OrganizationalUnitId = audit.OrganizationalUnitId,
-                UnitCode = QualityManagerAuthorizationGuard.V1PilotUnitCode,
+                UnitCode = audit.OrganizationalUnit!.Code,
                 Title = cleanTitle,
                 Description = cleanDesc,
                 RequiredReportFieldsJson = JsonSerializer.Serialize(reqFields),
@@ -347,6 +368,7 @@ namespace ZU.IsoSystem.Api.Services
             request.UpdatedAtUtc = now;
             request.VersionToken++;
 
+            var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
             _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
             {
                 Id = Guid.NewGuid(),
@@ -357,7 +379,7 @@ namespace ZU.IsoSystem.Api.Services
                 ToStatus = request.Status,
                 RevisionNumber = draft.RevisionNumber,
                 ActorUserId = callerUserId,
-                ActorRole = CallerAccessContext.HealthCenterRepRole,
+                ActorRole = actorRole,
                 CreatedAtUtc = now
             });
 
@@ -456,6 +478,7 @@ namespace ZU.IsoSystem.Api.Services
                     FileSecurityScanStatus = FileSecurityScanStatuses.PendingScan
                 };
 
+                var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
                 _db.UnitSubmissionAttachments.Add(attachment);
                 _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
                 {
@@ -468,7 +491,7 @@ namespace ZU.IsoSystem.Api.Services
                     ToStatus = request.Status,
                     RevisionNumber = draft.RevisionNumber,
                     ActorUserId = callerUserId,
-                    ActorRole = CallerAccessContext.HealthCenterRepRole,
+                    ActorRole = actorRole,
                     CommentText = attachment.SanitizedFileName,
                     CreatedAtUtc = now
                 });
@@ -575,6 +598,7 @@ namespace ZU.IsoSystem.Api.Services
             request.VersionToken++;
             revision.UpdatedAtUtc = now;
 
+            var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
             _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
             {
                 Id = Guid.NewGuid(),
@@ -586,7 +610,7 @@ namespace ZU.IsoSystem.Api.Services
                 ToStatus = request.Status,
                 RevisionNumber = revision.RevisionNumber,
                 ActorUserId = callerUserId,
-                ActorRole = CallerAccessContext.HealthCenterRepRole,
+                ActorRole = actorRole,
                 CommentText = attachment.SanitizedFileName,
                 CreatedAtUtc = now
             });
@@ -726,6 +750,7 @@ namespace ZU.IsoSystem.Api.Services
             request.UpdatedAtUtc = now;
             request.VersionToken++;
 
+            var actorRole = await ResolveSubmissionActorRoleAsync(callerUserId, request.OrganizationalUnitId, cancellationToken);
             _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
             {
                 Id = Guid.NewGuid(),
@@ -736,7 +761,7 @@ namespace ZU.IsoSystem.Api.Services
                 ToStatus = targetRequestStatus,
                 RevisionNumber = draft.RevisionNumber,
                 ActorUserId = callerUserId,
-                ActorRole = CallerAccessContext.HealthCenterRepRole,
+                ActorRole = actorRole,
                 PackageSha256 = packageHash,
                 IdempotencyKey = cleanIdempotencyKey,
                 CreatedAtUtc = now
@@ -1449,30 +1474,46 @@ namespace ZU.IsoSystem.Api.Services
             Guid? requestedUnitId = null,
             CancellationToken cancellationToken = default)
         {
-            var (isAllowed, _, hcUnitId) = await _authz.AuthorizeHealthCenterSubmissionAsync(
+            var (isAllowed, caller, resolvedUnitId) = await _authz.AuthorizeUnitSubmissionAsync(
                 callerUserId,
+                targetUnitId: requestedUnitId,
                 allowQualityManager: true,
-                allowHealthCenterRep: true,
+                allowUnitRep: true,
                 cancellationToken);
 
-            if (!isAllowed || !hcUnitId.HasValue)
+            if (!isAllowed || (!caller.IsQualityManager && !resolvedUnitId.HasValue))
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenRole,
-                    "ملخص تسليمات المركز الصحي مقصور على مدير الجودة وممثل المركز الصحي المفعّلين والمرتبطين بوحدة HEALTH_CENTER.");
+                    "ملخص التسليمات مقصور على مدير الجودة أو ممثل الوحدة التنظيمية المفعّل فقط.");
             }
 
-            if (requestedUnitId.HasValue && requestedUnitId.Value != hcUnitId.Value)
+            if (requestedUnitId.HasValue && resolvedUnitId.HasValue && requestedUnitId.Value != resolvedUnitId.Value)
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenUnitAccess,
-                    "نطاق ملخص التسليمات مقصور حصراً على وحدة المركز الصحي (HEALTH_CENTER).");
+                    "لا يُسمح بالوصول إلى ملخص تسليمات وحدة تنظيمية أخرى.");
             }
 
-            var statuses = await _db.UnitSubmissionRequests
-                .AsNoTracking()
-                .Where(r => r.OrganizationalUnitId == hcUnitId.Value
-                    && r.UnitCode == QualityManagerAuthorizationGuard.V1PilotUnitCode)
+            var summaryQuery = _db.UnitSubmissionRequests.AsNoTracking().AsQueryable();
+            if (!caller.IsQualityManager)
+            {
+                if (requestedUnitId.HasValue && resolvedUnitId.HasValue)
+                {
+                    summaryQuery = summaryQuery.Where(r => r.OrganizationalUnitId == resolvedUnitId.Value && r.OrganizationalUnit.IsActive);
+                }
+                else
+                {
+                    var allowedIds = caller.ActiveUnitIds.ToHashSet();
+                    summaryQuery = summaryQuery.Where(r => allowedIds.Contains(r.OrganizationalUnitId) && r.OrganizationalUnit.IsActive);
+                }
+            }
+            else if (resolvedUnitId.HasValue)
+            {
+                summaryQuery = summaryQuery.Where(r => r.OrganizationalUnitId == resolvedUnitId.Value);
+            }
+
+            var statuses = await summaryQuery
                 .Select(r => r.Status)
                 .ToListAsync(cancellationToken);
 
@@ -1508,20 +1549,82 @@ namespace ZU.IsoSystem.Api.Services
 
         private async Task<Guid> EnsureActiveHealthCenterRepAsync(Guid callerUserId, CancellationToken cancellationToken)
         {
-            var (isAllowed, _, hcUnitId) = await _authz.AuthorizeHealthCenterSubmissionAsync(
+            var (isAllowed, _, resolvedUnitId) = await _authz.AuthorizeUnitSubmissionAsync(
                 callerUserId,
+                targetUnitId: null,
                 allowQualityManager: false,
-                allowHealthCenterRep: true,
+                allowUnitRep: true,
                 cancellationToken);
 
-            if (!isAllowed || !hcUnitId.HasValue)
+            if (!isAllowed || !resolvedUnitId.HasValue)
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenRole,
-                    "العملية مقصورة حصراً على ممثل المركز الصحي المفعّل والمقيد بوحدة HEALTH_CENTER.");
+                    "العملية مقصورة حصراً على ممثل الوحدة التنظيمية المفعّل والمقيد بوحدته التشغيلية.");
             }
 
-            return hcUnitId.Value;
+            return resolvedUnitId.Value;
+        }
+
+        private async Task<string> ResolveSubmissionActorRoleAsync(
+            Guid callerUserId,
+            Guid organizationalUnitId,
+            CancellationToken cancellationToken)
+        {
+            var user = await _db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == callerUserId && u.IsActive, cancellationToken);
+
+            if (user == null)
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "حساب المستخدم غير نشط أو غير مخول لتنفيذ إجراءات التسليم.");
+            }
+
+            var unit = await _db.OrganizationalUnits
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == organizationalUnitId && u.IsActive, cancellationToken);
+
+            if (unit == null || !ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.IsOperationalUnit(unit))
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenUnitAccess,
+                    "الوحدة التنظيمية المرتبطة بطلب التسليم غير نشطة أو خارج النطاق التشغيلي.");
+            }
+
+            var matchingRoles = await _db.UserRoleAssignments
+                .AsNoTracking()
+                .Where(r => r.UserId == callerUserId
+                    && r.RevokedAtUtc == null
+                    && r.OrganizationalUnitId == organizationalUnitId
+                    && (r.RoleName == CallerAccessContext.HealthCenterRepRole || r.RoleName == CallerAccessContext.UnitRepRole))
+                .Select(r => r.RoleName)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            var isHealthCenterUnit = string.Equals(
+                unit.Code,
+                QualityManagerAuthorizationGuard.V1PilotUnitCode,
+                StringComparison.OrdinalIgnoreCase);
+
+            // Preserve V1 boundary: ROLE_HEALTH_CENTER_REP is exclusively valid for HEALTH_CENTER
+            if (!isHealthCenterUnit && matchingRoles.Any(r =>
+                string.Equals(r, CallerAccessContext.HealthCenterRepRole, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "دور ممثل المركز الصحي مقصور حصراً على المركز الصحي الجامعي.");
+            }
+
+            if (matchingRoles.Count != 1)
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "تعذر تحديد دور ممثل وحدة صالح وغير متعارض لهذه الوحدة التنظيمية.");
+            }
+
+            return matchingRoles[0];
         }
 
         private UnitSubmissionRevision GetOrCreateActiveDraftRevision(

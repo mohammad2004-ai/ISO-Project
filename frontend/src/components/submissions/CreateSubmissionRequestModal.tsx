@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, AlertCircle, Send } from 'lucide-react';
 import type { SubmissionRequestDetailDto, SubmissionRequestEligibleAuditDto } from '../../types/api';
 import { createSubmissionRequest, getEligibleSubmissionAudits } from '../../services/api';
+import { mapSafeApiError } from '../../utils/safeApiError';
 
 interface CreateSubmissionRequestModalProps {
   isOpen: boolean;
@@ -36,11 +37,8 @@ export const CreateSubmissionRequestModal: React.FC<CreateSubmissionRequestModal
       if (data.length > 0 && !data.some((a) => a.auditId === auditId)) {
         setAuditId(data[0].auditId);
       }
-    } catch (err: any) {
-      setError(
-        err?.message ||
-          (isRtl ? 'تعذر تحميل عمليات التدقيق المؤهلة للمركز الصحي' : 'Failed to load eligible Health Center audits')
-      );
+    } catch (err: unknown) {
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setLoadingAudits(false);
     }
@@ -102,8 +100,8 @@ export const CreateSubmissionRequestModal: React.FC<CreateSubmissionRequestModal
       });
       await onCreated(created);
       onClose();
-    } catch (err: any) {
-      setError(err?.message || (isRtl ? 'فشل إنشاء طلب التسليم' : 'Failed to create submission request'));
+    } catch (err: unknown) {
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setSubmitting(false);
     }

@@ -19,6 +19,7 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
         private readonly JsonStorageOptions _options;
         private readonly IJsonConcurrencyManager _concurrency;
         private readonly IJsonRecoveryService _recovery;
+        private readonly IJsonIntegrityValidator _validator;
         private readonly ILogger<FileSystemJsonStore> _logger;
         private readonly string? _contentRootPath;
         private readonly SemaphoreSlim _initSemaphore = new(1, 1);
@@ -36,13 +37,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             IJsonConcurrencyManager concurrency,
             IJsonRecoveryService recovery,
             ILogger<FileSystemJsonStore> logger,
-            IHostEnvironment? hostEnv = null)
+            IHostEnvironment? hostEnv = null,
+            IJsonIntegrityValidator? validator = null)
         {
             _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
             _concurrency = concurrency ?? throw new ArgumentNullException(nameof(concurrency));
             _recovery = recovery ?? throw new ArgumentNullException(nameof(recovery));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _contentRootPath = hostEnv?.ContentRootPath;
+            _validator = validator ?? new JsonIntegrityValidator();
 
             StorageRootPath = _options.ResolveEffectiveRootPath(_contentRootPath);
             StateDirectoryPath = Path.Combine(StorageRootPath, "state");
@@ -101,7 +104,8 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
 
                 var manifestPath = Path.Combine(StorageRootPath, "manifest.json");
                 var now = DateTime.UtcNow;
-                var loadedManifest = File.Exists(manifestPath)
+                var manifestExisted = recoveryOutcome.ManifestPresent && File.Exists(manifestPath);
+                var loadedManifest = manifestExisted
                     ? JsonEntitySerializer.Deserialize<JsonStorageManifest>(
                         await File.ReadAllTextAsync(manifestPath, cancellationToken), manifestPath)
                     : new JsonStorageManifest
@@ -111,6 +115,15 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         CreatedAtUtc = now,
                         LastUpdatedAtUtc = now
                     };
+
+                // Capture original manifest state before rebuilding CollectionInventory
+                var priorStatusVerified = manifestExisted &&
+                    string.Equals(loadedManifest.IntegrityVerificationStatus, "Verified", StringComparison.Ordinal);
+                var formatOrSchemaChanged = !manifestExisted ||
+                    !string.Equals(loadedManifest.FormatVersion, _options.FormatVersion, StringComparison.Ordinal) ||
+                    !string.Equals(loadedManifest.SchemaVersion, _options.SchemaVersion, StringComparison.Ordinal);
+                var inventoryChanged = !manifestExisted ||
+                    loadedManifest.CollectionInventory.Count != JsonCollectionNames.All.Count;
 
                 var committed = new JsonIsoStateSnapshot();
                 var working = new JsonIsoStateSnapshot();
@@ -128,14 +141,26 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                         working.LoadCollectionEnvelopeFromJson(colName, raw, filePath, _options.SchemaVersion);
 
                         // Validate schema version agreement with manifest entry if listed
-                        if (loadedManifest.CollectionInventory.TryGetValue(colName, out var entry) &&
-                            !string.IsNullOrWhiteSpace(entry.SchemaVersion) &&
-                            !string.Equals(entry.SchemaVersion, _options.SchemaVersion, StringComparison.Ordinal))
+                        var hasPriorEntry = loadedManifest.CollectionInventory.TryGetValue(colName, out var priorEntry);
+                        if (hasPriorEntry &&
+                            priorEntry != null &&
+                            !string.IsNullOrWhiteSpace(priorEntry.SchemaVersion) &&
+                            !string.Equals(priorEntry.SchemaVersion, _options.SchemaVersion, StringComparison.Ordinal))
                         {
                             throw new JsonSchemaVersionMismatchException(
                                 _options.SchemaVersion,
-                                entry.SchemaVersion,
-                                $"Manifest entry for '{colName}' disagrees with expected schema version '{_options.SchemaVersion}' (found '{entry.SchemaVersion}').");
+                                priorEntry.SchemaVersion,
+                                $"Manifest entry for '{colName}' disagrees with expected schema version '{_options.SchemaVersion}' (found '{priorEntry.SchemaVersion}').");
+                        }
+
+                        if (!hasPriorEntry ||
+                            priorEntry == null ||
+                            !string.Equals(priorEntry.FileName, fileName, StringComparison.Ordinal) ||
+                            !string.Equals(priorEntry.SchemaVersion, _options.SchemaVersion, StringComparison.Ordinal) ||
+                            priorEntry.RecordCount != count ||
+                            !string.Equals(priorEntry.Sha256, sha, StringComparison.Ordinal))
+                        {
+                            inventoryChanged = true;
                         }
 
                         _committedBytes[colName] = bytes;
@@ -150,7 +175,9 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                             SchemaVersion = _options.SchemaVersion,
                             RecordCount = count,
                             Sha256 = sha,
-                            LastUpdatedAtUtc = fi.LastWriteTimeUtc
+                            LastUpdatedAtUtc = hasPriorEntry && priorEntry != null && !inventoryChanged
+                                ? priorEntry.LastUpdatedAtUtc
+                                : fi.LastWriteTimeUtc
                         };
                     }
                     else
@@ -165,13 +192,21 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     committed.InstitutionalAuditDomains.Count == 0)
                 {
                     SeedInstitutionalCatalogInto(committed);
-                    SeedInstitutionalCatalogInto(working);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalChecklists)) missingCollections.Add(JsonCollectionNames.InstitutionalChecklists);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalAuditDomains)) missingCollections.Add(JsonCollectionNames.InstitutionalAuditDomains);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalChecklistQuestions)) missingCollections.Add(JsonCollectionNames.InstitutionalChecklistQuestions);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalRequiredEvidenceItems)) missingCollections.Add(JsonCollectionNames.InstitutionalRequiredEvidenceItems);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalQuestionRequiredEvidences)) missingCollections.Add(JsonCollectionNames.InstitutionalQuestionRequiredEvidences);
-                    if (!missingCollections.Contains(JsonCollectionNames.InstitutionalHistoricalRecords)) missingCollections.Add(JsonCollectionNames.InstitutionalHistoricalRecords);
+                    var seededCols = new[]
+                    {
+                        JsonCollectionNames.InstitutionalChecklists,
+                        JsonCollectionNames.InstitutionalAuditDomains,
+                        JsonCollectionNames.InstitutionalChecklistQuestions,
+                        JsonCollectionNames.InstitutionalRequiredEvidenceItems,
+                        JsonCollectionNames.InstitutionalQuestionRequiredEvidences,
+                        JsonCollectionNames.InstitutionalHistoricalRecords
+                    };
+                    foreach (var col in seededCols)
+                    {
+                        var seededJson = Encoding.UTF8.GetString(committed.SerializeCollectionEnvelope(col, _options.SchemaVersion));
+                        working.LoadCollectionEnvelopeFromJson(col, seededJson, col, _options.SchemaVersion);
+                        if (!missingCollections.Contains(col)) missingCollections.Add(col);
+                    }
                 }
 
                 if (_options.AutoSeedInstitutionalCatalog && committed.InstitutionalCycleConfigs.Count == 0)
@@ -218,6 +253,51 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     if (!missingCollections.Contains(JsonCollectionNames.TrustedSecurityScannerIdentities)) missingCollections.Add(JsonCollectionNames.TrustedSecurityScannerIdentities);
                 }
 
+                if (_options.AutoSeedInstitutionalCatalog)
+                {
+                    var presidencyUnit = committed.OrganizationalUnits.FirstOrDefault(u =>
+                        u.Id == Guid.Parse("11111111-1111-1111-1111-111111111111") ||
+                        string.Equals(u.Code, "PRESIDENCY", StringComparison.OrdinalIgnoreCase));
+                    if (presidencyUnit != null)
+                    {
+                        var addedAnyV2Unit = false;
+                        foreach (var v2Unit in ZU.IsoSystem.Api.Services.Compliance.EntityScopeResolver.CreateAllMissingV2Units(presidencyUnit.Id, now))
+                        {
+                            if (!committed.OrganizationalUnits.Any(u => string.Equals(u.Code, v2Unit.Code, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                committed.OrganizationalUnits.Add(v2Unit);
+                                working.OrganizationalUnits.Add(new OrganizationalUnit
+                                {
+                                    Id = v2Unit.Id,
+                                    Code = v2Unit.Code,
+                                    NameAr = v2Unit.NameAr,
+                                    NameEn = v2Unit.NameEn,
+                                    UnitType = v2Unit.UnitType,
+                                    ParentUnitId = v2Unit.ParentUnitId,
+                                    IsActive = v2Unit.IsActive,
+                                    CreatedAtUtc = v2Unit.CreatedAtUtc
+                                });
+                                addedAnyV2Unit = true;
+                            }
+                        }
+                        if (addedAnyV2Unit && !missingCollections.Contains(JsonCollectionNames.OrganizationalUnits))
+                        {
+                            missingCollections.Add(JsonCollectionNames.OrganizationalUnits);
+                        }
+                    }
+                }
+
+                committed.FixupNavigations();
+                working.FixupNavigations();
+
+                // Authoritative startup integrity check after bootstrap/AutoSeed and navigation fixup,
+                // before writing missing collection files, publishing state/manifest, or marking initialized.
+                var finalIntegrity = _validator.InspectIntegrity(committed);
+                if (!finalIntegrity.IsValid)
+                {
+                    throw new JsonStartupIntegrityException(finalIntegrity.Errors);
+                }
+
                 // Materialize any missing collection files atomically
                 foreach (var colName in missingCollections.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
@@ -243,18 +323,34 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     };
                 }
 
-                committed.FixupNavigations();
-                working.FixupNavigations();
+                var indexesRequireRebuild = await IndexesRequireRebuildAsync(committed, cancellationToken);
+                var requiresPublication =
+                    !manifestExisted ||
+                    recoveryOutcome.RolledBackTransactionsCount > 0 ||
+                    recoveryOutcome.CleanedTempFilesCount > 0 ||
+                    missingCollections.Count > 0 ||
+                    formatOrSchemaChanged ||
+                    !priorStatusVerified ||
+                    inventoryChanged ||
+                    indexesRequireRebuild;
 
-                loadedManifest.LastUpdatedAtUtc = now;
-                loadedManifest.IntegrityVerificationStatus = recoveryOutcome.IntegrityReport?.IsValid ?? true ? "Verified" : "Warning";
-                loadedManifest.LastIntegrityVerifiedAtUtc = now;
+                if (requiresPublication)
+                {
+                    loadedManifest.FormatVersion = _options.FormatVersion;
+                    loadedManifest.SchemaVersion = _options.SchemaVersion;
+                    loadedManifest.LastUpdatedAtUtc = now;
+                    loadedManifest.IntegrityVerificationStatus = "Verified";
+                    loadedManifest.LastIntegrityVerifiedAtUtc = now;
+                }
 
                 CommittedState = committed;
                 WorkingState = working;
                 Manifest = loadedManifest;
 
-                await WriteManifestAndIndexesAsync(cancellationToken);
+                if (requiresPublication)
+                {
+                    await WriteManifestAndIndexesAsync(cancellationToken);
+                }
 
                 _initialized = true;
                 _logger.LogInformation(
@@ -579,6 +675,57 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
             }
         }
 
+        private (byte[] UsersIndex, byte[] ActiveHcRepIndex, byte[] AuditSummaryIndex) BuildIndexPayloads(JsonIsoStateSnapshot state)
+        {
+            var usersIndex = state.Users.Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.EmployeeNumber,
+                u.IsActive
+            }).ToList();
+
+            var activeHcRep = state.HealthCenterRepAssignments
+                .Where(h => string.Equals(h.AssignmentStatus, "Active", StringComparison.Ordinal) && h.EffectiveToUtc == null)
+                .Select(h => new { h.Id, h.UserId, h.OrganizationalUnitId, h.UnitCode, h.EffectiveFromUtc })
+                .FirstOrDefault();
+
+            var auditSummaryIndex = state.Audits
+                .GroupBy(a => new { a.OrganizationalUnitId, a.CurrentStatus })
+                .Select(g => new
+                {
+                    g.Key.OrganizationalUnitId,
+                    g.Key.CurrentStatus,
+                    Count = g.Count(),
+                    AuditIds = g.Select(x => x.Id).ToList()
+                }).ToList();
+
+            return (
+                JsonEntitySerializer.SerializeObjectBytes(usersIndex),
+                JsonEntitySerializer.SerializeObjectBytes(new { hasActiveRep = activeHcRep != null, activeRep = activeHcRep }),
+                JsonEntitySerializer.SerializeObjectBytes(auditSummaryIndex));
+        }
+
+        private async Task<bool> IndexesRequireRebuildAsync(JsonIsoStateSnapshot state, CancellationToken cancellationToken)
+        {
+            var (usersBytes, hcRepBytes, auditSummaryBytes) = BuildIndexPayloads(state);
+            var expectedFiles = new (string Path, byte[] ExpectedBytes)[]
+            {
+                (Path.Combine(IndexesDirectoryPath, "users_by_identifier.json"), usersBytes),
+                (Path.Combine(IndexesDirectoryPath, "active_hc_rep.json"), hcRepBytes),
+                (Path.Combine(IndexesDirectoryPath, "audits_by_unit_status.json"), auditSummaryBytes)
+            };
+
+            foreach (var (path, expectedBytes) in expectedFiles)
+            {
+                if (!File.Exists(path)) return true;
+                var existingBytes = await File.ReadAllBytesAsync(path, cancellationToken);
+                if (!existingBytes.AsSpan().SequenceEqual(expectedBytes)) return true;
+            }
+
+            return false;
+        }
+
         private async Task WriteManifestAndIndexesAsync(CancellationToken cancellationToken)
         {
             await JsonEntitySerializer.WriteAtomicAsync(
@@ -589,46 +736,25 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                 cancellationToken);
 
             // Maintain lightweight lookup indexes in indexes/
-            var usersIndex = CommittedState.Users.Select(u => new
-            {
-                u.Id,
-                u.Username,
-                u.EmployeeNumber,
-                u.IsActive
-            }).ToList();
+            var (usersBytes, hcRepBytes, auditSummaryBytes) = BuildIndexPayloads(CommittedState);
 
             await JsonEntitySerializer.WriteAtomicAsync(
                 Path.Combine(IndexesDirectoryPath, "users_by_identifier.json"),
-                JsonEntitySerializer.SerializeObjectBytes(usersIndex),
+                usersBytes,
                 "idx-usr",
                 false,
                 cancellationToken);
 
-            var activeHcRep = CommittedState.HealthCenterRepAssignments
-                .Where(h => string.Equals(h.AssignmentStatus, "Active", StringComparison.Ordinal) && h.EffectiveToUtc == null)
-                .Select(h => new { h.Id, h.UserId, h.OrganizationalUnitId, h.UnitCode, h.EffectiveFromUtc })
-                .FirstOrDefault();
-
             await JsonEntitySerializer.WriteAtomicAsync(
                 Path.Combine(IndexesDirectoryPath, "active_hc_rep.json"),
-                JsonEntitySerializer.SerializeObjectBytes(new { hasActiveRep = activeHcRep != null, activeRep = activeHcRep }),
+                hcRepBytes,
                 "idx-hcr",
                 false,
                 cancellationToken);
 
-            var auditSummaryIndex = CommittedState.Audits
-                .GroupBy(a => new { a.OrganizationalUnitId, a.CurrentStatus })
-                .Select(g => new
-                {
-                    g.Key.OrganizationalUnitId,
-                    g.Key.CurrentStatus,
-                    Count = g.Count(),
-                    AuditIds = g.Select(x => x.Id).ToList()
-                }).ToList();
-
             await JsonEntitySerializer.WriteAtomicAsync(
                 Path.Combine(IndexesDirectoryPath, "audits_by_unit_status.json"),
-                JsonEntitySerializer.SerializeObjectBytes(auditSummaryIndex),
+                auditSummaryBytes,
                 "idx-aud",
                 false,
                 cancellationToken);

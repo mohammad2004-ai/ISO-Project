@@ -21,11 +21,15 @@ import type {
   InstitutionalQuestionCatalogDto,
   InstitutionalRequiredEvidenceCatalogDto,
 } from '../../types/api';
-import { fetchHealthCenterRequirementsGuide } from '../../services/api';
+import { fetchEntityRequirementsGuide, fetchHealthCenterRequirementsGuide } from '../../services/api';
+import { mapSafeApiError } from '../../utils/safeApiError';
 
 interface HealthCenterRequirementsGuideProps {
   isRtl: boolean;
   onNavigateToSubmissions?: () => void;
+  unitCode?: string;
+  unitNameAr?: string | null;
+  unitNameEn?: string | null;
 }
 
 type ScopeFilter = 'all' | 'Shared' | 'UnitSpecific';
@@ -45,6 +49,9 @@ function matchesQuery(query: string, ...values: Array<string | null | undefined>
 export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGuideProps> = ({
   isRtl,
   onNavigateToSubmissions,
+  unitCode,
+  unitNameAr,
+  unitNameEn,
 }) => {
   const [catalog, setCatalog] = useState<InstitutionalChecklistCatalogDto | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -57,24 +64,20 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchHealthCenterRequirementsGuide();
+      const data = unitCode && unitCode !== 'HEALTH_CENTER'
+        ? await fetchEntityRequirementsGuide(unitCode)
+        : await fetchHealthCenterRequirementsGuide();
       setCatalog(data);
       setExpandedDomainIds((prev) => {
         if (prev.size > 0) return prev;
         return data.domains.length > 0 ? new Set([data.domains[0].id]) : new Set();
       });
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : isRtl
-            ? 'تعذر تحميل دليل المتطلبات والأدلة للمركز الصحي.'
-            : 'Failed to load the Health Center Requirements & Evidence Guide.';
-      setError(msg);
+      setError(mapSafeApiError(err, isRtl).message);
     } finally {
       setLoading(false);
     }
-  }, [isRtl]);
+  }, [isRtl, unitCode, unitNameAr, unitNameEn]);
 
   useEffect(() => {
     loadGuide();
@@ -234,7 +237,7 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
                 {isRtl ? 'دليل المتطلبات والأدلة' : 'Requirements & Evidence Guide'}
               </h2>
               <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 text-[11px] font-bold">
-                HEALTH_CENTER
+                {unitCode || 'HEALTH_CENTER'}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
                 {isRtl ? 'مرجع إرشادي للقراءة فقط' : 'Read-Only Reference'}
@@ -343,9 +346,9 @@ export const HealthCenterRequirementsGuide: React.FC<HealthCenterRequirementsGui
               <Building2 className="w-4 h-4 text-sky-700" />
             </div>
             <div className="text-sm font-bold text-sky-900 mt-1">
-              {isRtl ? 'المركز الصحي' : 'Health Center'}
+              {isRtl ? (unitNameAr || 'المركز الصحي') : (unitNameEn || 'Health Center')}
             </div>
-            <div className="text-[11px] font-mono text-zu-text-muted">HEALTH_CENTER</div>
+            <div className="text-[11px] font-mono text-zu-text-muted">{unitCode || 'HEALTH_CENTER'}</div>
           </div>
         </div>
       )}

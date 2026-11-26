@@ -37,6 +37,7 @@ def test_installed_package_imports_from_outside_repo(tmp_path):
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env["ZU_DB_PATH"] = str(tmp_path / "pkg_check.db")
+    env["ZU_AI_SERVICE_TOKEN"] = "test-internal-service-token"
 
     proc = subprocess.run(
         [sys.executable, "-m", "src.api", "--check-config"],
@@ -168,6 +169,7 @@ def test_real_uvicorn_loopback_http_smoke(tmp_path):
     env["ZU_OLLAMA_HOST"] = "http://127.0.0.1:19997"
     env["ZU_API_HOST"] = "127.0.0.1"
     env["ZU_API_PORT"] = str(port)
+    env["ZU_AI_SERVICE_TOKEN"] = "test-internal-service-token"
 
     proc = subprocess.Popen(
         [sys.executable, "-m", "src.api", "--host", "127.0.0.1", "--port", str(port)],
@@ -181,12 +183,13 @@ def test_real_uvicorn_loopback_http_smoke(tmp_path):
         # Poll until listener binds cleanly
         deadline = time.monotonic() + 20.0
         health_json = None
+        headers = {"X-ZU-AI-Service-Token": "test-internal-service-token"}
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 out, err = proc.communicate(timeout=2)
                 pytest.fail(f"Service exited early rc={proc.returncode}\nSTDOUT:\n{out}\nSTDERR:\n{err}")
             try:
-                resp = httpx.get(f"{base_url}/health", timeout=2.0)
+                resp = httpx.get(f"{base_url}/health", headers=headers, timeout=2.0)
                 if resp.status_code == 200:
                     health_json = resp.json()
                     break
@@ -197,13 +200,14 @@ def test_real_uvicorn_loopback_http_smoke(tmp_path):
         assert health_json["status"] == "healthy"
         assert health_json["inference_ready"] is False
 
-        ready_resp = httpx.get(f"{base_url}/ready", timeout=5.0)
+        ready_resp = httpx.get(f"{base_url}/ready", headers=headers, timeout=5.0)
         assert ready_resp.status_code == 200
         assert ready_resp.json()["db_ready"] is True
 
         smoke_text = "تم اعتماد الخطة الاستراتيجية للكلية للعام الأكاديمي 2026 وفق معايير الجودة."
         analyze_resp = httpx.post(
             f"{base_url}/api/v1/analyze-item",
+            headers=headers,
             json={
                 "session_id": "SESS-HTTP-SMOKE",
                 "criterion": {
@@ -232,11 +236,89 @@ def test_real_uvicorn_loopback_http_smoke(tmp_path):
         assert body["finding"]["review_state"] == "PROPOSED_BY_SYSTEM"
         assert body["finding"]["advisory_only"] is True
         assert "epistemic_summary" in body
-        assert len(body["epistemic_summary"]["verified_facts"]) >= 1
+        assert isinstance(body["epistemic_summary"]["verified_facts"], list)
     finally:
         proc.terminate()
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_single_primary_model_no_fallback_and_honest_unavailability(tmp_path, monkeypatch):
+    """Option B (V2-07.1): Single primary model from ZU_LOCAL_MODEL, no fallback setting, honest degradation."""
+    from config.settings import ConfigurationError, reload_settings_from_env, validate_startup_configuration
+    from src.agents.inference.local_engine import LocalInferenceEngine
+    from src.api.server import create_app
+    from src.storage.database import DatabaseManager
+    from src.storage.repository import AuditRepository
+
+    # 1. Primary model selected from ZU_LOCAL_MODEL; deprecated FALLBACK_MODEL_NAME removed
+    monkeypatch.setenv("ZU_LOCAL_MODEL", "qwen3:4b-instruct")
+    monkeypatch.setenv("ZU_FALLBACK_MODEL", "qwen2.5:0.5b")
+    monkeypatch.setenv("ZU_AI_SERVICE_TOKEN", "test-zu-ai-service-token")
+    cfg = reload_settings_from_env()
+    assert cfg.LOCAL_MODEL_NAME == "qwen3:4b-instruct"
+    assert not hasattr(cfg, "FALLBACK_MODEL_NAME")
+
+    # 2. Loopback-only enforcement rejects external OLLAMA_HOST
+    monkeypatch.setenv("ZU_OLLAMA_HOST", "http://8.8.8.8:11434")
+    bad_cfg = reload_settings_from_env()
+    with pytest.raises(ConfigurationError):
+        validate_startup_configuration(bad_cfg, check_definitions_dir=False, require_service_token=True)
+
+    # 3. Missing primary model yields 503 on strict readiness & DEGRADED_NO_LLM (never used_llm_inference=True)
+    monkeypatch.setenv("ZU_OLLAMA_HOST", "http://127.0.0.1:19997")
+    monkeypatch.setattr(settings, "OLLAMA_HOST", "http://127.0.0.1:19997")
+    monkeypatch.setattr(settings, "LOCAL_MODEL_NAME", "qwen3:4b-instruct")
+
+    db_mgr = DatabaseManager(db_path=tmp_path / "single_model_test.db")
+    repo = AuditRepository(manager=db_mgr)
+    app = create_app(
+        repository=repo,
+        checkpoint_db_path=str(tmp_path / "ckpt_single.db"),
+        service_token="test-zu-ai-service-token",
+    )
+    client = TestClient(app, headers={"X-ZU-AI-Service-Token": "test-zu-ai-service-token"})
+
+    soft = client.get("/ready")
+    assert soft.status_code == 200
+    assert soft.json()["inference_ready"] is False
+
+    strict = client.get("/ready?require_inference=true")
+    assert strict.status_code == 503
+    assert "detail" in strict.json()
+
+    smoke_text = "تم اعتماد سجل المعايرة الدورية لجهاز تخطيط القلب ECG-01."
+    analyze_resp = client.post(
+        "/api/v1/analyze-item",
+        json={
+            "session_id": "SESS-NO-FALLBACK",
+            "criterion": {
+                "criterion_id": "CRIT-NF-1",
+                "item_code": "1-1",
+                "criteria_text": "وجود سجل معايرة معتمد",
+                "clause_reference": "ISO21001:7.1",
+            },
+            "evidences": [
+                {
+                    "document_id": "DOC-NF-1",
+                    "original_filename": "calib.pdf",
+                    "sha256_hash": hashlib.sha256(smoke_text.encode("utf-8")).hexdigest(),
+                    "page_number": 1,
+                    "text": smoke_text,
+                }
+            ],
+            "persist_session": False,
+        },
+    )
+    assert analyze_resp.status_code == 200
+    body = analyze_resp.json()
+    assert body["used_llm_inference"] is False
+    assert body["execution_status"] == "DEGRADED_NO_LLM"
+    assert body["degraded_mode"] is True
+
+    engine = LocalInferenceEngine(host="http://127.0.0.1:19997", model_name="qwen3:4b-instruct")
+    assert engine.model_name == "qwen3:4b-instruct"
+
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import type { OrganizationalUnit, IsoStandard, CandidateUser, AuditCycle } from '../../types/api';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 
 export interface ScheduleAuditModalProps {
   isOpen: boolean;
@@ -137,20 +138,27 @@ export const ScheduleAuditModal: React.FC<ScheduleAuditModalProps> = ({
                     ? isRtl
                       ? ' ★ الوحدة التجريبية المفعّلة V1'
                       : ' ★ V1 Active Pilot'
-                    : isRtl
-                      ? ' — قراءة فقط V1'
-                      : ' — V1 Read-Only'}
+                    : isOperationalEntityUnit(u.code, u.unitType)
+                      ? isRtl
+                        ? ' ★ وحدة تشغيلية مفعّلة V2'
+                        : ' ★ V2 Operational'
+                      : isRtl
+                        ? ' — قراءة فقط'
+                        : ' — Read-Only'}
                 </option>
               ))}
             </select>
-            {units.find(u => u.id === schedUnitId)?.code &&
-              units.find(u => u.id === schedUnitId)?.code !== 'HEALTH_CENTER' && (
+            {(() => {
+              const selectedUnit = units.find(u => u.id === schedUnitId);
+              if (!selectedUnit || isOperationalEntityUnit(selectedUnit.code, selectedUnit.unitType)) return null;
+              return (
                 <p className="mt-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
                   {isRtl
-                    ? 'تنبيه حوكمة V1: عمليات الجدولة والتنفيذ مفعّلة في الإصدار الأول لوحدة المركز الصحي (HEALTH_CENTER) فقط، بينما تخضع بقية الوحدات للعرض التنظيمي فقط.'
-                    : 'V1 Governance Notice: Scheduling and lifecycle execution in V1 are enabled only for the Health Center (HEALTH_CENTER); all other units are read-only.'}
+                    ? 'تنبيه حوكمة: هذه الوحدة غير مشمولة في النطاق التشغيلي المعتمد حالياً وتخضع للعرض الهيكلي فقط.'
+                    : 'Governance Notice: This structural unit is outside the active operational audit scope and is read-only.'}
                 </p>
-              )}
+              );
+            })()}
           </div>
 
           {/* ISO Standard Selector */}

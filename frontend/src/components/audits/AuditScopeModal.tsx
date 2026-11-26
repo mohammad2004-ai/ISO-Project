@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 import {
   X,
   ListChecks,
@@ -53,7 +54,7 @@ export const AuditScopeModal: React.FC<AuditScopeModalProps> = ({
   const [decreeReference, setDecreeReference] = useState('');
   const [exemptionJustification, setExemptionJustification] = useState('');
 
-  const isHealthCenter = audit?.organizationalUnitCode === 'HEALTH_CENTER';
+  const isHealthCenter = isOperationalEntityUnit(audit?.organizationalUnitCode);
   const canEdit =
     Boolean(audit) &&
     isHealthCenter &&

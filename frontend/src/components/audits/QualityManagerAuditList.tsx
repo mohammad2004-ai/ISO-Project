@@ -2,6 +2,7 @@ import React from 'react';
 import type { AuditItem, OrganizationalUnit, IsoStandard } from '../../types/api';
 import { Plus, Filter, RotateCcw, RefreshCw, ClipboardList, ClipboardCheck, Users, CheckCircle2, FolderArchive, FolderPlus, ArrowRightCircle, Sparkles, Printer, ListChecks, AlertOctagon, Lock } from 'lucide-react';
 import { getV1NextTransition } from './AuditTransitionModal';
+import { isOperationalEntityUnit } from '../../entities/entityExperiences';
 
 interface QualityManagerAuditListProps {
   audits: AuditItem[];
@@ -271,10 +272,10 @@ export const QualityManagerAuditList: React.FC<QualityManagerAuditListProps> = (
                           <span className="font-mono text-[10px] text-zu-text-muted" dir="ltr">
                             {a.organizationalUnitCode}
                           </span>
-                          {a.organizationalUnitCode !== 'HEALTH_CENTER' && (
+                          {!isOperationalEntityUnit(a.organizationalUnitCode) && (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                               <Lock className="w-2.5 h-2.5" />
-                              {isRtl ? 'للعرض فقط V1' : 'V1 Read-Only'}
+                              {isRtl ? 'للعرض فقط' : 'Read-Only'}
                             </span>
                           )}
                         </div>
@@ -362,9 +363,9 @@ export const QualityManagerAuditList: React.FC<QualityManagerAuditListProps> = (
                               <span>{isRtl ? 'بدء جمع الأدلة' : 'Start Collection'}</span>
                             </button>
                           )}
-                          {/* V1 Enabled Transitions (T-03, T-04, T-07, T-10) for Quality Manager on HEALTH_CENTER */}
+                          {/* Operational Transitions (T-03, T-04, T-07, T-10) for Quality Manager on operational V2 entities */}
                           {isQualityManager &&
-                            a.organizationalUnitCode === 'HEALTH_CENTER' &&
+                            isOperationalEntityUnit(a.organizationalUnitCode) &&
                             onV1Transition &&
                             (() => {
                               const nextMeta = getV1NextTransition(a.currentStatus);
@@ -380,8 +381,8 @@ export const QualityManagerAuditList: React.FC<QualityManagerAuditListProps> = (
                                 </button>
                               );
                             })()}
-                          {/* AI Advisory Review (Quality Manager on HEALTH_CENTER) */}
-                          {isQualityManager && a.organizationalUnitCode === 'HEALTH_CENTER' && onOpenAiReview && (
+                          {/* AI Advisory Review */}
+                          {isQualityManager && isOperationalEntityUnit(a.organizationalUnitCode) && onOpenAiReview && (
                             <button
                               onClick={() => onOpenAiReview(a)}
                               className="px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold shadow-xs transition-colors flex items-center gap-1"
@@ -392,7 +393,7 @@ export const QualityManagerAuditList: React.FC<QualityManagerAuditListProps> = (
                             </button>
                           )}
                           {/* Audit Scope & Applicability Snapshot */}
-                          {isQualityManager && a.organizationalUnitCode === 'HEALTH_CENTER' && onOpenScope && (
+                          {isQualityManager && isOperationalEntityUnit(a.organizationalUnitCode) && onOpenScope && (
                             <button
                               onClick={() => onOpenScope(a)}
                               className="px-2.5 py-1.5 rounded-lg border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold shadow-xs transition-colors flex items-center gap-1"
@@ -402,8 +403,8 @@ export const QualityManagerAuditList: React.FC<QualityManagerAuditListProps> = (
                               <span>{isRtl ? 'النطاق' : 'Scope'}</span>
                             </button>
                           )}
-                          {/* Official University Internal Audit Checklist (13 Domains / 31 Questions) */}
-                          {isQualityManager && a.organizationalUnitCode === 'HEALTH_CENTER' && onOpenChecklist && (
+                          {/* Official University Internal Audit Checklist */}
+                          {isQualityManager && isOperationalEntityUnit(a.organizationalUnitCode) && onOpenChecklist && (
                             <button
                               onClick={() => onOpenChecklist(a)}
                               className="px-2.5 py-1.5 rounded-lg border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-900 text-xs font-semibold shadow-xs transition-colors flex items-center gap-1"
@@ -414,7 +415,7 @@ export const QualityManagerAuditList: React.FC<QualityManagerAuditListProps> = (
                             </button>
                           )}
                           {/* Audit Findings & CAP Event Ledger */}
-                          {isQualityManager && a.organizationalUnitCode === 'HEALTH_CENTER' && onOpenFindings && (
+                          {isQualityManager && isOperationalEntityUnit(a.organizationalUnitCode) && onOpenFindings && (
                             <button
                               onClick={() => onOpenFindings(a)}
                               className="px-2.5 py-1.5 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-semibold shadow-xs transition-colors flex items-center gap-1"

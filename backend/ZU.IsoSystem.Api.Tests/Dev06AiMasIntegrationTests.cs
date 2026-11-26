@@ -1240,9 +1240,10 @@ namespace ZU.IsoSystem.Api.Tests
             db.Store.OrganizationalUnits.Add(new OrganizationalUnit
             {
                 Id = nonPilotUnitId,
-                Code = "FAC_IT",
-                NameAr = "كلية تكنولوجيا المعلومات",
-                NameEn = "Faculty of IT",
+                Code = "PRESIDENCY",
+                NameAr = "رئاسة الجامعة",
+                NameEn = "University Presidency",
+                UnitType = "Presidency",
                 IsActive = true
             });
             var nonPilotAudit = new Audit

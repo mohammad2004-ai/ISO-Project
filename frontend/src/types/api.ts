@@ -224,7 +224,9 @@ export interface UserProfile {
   email: string;
   roles: string[];
   assignedUnitId?: string | null;
+  assignedUnitCode?: string | null;
   assignedUnitNameAr?: string | null;
+  assignedUnitNameEn?: string | null;
 }
 
 export interface AuthTokenResponse {
@@ -1755,5 +1757,263 @@ export interface ReplaceHealthCenterRepPayload {
   newUserId: string;
   reason: string;
 }
+
+export interface V2EntityProfileDescriptor {
+  unitCode: string;
+  nameAr: string;
+  nameEn: string;
+  categoryAr: string;
+  categoryEn: string;
+  workflowFocusAr: string;
+  workflowFocusEn: string;
+  sharedDomainsCount: number;
+  unitSpecificDomainsCount: number;
+  expectedTotalDomains: number;
+  expectedTotalQuestions: number;
+  expectedTotalEvidenceItems: number;
+  uxActivationStatus: string;
+  sourcePagePdf: number;
+}
+
+export interface V2CatalogueImportDryRunReport {
+  sourceJsonPath: string;
+  sourceJsonSha256: string;
+  sourceCatalogueId: string;
+  sourcePdfFileName: string;
+  sourcePdfSha256: string;
+  targetChecklistCode: string;
+  targetVersion: string;
+  sourceValidationPassed: boolean;
+  validationErrors: string[];
+  commonDomainsCount: number;
+  commonQuestionsCount: number;
+  commonEvidenceItemsCount: number;
+  entitySpecificDomainsCount: number;
+  entitySpecificQuestionsCount: number;
+  entitySpecificEvidenceItemsCount: number;
+  uniqueDomainsCount: number;
+  uniqueQuestionsCount: number;
+  uniqueEvidenceItemsCount: number;
+  questionsWithMissingEnTranslation: number;
+  evidenceItemsWithMissingEnTranslation: number;
+  activationGatePassed: boolean;
+  activationGateBlockingReasons: string[];
+  v2AlreadyActiveAndExactMatch: boolean;
+  dryRunFingerprint: string;
+}
+
+export interface AuditChecklistBackfillDryRunReport {
+  totalAudits: number;
+  alreadyBound: number;
+  resolvableFromArtifacts: number;
+  resolvableBySoleV1Rule: number;
+  conflictingReferences: number;
+  missingChild: number;
+  manualReviewRequired: number;
+  noCatalogueApplicable: number;
+  dryRunFingerprint: string;
+}
+
+// ==========================================
+// V2-05-A: Quality Manager Command Center
+// ==========================================
+
+export interface V2EntityOperationalSummaryDto {
+  unitId: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  unitType: string;
+  experienceCode: string;
+  category: 'College' | 'AdminService' | string;
+  isActive: boolean;
+  operationalStatus: string;
+  activeAuditCount: number;
+  draftAuditCount: number;
+  completedAuditCount: number;
+  totalAuditCount: number;
+  pendingSubmissionCount: number;
+  incomingSubmissionCount: number;
+  openFindingsCount: number;
+  overdueFindingsCount: number;
+  outstandingCapCount: number;
+  verifiedEvidenceCount: number;
+  missingEvidenceCount: number;
+  policiesCount: number;
+  lastActivityAtUtc?: string | null;
+  lastActivitySummaryAr?: string | null;
+  lastActivitySummaryEn?: string | null;
+}
+
+export interface V2RecentActivityDto {
+  activityType: string;
+  entityUnitId: string;
+  entityCode: string;
+  entityNameAr: string;
+  entityNameEn: string;
+  referenceId: string;
+  titleAr: string;
+  titleEn: string;
+  status: string;
+  timestampUtc: string;
+}
+
+export interface V2InstitutionalOverviewDto {
+  totalSupportedEntities: number;
+  totalColleges: number;
+  totalAdminAndServiceEntities: number;
+  activeAudits: number;
+  draftAudits: number;
+  auditsAwaitingAction: number;
+  auditsInProgress: number;
+  completedAudits: number;
+  institutionalComplianceRate: number;
+  pendingSubmissions: number;
+  incomingSubmissions: number;
+  pendingReviews: number;
+  verifiedEvidence: number;
+  missingEvidence: number;
+  openFindings: number;
+  correctiveActionsInProgress: number;
+  overdueCorrectiveActions: number;
+  policiesCount: number;
+  auditsByStatus: AuditsByStatus;
+  submissions: DashboardSubmissionSummary;
+  entities: V2EntityOperationalSummaryDto[];
+  recentlyCompletedActivities: V2RecentActivityDto[];
+}
+
+export interface V2GlobalSearchItemDto {
+  itemType: 'Entity' | 'Audit' | 'Evidence' | 'Submission' | 'Finding' | 'Report' | string;
+  id: string;
+  auditId?: string | null;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  titleAr: string;
+  titleEn: string;
+  subtitle?: string | null;
+  status: string;
+  timestampUtc?: string | null;
+}
+
+export interface V2GlobalSearchResponseDto {
+  query: string;
+  totalCount: number;
+  items: V2GlobalSearchItemDto[];
+}
+
+export interface V2CrossEntityFindingDto {
+  findingId: string;
+  auditId: string;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  standardCode: string;
+  auditStatus: string;
+  clauseReference?: string | null;
+  severity: string;
+  descriptionAr: string;
+  descriptionEn?: string | null;
+  status: string;
+  responseDueDate?: string | null;
+  isOverdue: boolean;
+  capStatus: string;
+  capActionsCount: number;
+}
+
+export interface V2MissingEvidenceAuditItemDto {
+  auditId: string;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  standardCode: string;
+  auditStatus: string;
+  totalChecklistQuestions: number;
+  verifiedMappedQuestions: number;
+  missingQuestionsCount: number;
+}
+
+export interface V2CrossEntityEvidenceOverviewDto {
+  totalDocuments: number;
+  totalVerifiedVersions: number;
+  totalMissingQuestions: number;
+  documents: EvidenceDocumentDto[];
+  missingEvidenceAudits: V2MissingEvidenceAuditItemDto[];
+}
+
+export interface V2CrossEntityReportItemDto {
+  auditId: string;
+  unitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  standardCode: string;
+  auditCycleNameAr: string;
+  auditStatus: string;
+  finalComplianceRating?: string | null;
+  isFinalized: boolean;
+  finalizedAtUtc?: string | null;
+  startDate: string;
+  endDate: string;
+  openFindingsCount: number;
+  evidenceCount: number;
+}
+
+// ==========================================
+// V2-05-B: University-Wide Representative Lifecycle
+// ==========================================
+
+export interface UnitRepresentativeUnitSummaryDto {
+  unitId: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  unitType: string;
+  isActive: boolean;
+  activeAssignmentId?: string | null;
+  activeUserId?: string | null;
+  activeUserNameAr?: string | null;
+  activeUserEmployeeNumber?: string | null;
+}
+
+export interface UnitRepresentativeCandidateDto {
+  id: string;
+  username: string;
+  employeeNumber?: string | null;
+  fullNameAr: string;
+  fullNameEn: string;
+  email: string;
+  isActive: boolean;
+  isQualityManager: boolean;
+}
+
+export interface UnitRepresentativeAssignmentDto {
+  id: string;
+  userId: string;
+  username: string;
+  employeeNumber?: string | null;
+  fullNameAr: string;
+  fullNameEn: string;
+  roleName: string;
+  organizationalUnitId: string;
+  unitCode: string;
+  unitNameAr: string;
+  unitNameEn: string;
+  isActive: boolean;
+  assignedAtUtc: string;
+  assignedByUserId?: string | null;
+  revokedAtUtc?: string | null;
+}
+
+export interface UnitRepresentativeOverviewDto {
+  activeAssignments: UnitRepresentativeAssignmentDto[];
+  operationalUnits: UnitRepresentativeUnitSummaryDto[];
+  candidates: UnitRepresentativeCandidateDto[];
+}
+
 
 

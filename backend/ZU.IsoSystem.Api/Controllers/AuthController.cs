@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Services;
@@ -111,6 +113,25 @@ namespace ZU.IsoSystem.Api.Controllers
             }
 
             var assignedUnitId = await _authService.GetActiveOfficerUnitIdAsync(userId);
+            string? assignedUnitCode = null;
+            string? assignedUnitNameAr = null;
+            string? assignedUnitNameEn = null;
+            if (assignedUnitId.HasValue)
+            {
+                var unitMeta = await HttpContext.RequestServices
+                    .GetRequiredService<ZU.IsoSystem.Api.Data.IsoDbContext>()
+                    .OrganizationalUnits
+                    .AsNoTracking()
+                    .Where(u => u.Id == assignedUnitId.Value)
+                    .Select(u => new { u.Code, u.NameAr, u.NameEn })
+                    .FirstOrDefaultAsync();
+                if (unitMeta != null)
+                {
+                    assignedUnitCode = unitMeta.Code;
+                    assignedUnitNameAr = unitMeta.NameAr;
+                    assignedUnitNameEn = unitMeta.NameEn;
+                }
+            }
 
             return Ok(new
             {
@@ -118,7 +139,10 @@ namespace ZU.IsoSystem.Api.Controllers
                 FullName = User.FindFirstValue(ClaimTypes.Name),
                 EmployeeNumber = User.FindFirstValue("employee_number"),
                 Roles = User.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList(),
-                AssignedUnitId = assignedUnitId
+                AssignedUnitId = assignedUnitId,
+                AssignedUnitCode = assignedUnitCode,
+                AssignedUnitNameAr = assignedUnitNameAr,
+                AssignedUnitNameEn = assignedUnitNameEn
             });
         }
     }
