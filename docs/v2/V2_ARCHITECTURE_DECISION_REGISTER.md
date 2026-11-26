@@ -35,16 +35,17 @@ College/faculty UX is activated per supervisor direction (`REQUIRED_PER_SUPERVIS
 
 ## V2-ADR-003 — University internal-audit catalogue aligned to ISO 21001:2025
 
-**Status:** USER-CONFIRMED SOURCE SELECTION; IMPORT AUTHORIZED; IMPLEMENTATION PENDING
+**Status:** USER-CONFIRMED SOURCE SELECTION; IMPLEMENTED AND VERIFIED (`Stage6` 7/7 + TASK V2-10 PDF-to-JSON Traceability)
 
 The project owner selected:
-`كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`
+`docs/reference/كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1).pdf` (historically referenced as `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`).
 
 Verified source properties:
 - 10-page PDF.
 - Cover title: `كتاب تعليمات التدقيق الداخلي وفق ISO 21001:2025`.
-- Cover status wording: `نسخة رسمية للاعتماد`.
-- SHA-256: `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`.
+- Cover status wording: `نسخة رسمية للاعتماد` (cover text only; `institutional_ratification_reference` remains `null` pending formal university ratification).
+- PDF SHA-256: `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`.
+- Structured JSON SHA-256 (TASK V2-10 bilingual `PROJECT_PRODUCED_UNRATIFIED`): `c36746f99ef8174d24873c1eb408a8a0a81a27a500b7bf9fff222ba5b775c23c` (superseding the pre-translation Arabic-only JSON hash `92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a`).
 
 The document is the university's institutional audit catalogue: common domains, entity-specific questions and required evidence, audit methodology, report contents, and a blank report form.
 
@@ -88,23 +89,15 @@ The project team owns application/release-package testing in controlled developm
 
 ## V2-ADR-007 — Application data/catalogue model and audit snapshots
 
-**Status:** RECOMMENDED / PENDING APPROVAL
+**Status:** IMPLEMENTED AND TESTED (PENDING FORMAL INSTITUTIONAL CATALOGUE RATIFICATION REFERENCE)
 
-Maintain versioned entity profiles, questions, evidence items, applicability rules, and catalogue approval metadata. Each audit must freeze the exact applicable catalogue version at scope ratification. Catalogue changes must not silently mutate an existing audit's obligations.
+Maintain versioned entity profiles, questions, evidence items, applicability rules, and catalogue approval metadata. Each audit freezes the exact applicable catalogue version at scope ratification (`Stage2`–`Stage6`). Catalogue changes do not silently mutate existing audit obligations.
 
 ## V2-ADR-008 — Roles, organizational scopes, and separation of duties
 
-**Status:** REQUIRES V2 GOVERNANCE APPROVAL
+**Status:** IMPLEMENTED AND SERVER-SIDE TESTED (AWAITING FORMAL UNIVERSITY GOVERNANCE SIGN-OFF)
 
-V1's single operational Quality Manager rule is frozen for V1. V2 role expansion requires an explicit role/permission matrix:
-- Role catalogue and role lifecycle.
-- University, entity, and audit scopes.
-- Submission, audit, review, approval, and closure authority.
-- Separation of duties and conflict-of-interest rules.
-- Revocation and historical attribution.
-- API-level allow/deny tests across all roles and entities.
-
-Do not reactivate historical draft roles or retired endpoints simply because they exist in old documents.
+V1's single operational Quality Manager rule is frozen for V1. V2 role expansion is implemented and enforced server-side (`QualityManagerAuthorizationGuard`, `ResourceAuthorizationService`, `SubmissionService`, `V2InstitutionalAuthorizationMatrixTests` Scenarios P–Y) across all 5 operational roles (`ROLE_QUALITY_MANAGER`, `ROLE_LEAD_AUDITOR`, `ROLE_QUALITY_OFFICER`, `ROLE_HEALTH_CENTER_REP`, `ROLE_UNIT_REPRESENTATIVE`) and all 23 operational entities (`18-*` Playwright browser verification). Formal institutional governance sign-off remains university-owned.
 
 ## V2-ADR-009 — AI boundary
 

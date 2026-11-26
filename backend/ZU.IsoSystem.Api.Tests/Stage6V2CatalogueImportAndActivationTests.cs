@@ -279,8 +279,9 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal(("PRESIDENCY_DIWAN", 3, 3, 4), (dry1.EntityProfileSummaries[7].UnitCode, dry1.EntityProfileSummaries[7].DomainCount, dry1.EntityProfileSummaries[7].QuestionCount, dry1.EntityProfileSummaries[7].EvidenceItemCount));
 
             // 5, 6, 8, 9, 10, 11. Translations, IsoClauseHint, inferred links, Library anomaly, College UI status, Health Center 13/31/36
-            Assert.Equal(72, dry1.QuestionsWithMissingEnTranslation);
-            Assert.Equal(83, dry1.EvidenceItemsWithMissingEnTranslation);
+            Assert.Equal(0, dry1.QuestionsWithMissingEnTranslation);
+            Assert.Equal(0, dry1.EvidenceItemsWithMissingEnTranslation);
+            Assert.Equal("PROJECT_PRODUCED_UNRATIFIED", dry1.ImportManifest.EnglishTranslationStatus);
             Assert.True(dry1.AllIsoClauseHintsNull);
             Assert.True(dry1.LibraryAnomalyPreserved);
             Assert.Equal(0, dry1.InferredQuestionEvidenceLinksCount);
@@ -476,7 +477,7 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal(Enumerable.Range(1, 72), v2Questions.Select(q => q.SequenceGlobal));
                 Assert.All(v2Questions, q =>
                 {
-                    Assert.Equal(string.Empty, q.QuestionTextEn);
+                    Assert.False(string.IsNullOrWhiteSpace(q.QuestionTextEn));
                     Assert.Null(q.IsoClauseHint);
                 });
 
@@ -484,7 +485,7 @@ namespace ZU.IsoSystem.Api.Tests
                 Assert.Equal(83, v2Evidence.Count);
                 Assert.All(v2Evidence, e =>
                 {
-                    Assert.Equal(string.Empty, e.EvidenceNameEn);
+                    Assert.False(string.IsNullOrWhiteSpace(e.EvidenceNameEn));
                     Assert.Null(e.IsoClauseHint);
                 });
 

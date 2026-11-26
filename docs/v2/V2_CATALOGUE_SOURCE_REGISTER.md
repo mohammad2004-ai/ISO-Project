@@ -1,11 +1,14 @@
 # V2 University Internal Audit Catalogue — Source Register
 
-- **Status:** Selected by the project owner as the V2 institutional audit-catalogue source on 2026-11-22.
+- **Status:** Selected by the project owner as the V2 institutional audit-catalogue source on 2026-11-22; bilingual English translations (`PROJECT_PRODUCED_UNRATIFIED`) completed and verified in TASK V2-10.
 - **Source title (cover):** كتاب تعليمات التدقيق الداخلي وفق ISO 21001:2025
-- **Source file:** `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`
+- **Source file on disk:** `docs/reference/كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1).pdf` (identical copy at repo root; historically referenced in earlier notes as `كتاب تعليمات التدقيق الداخلي جامعة_الزرقاء (1)(5).pdf`)
 - **Format / size:** PDF, 10 pages, 396,258 bytes
-- **SHA-256:** `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`
-- **Cover status wording:** `نسخة رسمية للاعتماد` (official version for approval)
+- **PDF SHA-256:** `b73978afe0f628514d2b316042f621103305422bf61b36775b83c636433294a3`
+- **Structured JSON (`docs/v2/source-data/zu_university_internal_audit_catalogue_iso21001_2025.json`):**
+  - Historical Arabic-only JSON SHA-256: `92afdfe7546a1429f4fcffe06b2894cf6e25f5e77980d2c5bf09f85fe480b30a`
+  - Current bilingual JSON SHA-256 (TASK V2-10): `c36746f99ef8174d24873c1eb408a8a0a81a27a500b7bf9fff222ba5b775c23c` (`72/72` questions and `83/83` evidence items translated with `translation_status: "PROJECT_PRODUCED_UNRATIFIED"`)
+- **Cover status wording:** `نسخة رسمية للاعتماد` (official version for approval — cover wording only; `institutional_ratification_reference` remains `null`)
 - **Project status:** Adopted as the selected source for the university's institutional checklist questions and required-evidence catalogue, by explicit project-owner direction.
 - **Superseding Clarification (2026-11-25, TASK V2-08):** This source was selected by the project owner as the V2 institutional checklist catalogue source (`نسخة رسمية للاعتماد` on cover); formal university-wide ratification and any future English translation/ISO normative clause crosswalk remain subject to formal institutional governance approval. In the runtime UI (`SystemConfigurationView`), structural/source dry-run validation (`uniqueDomainsCount`, `uniqueQuestionsCount`, `uniqueEvidenceItemsCount`) is explicitly separated from bilingual English translation readiness (`questionsWithMissingEnTranslation`, `evidenceItemsWithMissingEnTranslation`).
 
