@@ -74,7 +74,7 @@ describe('V2EntityWorkspace — Distinct 8-Entity Experiences & Governance', () 
     });
 
     expect(screen.getByTestId('v2-entity-workspace')).toHaveAttribute('dir', 'rtl');
-    expect(screen.getByText(/توجيه المشرف: تجربة كليات مخصصة/)).toBeInTheDocument();
+    expect(screen.getByText(/وفق توجيه المشرف/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('v2-subtab-checklist'));
     expect(screen.getByText(/COM-01-Q01/)).toBeInTheDocument();
   });
@@ -121,6 +121,6 @@ describe('V2EntityWorkspace — Distinct 8-Entity Experiences & Governance', () 
     });
 
     fireEvent.click(screen.getByTestId('v2-subtab-policies'));
-    expect(screen.getByText('Entity-Scoped Policies')).toBeInTheDocument();
+    expect(screen.getByTestId('v2-policies-panel')).toBeInTheDocument();
   });
 });

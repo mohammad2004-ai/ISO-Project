@@ -668,6 +668,14 @@ namespace ZU.IsoSystem.Api.Services
                 throw new PolicyDomainException(PolicyErrorCodes.ScopeViolation, 403, $"الوحدة التنظيمية للتدقيق ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}') غير مشمولة في النطاق التشغيلي للسياسات.");
             }
 
+            if (audit.OrganizationalUnitId != policy.OrganizationalUnitId)
+            {
+                throw new PolicyDomainException(
+                    PolicyErrorCodes.ScopeViolation,
+                    403,
+                    $"لا يمكن ربط سياسة الوحدة '{policy.UnitCode}' بتدقيق تابع لوحدة مختلفة ('{audit.OrganizationalUnit?.Code ?? "UNKNOWN"}').");
+            }
+
             if (string.Equals(audit.CurrentStatus, "Closed", StringComparison.OrdinalIgnoreCase))
             {
                 throw new PolicyDomainException(PolicyErrorCodes.ValidationError, 409, "لا يمكن تعديل روابط السياسات لتدقيق مغلق نهائياً.");

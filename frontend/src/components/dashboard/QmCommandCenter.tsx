@@ -387,8 +387,11 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
                     type="button"
                     onClick={() => {
                       const matchedEntity = overview?.entities.find((e) => e.unitId === item.unitId);
-                      const expCode = (matchedEntity?.experienceCode ?? 'HEALTH_CENTER') as V2EntityCode;
-                      onOpenEntityWorkspace(item.unitId, expCode);
+                      const expCode = (matchedEntity?.experienceCode ||
+                        resolveEntityExperienceCode(item.unitCode, matchedEntity?.unitType)) as V2EntityCode | null;
+                      if (expCode) {
+                        onOpenEntityWorkspace(item.unitId, expCode);
+                      }
                     }}
                     className="text-start bg-white p-2.5 rounded-lg border border-zu-border hover:border-zu-primary transition-colors flex items-center justify-between gap-2"
                   >
@@ -520,14 +523,16 @@ export const QmCommandCenter: React.FC<QmCommandCenterProps> = ({
           className="bg-white p-4 rounded-xl border border-zu-border shadow-xs text-start hover:border-rose-500 transition-colors"
         >
           <div className="flex items-center justify-between text-[11px] text-zu-text-muted font-semibold">
-            <span>{isRtl ? 'ملاحظات مفتوحة / متأخرة' : 'Open / Overdue Findings'}</span>
+            <span>{isRtl ? 'الملاحظات المفتوحة' : 'Open Findings'}</span>
             <AlertTriangle className="w-4 h-4 text-rose-600" />
           </div>
           <div className="text-2xl font-bold text-rose-700 mt-1" data-testid="kpi-open-findings">
             {overview ? overview.openFindings : '—'}
           </div>
           <div className="text-[10px] text-rose-700 mt-1">
-            {overview ? `${overview.overdueCorrectiveActions} ${isRtl ? 'متأخر' : 'overdue'} · ${overview.correctiveActionsInProgress} CAP` : ''}
+            {overview
+              ? `${overview.correctiveActionsInProgress} ${isRtl ? 'إجراء تصحيحي نشط' : 'active CAP'} · ${overview.overdueCorrectiveActions} ${isRtl ? 'إجراء متأخر' : 'overdue CAP'}`
+              : ''}
           </div>
         </button>
       </div>
