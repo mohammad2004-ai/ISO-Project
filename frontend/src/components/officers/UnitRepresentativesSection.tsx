@@ -38,11 +38,11 @@ export const UnitRepresentativesSection: React.FC<UnitRepresentativesSectionProp
       ]);
       setOverview(ov);
       setHistory(hist);
-      if (!selectedUnitId && ov.operationalUnits.length > 0) {
-        setSelectedUnitId(ov.operationalUnits[0].unitId);
+      if (ov.operationalUnits.length > 0) {
+        setSelectedUnitId((prev) => prev || ov.operationalUnits[0].unitId);
       }
-      if (!selectedUserId && ov.candidates.length > 0) {
-        setSelectedUserId(ov.candidates[0].id);
+      if (ov.candidates.length > 0) {
+        setSelectedUserId((prev) => prev || ov.candidates[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : (isRtl ? 'تعذر تحميل تكليفات ممثلي الجهات' : 'Failed to load representative assignments'));
