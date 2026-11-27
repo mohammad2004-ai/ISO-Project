@@ -376,6 +376,8 @@ def _live_qwen3_engine_or_skip() -> LocalInferenceEngine:
 def test_level3_qwen3_4b_live_synthetic_health_center_multi_agent_e2e(tmp_path, monkeypatch):
     monkeypatch.setenv("ZU_LLM_TIMEOUT", "120")
     monkeypatch.setattr(settings, "LOCAL_LLM_TIMEOUT", 120)
+    monkeypatch.setenv("ZU_ANALYSIS_TIMEOUT_SECONDS", "240")
+    monkeypatch.setattr(settings, "ANALYSIS_REQUEST_TIMEOUT_SECONDS", 240.0)
     engine = _live_qwen3_engine_or_skip()
 
     repo = AuditRepository(manager=DatabaseManager(db_path=str(tmp_path / "l3_live.db")))

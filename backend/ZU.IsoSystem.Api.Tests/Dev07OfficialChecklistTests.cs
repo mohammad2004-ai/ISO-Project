@@ -18,7 +18,6 @@ using Microsoft.IdentityModel.Tokens;
 using Xunit;
 using ZU.IsoSystem.Api.Common;
 using ZU.IsoSystem.Api.Data;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -564,20 +563,6 @@ namespace ZU.IsoSystem.Api.Tests
                 $"/api/v1/audits/{hcAuditId}/checklist/questions/{q1Id}/assessment",
                 new UpdateChecklistQuestionAssessmentRequest { AssessmentStatus = "مطابق", AuditorObservation = "Verified." });
             Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
-        }
-
-        [Fact]
-        public void Dev07MigrationAndRollbackSql_PassLexicalScanner()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var migrationPath = Path.Combine(repoRoot, "database", "migrations", "DEV07_OFFICIAL_CHECKLIST_AND_REPORT_ALIGNMENT_MIGRATION.sql");
-            var rollbackPath = Path.Combine(repoRoot, "database", "migrations", "DEV07_OFFICIAL_CHECKLIST_AND_REPORT_ALIGNMENT_ROLLBACK.sql");
-
-            Assert.True(File.Exists(migrationPath), $"Missing migration file: {migrationPath}");
-            Assert.True(File.Exists(rollbackPath), $"Missing rollback file: {rollbackPath}");
-
-            SqlPayloadLexicalScanner.ScanAndValidate(File.ReadAllText(migrationPath, Encoding.UTF8));
-            SqlPayloadLexicalScanner.ScanAndValidate(File.ReadAllText(rollbackPath, Encoding.UTF8));
         }
     }
 }

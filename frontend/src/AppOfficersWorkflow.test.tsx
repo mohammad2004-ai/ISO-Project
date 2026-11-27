@@ -340,7 +340,7 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
       expect(screen.getByTestId('non-operational-landing')).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/الحساب غير مفعّل للعمليات التشغيلية في V1/)).toBeInTheDocument();
+    expect(screen.getByText(/الحساب غير مفعّل كبوابة تشغيلية مباشرة/)).toBeInTheDocument();
     expect(screen.getByText(/ROLE_QUALITY_OFFICER/)).toBeInTheDocument();
     // Dashboard metrics and operational actions are not shown
     expect(screen.queryByText('عمليات التدقيق الجارية')).toBeNull();
@@ -362,7 +362,7 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
       expect(screen.getByTestId('non-operational-landing')).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/الحساب غير مفعّل للعمليات التشغيلية في V1/)).toBeInTheDocument();
+    expect(screen.getByText(/الحساب غير مفعّل كبوابة تشغيلية مباشرة/)).toBeInTheDocument();
     expect(screen.getByText(/ROLE_LEAD_AUDITOR/)).toBeInTheDocument();
     expect(screen.queryByText('عمليات التدقيق الجارية')).toBeNull();
   });

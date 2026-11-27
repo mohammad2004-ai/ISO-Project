@@ -646,10 +646,10 @@ export default function App() {
                             ? `ممثل الجهة (${currentUser.assignedUnitNameAr || currentUser.assignedUnitCode || 'وحدة معتمدة'})`
                             : `Entity Representative (${currentUser.assignedUnitNameEn || currentUser.assignedUnitCode || 'Unit'})`)
                         : currentUser.roles.includes('ROLE_LEAD_AUDITOR')
-                        ? (isRtl ? 'المدقق الرئيس — خارج نطاق V1' : 'Lead Auditor — Out of V1 Scope')
+                        ? (isRtl ? 'المدقق الرئيس — بوابة تدقيق مقيدة' : 'Lead Auditor — Restricted Portal')
                         : (isRtl
-                            ? 'مسؤول جودة — خارج نطاق V1'
-                            : 'Quality Officer — Out of V1 Scope')}
+                            ? 'مسؤول جودة — بوابة مقيدة'
+                            : 'Quality Officer — Restricted Portal')}
                 </span>
               </div>
               <button
@@ -681,12 +681,13 @@ export default function App() {
           {!isOperationalV1User ? (
             <div className="flex items-center gap-2 py-3 text-sm font-semibold text-amber-800">
               <AlertCircle className="w-4 h-4 text-amber-600" />
-              <span>{isRtl ? 'حساب خارج نطاق التشغيل V1' : 'Account Outside V1 Scope'}</span>
+              <span>{isRtl ? 'حساب خارج نطاق البوابة التشغيلية المباشرة' : 'Account Outside Direct Operational Portal Scope'}</span>
             </div>
           ) : isPureHealthCenterRep ? (
-            <div className="flex gap-2 overflow-x-auto">
+            <div className="flex gap-2 overflow-x-auto no-scrollbar">
               <button
                 type="button"
+                aria-current={hcActiveTab === 'submissions' ? 'page' : undefined}
                 data-testid="hc-nav-submissions-tab"
                 onClick={() => navigateHcTab('submissions')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
@@ -701,6 +702,7 @@ export default function App() {
 
               <button
                 type="button"
+                aria-current={hcActiveTab === 'guide' ? 'page' : undefined}
                 data-testid="hc-nav-guide-tab"
                 onClick={() => navigateHcTab('guide')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
@@ -714,9 +716,10 @@ export default function App() {
               </button>
             </div>
           ) : isPureV2UnitRep ? (
-            <div className="flex gap-2 overflow-x-auto" data-testid="v2-rep-nav">
+            <div className="flex gap-2 overflow-x-auto no-scrollbar" data-testid="v2-rep-nav">
               <button
                 type="button"
+                aria-current={repSubTab === 'submissions' ? 'page' : undefined}
                 data-testid="hc-nav-submissions-tab"
                 onClick={() => setRepSubTab('submissions')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
@@ -735,6 +738,7 @@ export default function App() {
 
               <button
                 type="button"
+                aria-current={repSubTab === 'checklist' ? 'page' : undefined}
                 data-testid="hc-nav-guide-tab"
                 onClick={() => setRepSubTab('checklist')}
                 className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
@@ -748,11 +752,13 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="flex gap-2 overflow-x-auto min-w-0 flex-1">
+            <div className="flex gap-2 overflow-x-auto no-scrollbar min-w-0 flex-1">
               <button
+                type="button"
+                aria-current={activeTab === 'dashboard' ? 'page' : undefined}
                 data-testid="nav-dashboard-tab"
                 onClick={() => setActiveTab('dashboard')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   activeTab === 'dashboard'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -763,9 +769,11 @@ export default function App() {
               </button>
 
               <button
+                type="button"
+                aria-current={activeTab === 'directory' ? 'page' : undefined}
                 data-testid="nav-directory-tab"
                 onClick={() => setActiveTab('directory')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   activeTab === 'directory'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -779,9 +787,11 @@ export default function App() {
               </button>
 
               <button
+                type="button"
+                aria-current={activeTab === 'audits' ? 'page' : undefined}
                 data-testid="nav-audits-tab"
                 onClick={() => setActiveTab('audits')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   activeTab === 'audits'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -796,9 +806,11 @@ export default function App() {
 
               {isQualityManager && (
                 <button
+                  type="button"
+                  aria-current={activeTab === 'submissions' ? 'page' : undefined}
                   data-testid="nav-submissions-tab"
                   onClick={() => setActiveTab('submissions')}
-                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                     activeTab === 'submissions'
                       ? 'border-zu-primary text-zu-primary'
                       : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -815,9 +827,11 @@ export default function App() {
               )}
 
               <button
+                type="button"
+                aria-current={activeTab === 'policies' ? 'page' : undefined}
                 data-testid="nav-policies-tab"
                 onClick={() => setActiveTab('policies')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   activeTab === 'policies'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -829,9 +843,11 @@ export default function App() {
 
               {isQualityManager && (
                 <button
+                  type="button"
+                  aria-current={activeTab === 'governance' ? 'page' : undefined}
                   data-testid="nav-governance-tab"
                   onClick={() => setActiveTab('governance')}
-                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                     activeTab === 'governance'
                       ? 'border-zu-primary text-zu-primary'
                       : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -844,9 +860,11 @@ export default function App() {
 
               {isQualityManager && (
                 <button
+                  type="button"
+                  aria-current={activeTab === 'system-config' ? 'page' : undefined}
                   data-testid="nav-system-config-tab"
                   onClick={() => setActiveTab('system-config')}
-                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                     activeTab === 'system-config'
                       ? 'border-zu-primary text-zu-primary'
                       : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -878,12 +896,12 @@ export default function App() {
               <AlertCircle className="w-6 h-6" />
             </div>
             <h2 className="text-base font-bold text-zu-text mb-2">
-              {isRtl ? 'الحساب غير مفعّل للعمليات التشغيلية في V1' : 'Account Outside V1 Operational Scope'}
+              {isRtl ? 'الحساب غير مفعّل كبوابة تشغيلية مباشرة' : 'Account Outside Direct Operational Portal Scope'}
             </h2>
             <p className="text-xs text-zu-text-muted leading-relaxed mb-4">
               {isRtl
-                ? 'يقتصر التشغيل المعتمد في الإصدار الأول V1 حصرياً على مدير الجودة والمكلّف برفع تقارير المركز الصحي بموجب متطلبات الحوكمة المؤسسية.'
-                : 'V1 operational access is restricted to the Quality Manager and the Health Center Submission Officer per institutional governance rules.'}
+                ? 'يقتصر التشغيل المباشر في البوابة الموحدة على مدير الجودة وممثلي الكليات والمراكز والدوائر المعتمدين وفق ضوابط الحوكمة المؤسسية.'
+                : 'Direct operational portal access is restricted to the Quality Manager and authorized Entity Representatives per institutional governance rules.'}
             </p>
             <div className="text-[11px] font-mono bg-slate-50 border border-slate-200 text-slate-700 px-3 py-2 rounded-lg inline-block">
               {isRtl ? 'الأدوار المسجلة للحساب: ' : 'Registered Roles: '}
@@ -1201,7 +1219,7 @@ export default function App() {
                   governanceView === 'hc-rep' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
                 }`}
               >
-                {isRtl ? 'ممثل المركز الصحي (V1)' : 'Health Center Representative'}
+                {isRtl ? 'ممثل المركز الصحي' : 'Health Center Representative'}
               </button>
               <button
                 type="button"
@@ -1211,7 +1229,7 @@ export default function App() {
                   governanceView === 'unit-reps' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
                 }`}
               >
-                {isRtl ? 'ممثلو الكليات والجهات (V2)' : 'College & Unit Representatives'}
+                {isRtl ? 'ممثلو الكليات والجهات' : 'College & Unit Representatives'}
               </button>
               <button
                 type="button"
@@ -1311,7 +1329,7 @@ export default function App() {
                   {isRtl ? 'الهيكل المؤسسي المعتمد لجامعة الزرقاء' : 'Zarqa University Approved Organizational Units'}
                 </h2>
                 <p className="text-xs text-zu-text-muted">
-                  {isRtl ? 'التدرج الهرمي للوحدات التنظيمية في جامعة الزرقاء ومسؤولو الجودة المعيّنون ونطاق V1' : 'Hierarchical organizational chart, assigned Quality Officers, and V1 operational scope'}
+                  {isRtl ? 'التدرج الهرمي للوحدات التنظيمية في جامعة الزرقاء ومسؤولو الجودة والتكليف المعتمدون' : 'Hierarchical organizational chart, assigned Quality Officers, and institutional operational scope'}
                 </p>
               </div>
               <div className="flex items-center gap-2">

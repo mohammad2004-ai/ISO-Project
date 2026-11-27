@@ -16,7 +16,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
 using ZU.IsoSystem.Api.Common;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -91,38 +90,6 @@ namespace ZU.IsoSystem.Api.Tests
                     ["DevAuth:Secret"] = "P2A_DEV_TEST_SECRET_9911"
                 })
                 .Build();
-
-        [Fact]
-        public void P2A_MigrationAndRollbackSql_ArePresent_Transactional_AndLexicallySafe()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var migrationPath = Path.Combine(repoRoot, "database", "migrations", "P2A_P0_SECURITY_REMEDIATION_MIGRATION.sql");
-            var rollbackPath = Path.Combine(repoRoot, "database", "migrations", "P2A_P0_SECURITY_REMEDIATION_ROLLBACK.sql");
-
-            Assert.True(File.Exists(migrationPath), $"Missing P2A migration script: {migrationPath}");
-            Assert.True(File.Exists(rollbackPath), $"Missing P2A rollback script: {rollbackPath}");
-
-            var migrationSql = File.ReadAllText(migrationPath, Encoding.UTF8);
-            var rollbackSql = File.ReadAllText(rollbackPath, Encoding.UTF8);
-
-            SqlPayloadLexicalScanner.ScanAndValidate(migrationSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(rollbackSql);
-
-            Assert.Contains("BEGIN;", migrationSql);
-            Assert.Contains("COMMIT;", migrationSql);
-            Assert.Contains("P2A_DUPLICATE_ACTIVE_ROLE_ASSIGNMENTS", migrationSql);
-            Assert.Contains("uq_user_role_assignments_active_unit", migrationSql);
-            Assert.Contains("uq_user_role_assignments_active_global", migrationSql);
-            Assert.Contains("trg_p2a_protect_finalized_official_audit_report", migrationSql);
-            Assert.Contains("P2A_FINALIZED_REPORT_IMMUTABLE", migrationSql);
-            Assert.Contains("SET search_path = pg_catalog, pg_temp", migrationSql);
-
-            Assert.Contains("BEGIN;", rollbackSql);
-            Assert.Contains("COMMIT;", rollbackSql);
-            Assert.Contains("DROP TRIGGER IF EXISTS trg_p2a_protect_finalized_official_audit_report", rollbackSql);
-            Assert.Contains("DROP INDEX IF EXISTS public.uq_user_role_assignments_active_unit", rollbackSql);
-            Assert.Contains("DROP INDEX IF EXISTS public.uq_user_role_assignments_active_global", rollbackSql);
-        }
 
         [Fact]
         public async Task P0A_ObjectLevelAuthorization_HardensChecklistCapPoliciesAndOrganizationEndpoints()

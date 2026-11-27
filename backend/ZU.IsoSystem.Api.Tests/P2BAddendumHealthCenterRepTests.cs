@@ -14,7 +14,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -174,38 +173,6 @@ namespace ZU.IsoSystem.Api.Tests
                 validator,
                 storage,
                 NullLogger<SubmissionService>.Instance);
-        }
-
-        [Fact]
-        public void P2B_Addendum_MigrationAndRollbackSql_ArePresent_Transactional_AndLexicallySafe()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var migrationPath = Path.Combine(repoRoot, "database", "migrations", "P2B_ADDENDUM_HC_REP_MANAGEMENT_MIGRATION.sql");
-            var rollbackPath = Path.Combine(repoRoot, "database", "migrations", "P2B_ADDENDUM_HC_REP_MANAGEMENT_ROLLBACK.sql");
-            var prodVerifyPath = Path.Combine(repoRoot, "database", "production", "03_PRODUCTION_POST_MIGRATION_GRANTS_AND_VERIFY.sql");
-
-            Assert.True(File.Exists(migrationPath), $"Missing Addendum migration: {migrationPath}");
-            Assert.True(File.Exists(rollbackPath), $"Missing Addendum rollback: {rollbackPath}");
-
-            var migrationSql = File.ReadAllText(migrationPath, Encoding.UTF8);
-            var rollbackSql = File.ReadAllText(rollbackPath, Encoding.UTF8);
-            var prodVerifySql = File.ReadAllText(prodVerifyPath, Encoding.UTF8);
-
-            SqlPayloadLexicalScanner.ScanAndValidate(migrationSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(rollbackSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(prodVerifySql);
-
-            Assert.Contains("BEGIN;", migrationSql);
-            Assert.Contains("COMMIT;", migrationSql);
-            Assert.Contains("health_center_rep_assignments", migrationSql);
-            Assert.Contains("uq_user_role_assignments_single_active_hc_rep", migrationSql);
-            Assert.Contains("P2B_ADDENDUM_HC_REP_UNIT_MUST_BE_HEALTH_CENTER", migrationSql);
-            Assert.Contains("P2B_ADDENDUM_HC_REP_HISTORY_IMMUTABLE", migrationSql);
-
-            Assert.Contains("BEGIN;", rollbackSql);
-            Assert.Contains("COMMIT;", rollbackSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.health_center_rep_assignments;", rollbackSql);
-            Assert.Contains("Expected 52 base tables", prodVerifySql);
         }
 
         [Fact]

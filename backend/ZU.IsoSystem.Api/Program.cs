@@ -37,7 +37,6 @@ builder.Services.AddSingleton<IJsonRecoveryService, JsonRecoveryService>();
 builder.Services.AddSingleton<IJsonStore, FileSystemJsonStore>();
 builder.Services.AddSingleton<IJsonTransactionManager, JsonTransactionManager>();
 builder.Services.AddSingleton<IJsonBackupService, JsonBackupService>();
-builder.Services.AddScoped<IJsonMigrationService, PostgreSqlToJsonMigrationService>();
 builder.Services.AddScoped<IJsonUnitOfWork, JsonUnitOfWork>();
 builder.Services.AddScoped(typeof(IJsonRepository<>), typeof(JsonRepository<>));
 builder.Services.AddScoped<IsoDbContext, JsonIsoDbContext>();
@@ -409,34 +408,12 @@ using (var startupScope = app.Services.CreateScope())
 
         await jsonStore.EnsureInitializedAsync();
 
-        if (jsonStore.CommittedState.Users.Count == 0)
+        if (jsonStore.CommittedState.Users.Count == 0 &&
+            app.Environment.IsDevelopment() &&
+            string.Equals(Environment.GetEnvironmentVariable("ZU_ALLOW_DEV_USER_SEED"), "true", StringComparison.OrdinalIgnoreCase))
         {
-            var configuredDump = !string.IsNullOrWhiteSpace(jsonOptions.BootstrapDumpPath)
-                ? jsonOptions.BootstrapDumpPath
-                : (!JsonStorageOptions.IsRunningUnderTestRunner()
-                    ? Path.Combine("..", "..", "database", "backups", "zu_iso_db.dump")
-                    : null);
-
-            if (!string.IsNullOrWhiteSpace(configuredDump))
-            {
-                var dumpPath = Path.IsPathRooted(configuredDump)
-                    ? configuredDump
-                    : Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, configuredDump));
-
-                if (File.Exists(dumpPath))
-                {
-                    var migrationService = startupScope.ServiceProvider.GetRequiredService<IJsonMigrationService>();
-                    await migrationService.MigrateFromDumpFileAsync(dumpPath, preserveExistingDataIfNonEmpty: true);
-                }
-            }
-
-            if (jsonStore.CommittedState.Users.Count == 0 &&
-                app.Environment.IsDevelopment() &&
-                string.Equals(Environment.GetEnvironmentVariable("ZU_ALLOW_DEV_USER_SEED"), "true", StringComparison.OrdinalIgnoreCase))
-            {
-                var devSeedDb = startupScope.ServiceProvider.GetRequiredService<IsoDbContext>();
-                ZU.IsoSystem.Api.Services.Security.DevelopmentBaselineFixtureSeeder.SeedIntoIsolatedEnvironment(devSeedDb, app.Environment);
-            }
+            var devSeedDb = startupScope.ServiceProvider.GetRequiredService<IsoDbContext>();
+            ZU.IsoSystem.Api.Services.Security.DevelopmentBaselineFixtureSeeder.SeedIntoIsolatedEnvironment(devSeedDb, app.Environment);
         }
 
         if (jsonOptions.AutoSeedInstitutionalCatalog)

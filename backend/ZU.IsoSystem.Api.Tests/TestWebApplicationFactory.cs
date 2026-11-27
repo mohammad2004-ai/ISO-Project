@@ -104,7 +104,6 @@ namespace ZU.IsoSystem.Api.Tests
                     opts.AllowMultiInstance = false;
                     opts.AutoSeedInstitutionalCatalog = true;
                     opts.AutoSeedTrustedScannerIdentities = true;
-                    opts.BootstrapDumpPath = null;
                 });
 
                 services.PostConfigure<EvidenceSettings>(opts =>

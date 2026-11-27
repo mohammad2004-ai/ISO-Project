@@ -20,7 +20,6 @@ using ZU.IsoSystem.Api.Common;
 using ZU.IsoSystem.Api.Controllers;
 using ZU.IsoSystem.Api.Data;
 using ZU.IsoSystem.Api.Infrastructure.Concurrency;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
 using ZU.IsoSystem.Api.Services;
@@ -32,7 +31,7 @@ namespace ZU.IsoSystem.Api.Tests
         private static IsoDbContext CreateModelInspectionContext()
         {
             var options = new DbContextOptionsBuilder<IsoDbContext>()
-                .UseNpgsql("Host=localhost;Database=model_inspection_only;Username=none;Password=none")
+                .UseInMemoryDatabase("model_inspection_only")
                 .Options;
             return new IsoDbContext(options);
         }
@@ -271,46 +270,6 @@ namespace ZU.IsoSystem.Api.Tests
             };
             var fpMutated = AuditService.ComputeCatalogFingerprint(standard, new[] { req1, req2Mutated });
             Assert.NotEqual(fpOrderA, fpMutated);
-        }
-
-        // =====================================================================
-        // STAGE F — Consolidated PostgreSQL 18 DDL Lexical & Structural Verification
-        // =====================================================================
-
-        [Fact]
-        public void ConsolidatedMigrationSql_PassesLexicalScannerAndContainsAllStageInvariants()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var sqlPath = Path.Combine(repoRoot, "database", "migrations", "V14_CONSOLIDATED_REMEDIATION_MIGRATION.sql");
-            Assert.True(File.Exists(sqlPath), $"Expected migration file at {sqlPath}");
-
-            var sqlContent = File.ReadAllText(sqlPath, Encoding.UTF8);
-
-            // 1. Verify lexical integrity (no unterminated dollar quotes, strings, or block comments)
-            SqlPayloadLexicalScanner.ScanAndValidate(sqlContent);
-
-            // 2. Verify Stage D trigger guards OLD references with IF TG_OP = 'UPDATE'
-            Assert.Contains("IF TG_OP = 'UPDATE' THEN", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("BEFORE INSERT OR UPDATE ON public.evidence_versions", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("EVIDENCE_SELF_SUPERSESSION_FORBIDDEN", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("EVIDENCE_SUPERSESSION_CYCLE_DETECTED", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("EVIDENCE_SUPERSESSION_CROSS_DOCUMENT_FORBIDDEN", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("EVIDENCE_SUPERSESSION_CROSS_AUDIT_FORBIDDEN", sqlContent, StringComparison.Ordinal);
-
-            // 3. Verify Stage E safe defaults in SQL (no false 'Passed' or 'Validated' defaults)
-            Assert.Contains("DEFAULT 'PendingValidation'", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("DEFAULT 'PendingScan'", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("DEFAULT 'NotEvaluated'", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("DEFAULT 'NotClassified'", sqlContent, StringComparison.Ordinal);
-            Assert.DoesNotContain("DEFAULT 'Passed'", sqlContent, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("DEFAULT 'Validated'", sqlContent, StringComparison.OrdinalIgnoreCase);
-
-            // 4. Verify Stage A & B CAP Event Store & Projection constraints in SQL
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.audit_finding_action_events", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.audit_finding_action_projections", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("uq_cap_event_finding_sequence", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CAP_FINDING_AUDIT_MISMATCH", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CAP_ILLEGAL_STATE_TRANSITION", sqlContent, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -885,23 +844,15 @@ namespace ZU.IsoSystem.Api.Tests
         [Fact]
         public void CapService_UniqueConstraintClassifier_AdversariallyDistinguishesConstraints()
         {
-            // 1. Positive Production: Genuine Npgsql.PostgresException with SQLSTATE 23505 and Idempotency Key index
-            var pgExIdem = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "idx_cap_events_idempotency");
-            var dbExPgIdem = new DbUpdateException("Db update failed", pgExIdem);
-            Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPgIdem));
-            Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(dbExPgIdem));
+            // 1. Positive Production: JsonStorageConstraintException with SQLSTATE 23505 and Idempotency Key index
+            var jsExIdem = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"", "idx_cap_events_idempotency");
+            Assert.True(CapService.IsPostgreSqlUniqueViolation(jsExIdem));
+            Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(jsExIdem));
 
-            // 2. Positive Production: Genuine Npgsql.PostgresException with SQLSTATE 23505 and Finding Sequence constraint
-            var pgExSeq = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "uq_cap_event_finding_sequence");
-            var dbExPgSeq = new DbUpdateException("Db update failed", pgExSeq);
-            Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPgSeq));
-            Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, CapService.ClassifyCapUniqueConstraintViolation(dbExPgSeq));
+            // 2. Positive Production: JsonStorageConstraintException with SQLSTATE 23505 and Finding Sequence constraint
+            var jsExSeq = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence\"", "uq_cap_event_finding_sequence");
+            Assert.True(CapService.IsPostgreSqlUniqueViolation(jsExSeq));
+            Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, CapService.ClassifyCapUniqueConstraintViolation(jsExSeq));
 
             // 3. Positive Test Adapter: Simulated exceptions with Data["SqlState"] = "23505" via TestSimulatedCapExceptionAdapter
             var exIdemSim = new DbUpdateException("DB error", new Exception());
@@ -923,13 +874,9 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(exSeqSim));
 
             // 5. Unrelated constraint name (e.g. uq_users_email)
-            var pgExOther = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_users_email\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "uq_users_email");
-            var dbExPgOther = new DbUpdateException("Db update failed", pgExOther);
-            Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPgOther));
-            Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExPgOther));
+            var jsExOther = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_users_email\"", "uq_users_email");
+            Assert.True(CapService.IsPostgreSqlUniqueViolation(jsExOther));
+            Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(jsExOther));
 
             // 6. Unrelated English error without constraint name must NOT match as unique violation
             var exBroadString = new DbUpdateException("duplicate key value violates unique constraint", new Exception("duplicate"));
@@ -1554,57 +1501,6 @@ namespace ZU.IsoSystem.Api.Tests
 
             Assert.Equal(submitKey, rebuildKey);
             Assert.NotEqual(0L, submitKey);
-        }
-
-        [Fact]
-        public void ConsolidatedMigrationSql_ContainsArgonDef02CapDatabaseSecurityHardening()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var sqlPath = Path.Combine(repoRoot, "database", "migrations", "V14_CONSOLIDATED_REMEDIATION_MIGRATION.sql");
-            Assert.True(File.Exists(sqlPath), $"Expected migration file at {sqlPath}");
-
-            var sqlContent = File.ReadAllText(sqlPath, Encoding.UTF8);
-
-            // 1. Must pass full lexical validation
-            SqlPayloadLexicalScanner.ScanAndValidate(sqlContent);
-
-            // 2. Verify SECURITY DEFINER and explicit search_path hardening
-            Assert.Contains("SECURITY DEFINER", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("SET search_path = pg_catalog, pg_temp", sqlContent, StringComparison.Ordinal);
-
-            // 3. Verify both event store and projection integrity triggers and functions exist
-            Assert.Contains("CREATE OR REPLACE FUNCTION public.fn_enforce_cap_event_store_integrity()", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CREATE TRIGGER trg_enforce_cap_event_store_integrity", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CREATE OR REPLACE FUNCTION public.fn_enforce_cap_projection_integrity()", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CREATE TRIGGER trg_enforce_cap_projection_integrity", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("BEFORE INSERT OR UPDATE OR DELETE ON public.audit_finding_action_projections", sqlContent, StringComparison.Ordinal);
-
-            // 4. Verify controlled SECURITY DEFINER entry points for CAP event submission and projection rebuild
-            Assert.Contains("CREATE OR REPLACE FUNCTION public.fn_submit_cap_event(", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CREATE OR REPLACE FUNCTION public.fn_rebuild_finding_action_projection(", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("PERFORM pg_catalog.pg_advisory_xact_lock(", sqlContent, StringComparison.Ordinal);
-
-            // 5. Verify explicit REVOKE and GRANT privilege hardening for PUBLIC and application roles
-            Assert.Contains("REVOKE ALL ON TABLE public.audit_finding_action_events FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE ALL ON TABLE public.audit_finding_action_projections FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE ALL ON FUNCTION public.fn_submit_cap_event(UUID, UUID, VARCHAR, UUID, VARCHAR, JSONB) FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE ALL ON FUNCTION public.fn_rebuild_finding_action_projection(UUID, UUID) FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.audit_finding_action_events FROM", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE DELETE, TRUNCATE ON TABLE public.audit_finding_action_projections FROM", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("ARRAY['zu_iso_user', 'zu_iso_test_user']", sqlContent, StringComparison.Ordinal);
-
-            // 6. Verify V1 pilot scope and ROLE_QUALITY_MANAGER enforcement in database trigger
-            Assert.Contains("CAP_ORGANIZATIONAL_SCOPE_VIOLATION", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CAP_UNAUTHORIZED_ACTOR", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CAP_DIRECT_BYPASS_REJECTED", sqlContent, StringComparison.Ordinal);
-
-            // 7. Verify ZU-ISO-ARGON-DEF-02-CORRECTION-01 additions
-            Assert.Contains("CREATE OR REPLACE FUNCTION public.fn_derive_int64_lock_key(", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CREATE OR REPLACE FUNCTION public.fn_validate_and_compute_cap_transition(", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("CAP_UNKNOWN_EVENT_TYPE", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE CREATE ON SCHEMA public FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE ALL ON FUNCTION public.fn_derive_int64_lock_key(INT, UUID) FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
-            Assert.Contains("REVOKE ALL ON FUNCTION public.fn_validate_and_compute_cap_transition(VARCHAR, UUID, VARCHAR, JSONB, BOOLEAN) FROM PUBLIC;", sqlContent, StringComparison.Ordinal);
         }
 
         // =====================================================================
@@ -2974,33 +2870,28 @@ namespace ZU.IsoSystem.Api.Tests
         [Fact]
         public void Def02Corr08_Classifier_IdentifiesUniqueViolationsAndPreservesUnrelatedSqlStates()
         {
-            // 1. Idempotency Key 23505 (Genuine PostgresException)
-            var pgExIdem = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "idx_cap_events_idempotency");
-            var exIdem = new DbUpdateException("23505 duplicate", pgExIdem);
+            // 1. Idempotency Key 23505 (JsonStorageConstraintException)
+            var exIdem = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "23505 duplicate", "idx_cap_events_idempotency");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(exIdem));
             Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(exIdem));
 
-            // 2. Finding Sequence 23505 (Genuine PostgresException)
-            var pgExSeq = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "uq_cap_event_finding_sequence");
-            var exSeq = new DbUpdateException("23505 duplicate", pgExSeq);
+            // 2. Finding Sequence 23505 (JsonStorageConstraintException)
+            var exSeq = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "23505 duplicate", "uq_cap_event_finding_sequence");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(exSeq));
             Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, CapService.ClassifyCapUniqueConstraintViolation(exSeq));
 
-            // 3. Unrecognized Unique Constraint 23505 (Genuine PostgresException)
-            var pgExUnrec = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "uq_some_custom_constraint");
-            var exUnrec = new DbUpdateException("23505 duplicate", pgExUnrec);
+            // 3. Unrecognized Unique Constraint 23505 (JsonStorageConstraintException)
+            var exUnrec = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "23505 duplicate", "uq_some_custom_constraint");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(exUnrec));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(exUnrec));
 
-            // 4. Foreign Key Violation (23503) (Genuine PostgresException)
-            var pgExFk = new Npgsql.PostgresException("fk violation", "ERROR", "ERROR", "23503", constraintName: "fk_some_table");
-            var exFk = new DbUpdateException("23503 foreign key violation", pgExFk);
+            // 4. Foreign Key Violation (23503) (JsonStorageConstraintException)
+            var exFk = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23503", "CAP_CONSTRAINT_VIOLATION", "23503 foreign key violation", "fk_some_table");
             Assert.False(CapService.IsPostgreSqlUniqueViolation(exFk));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(exFk));
 
-            // 5. Serialization Failure (40001) (Genuine PostgresException)
-            var pgExSerial = new Npgsql.PostgresException("serialization failure", "ERROR", "ERROR", "40001");
-            var exSerial = new DbUpdateException("40001 serialization failure", pgExSerial);
+            // 5. Serialization Failure (40001) (JsonStorageConstraintException)
+            var exSerial = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("40001", "CAP_CONSTRAINT_VIOLATION", "40001 serialization failure", string.Empty);
             Assert.False(CapService.IsPostgreSqlUniqueViolation(exSerial));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(exSerial));
 
@@ -3155,48 +3046,24 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.False(CapService.IsPostgreSqlUniqueViolation(exFkWithConstraint));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(exFkWithConstraint));
 
-            // 4. Positive: Genuine Npgsql.PostgresException with SQLSTATE 23505 and idempotency constraint
-            var pgExIdem = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"",
-                "ERROR",
-                "ERROR",
-                "23505",
-                constraintName: "idx_cap_events_idempotency");
-            var dbExPgIdem = new DbUpdateException("Db update failed", pgExIdem);
+            // 4. Positive: JsonStorageConstraintException with SQLSTATE 23505 and idempotency constraint
+            var dbExPgIdem = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"", "idx_cap_events_idempotency");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPgIdem));
             Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(dbExPgIdem));
 
-            // 5. Positive: Genuine Npgsql.PostgresException with SQLSTATE 23505 and sequence constraint
-            var pgExSeq = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence\"",
-                "ERROR",
-                "ERROR",
-                "23505",
-                constraintName: "uq_cap_event_finding_sequence");
-            var dbExPgSeq = new DbUpdateException("Db update failed", pgExSeq);
+            // 5. Positive: JsonStorageConstraintException with SQLSTATE 23505 and sequence constraint
+            var dbExPgSeq = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence\"", "uq_cap_event_finding_sequence");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPgSeq));
             Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, CapService.ClassifyCapUniqueConstraintViolation(dbExPgSeq));
 
-            // 6. Positive: Genuine Npgsql.PostgresException with SQLSTATE 23505 and unrecognized constraint
+            // 6. Positive: JsonStorageConstraintException with SQLSTATE 23505 and unrecognized constraint
             //    Must be identified as 23505, but classification returns None (preserving generic ambient-abort behavior)
-            var pgExUnrec = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_custom_constraint\"",
-                "ERROR",
-                "ERROR",
-                "23505",
-                constraintName: "uq_custom_constraint");
-            var dbExPgUnrec = new DbUpdateException("Db update failed", pgExUnrec);
+            var dbExPgUnrec = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_custom_constraint\"", "uq_custom_constraint");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPgUnrec));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExPgUnrec));
 
-            // 7. Negative: Genuine Npgsql.PostgresException with non-23505 SQLSTATE (e.g. 23503 foreign key)
-            var pgExFk = new Npgsql.PostgresException(
-                "insert or update on table violates foreign key constraint",
-                "ERROR",
-                "ERROR",
-                "23503",
-                constraintName: "idx_cap_events_idempotency");
-            var dbExPgFk = new DbUpdateException("Db update failed", pgExFk);
+            // 7. Negative: JsonStorageConstraintException with non-23505 SQLSTATE (e.g. 23503 foreign key)
+            var dbExPgFk = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23503", "CAP_CONSTRAINT_VIOLATION", "insert or update on table violates foreign key constraint", "idx_cap_events_idempotency");
             Assert.False(CapService.IsPostgreSqlUniqueViolation(dbExPgFk));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExPgFk));
         }
@@ -3210,9 +3077,7 @@ namespace ZU.IsoSystem.Api.Tests
             var actorId = Guid.NewGuid();
             var idempotencyKey = "rollback-fail-idem-01";
 
-            var originalDbEx = new DbUpdateException(
-                "duplicate key",
-                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "idx_cap_events_idempotency"));
+            var originalDbEx = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key", "idx_cap_events_idempotency");
             var simulatedRollbackEx = new InvalidOperationException("Connection broken during rollback");
 
             var service = new SimulatedConflictCapService(
@@ -3262,9 +3127,7 @@ namespace ZU.IsoSystem.Api.Tests
             var actorId = Guid.NewGuid();
             var idempotencyKey = "caller-tx-never-rolledback-02";
 
-            var originalDbEx = new DbUpdateException(
-                "duplicate key",
-                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "idx_cap_events_idempotency"));
+            var originalDbEx = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key", "idx_cap_events_idempotency");
 
             var service = new SimulatedConflictCapService(
                 context,
@@ -3306,9 +3169,7 @@ namespace ZU.IsoSystem.Api.Tests
             var actorId = Guid.NewGuid();
             var idempotencyKey = "seq-rollback-fail-03";
 
-            var originalDbEx = new DbUpdateException(
-                "duplicate key",
-                new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "uq_cap_event_finding_sequence"));
+            var originalDbEx = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key", "uq_cap_event_finding_sequence");
             var simulatedRollbackEx = new InvalidOperationException("Socket closed during rollback");
 
             var service = new SimulatedConflictCapService(
@@ -3676,12 +3537,8 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.True(TestSimulatedCapExceptionAdapter.IsSimulatedPostgreSqlUniqueViolation(dbExSimData));
             Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, TestSimulatedCapExceptionAdapter.ClassifySimulatedUniqueViolation(dbExSimData));
 
-            // Positive 2: Genuine Npgsql.PostgresException with 23505
-            var genuinePgEx = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "idx_cap_events_idempotency");
-            var dbExGenuine = new DbUpdateException("DB error", genuinePgEx);
+            // Positive 2: JsonStorageConstraintException with 23505
+            var dbExGenuine = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"", "idx_cap_events_idempotency");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExGenuine));
             Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(dbExGenuine));
         }
@@ -3849,7 +3706,7 @@ namespace ZU.IsoSystem.Api.Tests
         public async Task Def02Corr17_CleanupInvocationEntities_EventDetachmentFailure_IsNotSwallowed()
         {
             var options = new DbContextOptionsBuilder<IsoDbContext>()
-                .UseNpgsql("Host=localhost;Database=model_inspection_only;Username=none;Password=none")
+                .UseInMemoryDatabase("model_inspection_only")
                 .Options;
 
             using var context = new ThrowingOnEventEntryContext(options)
@@ -3895,23 +3752,15 @@ namespace ZU.IsoSystem.Api.Tests
         [Fact]
         public void Def02Corr18_ExactConstraintMapping_Postgres23505WithPartialSequenceSubstring_MapsToNone()
         {
-            // Genuine PostgreSQL 23505 with a name containing "sequence" but not exactly the known constraint
-            var pgExPartialSeq = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_custom_sequence_idx\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "uq_custom_sequence_idx");
-            var dbExPartialSeq = new DbUpdateException("Db update failed", pgExPartialSeq);
+            // 23505 with a name containing "sequence" but not exactly the known constraint
+            var dbExPartialSeq = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_custom_sequence_idx\"", "uq_custom_sequence_idx");
 
-            // Must be recognized as genuine 23505, but classified as None
+            // Must be recognized as 23505, but classified as None
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPartialSeq));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExPartialSeq));
 
             // Another variant: prefix or suffix containing "sequence"
-            var pgExSeqSuffix = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence_backup\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "uq_cap_event_finding_sequence_backup");
-            var dbExSeqSuffix = new DbUpdateException("Db update failed", pgExSeqSuffix);
+            var dbExSeqSuffix = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence_backup\"", "uq_cap_event_finding_sequence_backup");
 
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExSeqSuffix));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExSeqSuffix));
@@ -3920,22 +3769,14 @@ namespace ZU.IsoSystem.Api.Tests
         [Fact]
         public void Def02Corr18_ExactConstraintMapping_Postgres23505WithPartialIdempotencySubstring_MapsToNone()
         {
-            // Genuine PostgreSQL 23505 with a name containing "idempotency" but not exactly the known constraint
-            var pgExPartialIdem = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"idx_custom_idempotency_key\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "idx_custom_idempotency_key");
-            var dbExPartialIdem = new DbUpdateException("Db update failed", pgExPartialIdem);
+            // 23505 with a name containing "idempotency" but not exactly the known constraint
+            var dbExPartialIdem = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"idx_custom_idempotency_key\"", "idx_custom_idempotency_key");
 
-            // Must be recognized as genuine 23505, but classified as None
+            // Must be recognized as 23505, but classified as None
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExPartialIdem));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExPartialIdem));
 
-            var pgExIdemPrefix = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"backup_idx_cap_events_idempotency\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "backup_idx_cap_events_idempotency");
-            var dbExIdemPrefix = new DbUpdateException("Db update failed", pgExIdemPrefix);
+            var dbExIdemPrefix = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"backup_idx_cap_events_idempotency\"", "backup_idx_cap_events_idempotency");
 
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExIdemPrefix));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExIdemPrefix));
@@ -3945,37 +3786,21 @@ namespace ZU.IsoSystem.Api.Tests
         public void Def02Corr18_ExactConstraintMapping_ExactKnownConstraintNames_RetainExistingClassifications()
         {
             // 1. Exact "idx_cap_events_idempotency" -> IdempotencyKeyConflict
-            var pgExIdem = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "idx_cap_events_idempotency");
-            var dbExIdem = new DbUpdateException("Db update failed", pgExIdem);
+            var dbExIdem = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"idx_cap_events_idempotency\"", "idx_cap_events_idempotency");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExIdem));
             Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(dbExIdem));
 
             // Strict case sensitivity check on exact name: Uppercase variant maps to None
-            var pgExIdemUpper = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"IDX_CAP_EVENTS_IDEMPOTENCY\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "IDX_CAP_EVENTS_IDEMPOTENCY");
-            var dbExIdemUpper = new DbUpdateException("Db update failed", pgExIdemUpper);
+            var dbExIdemUpper = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"IDX_CAP_EVENTS_IDEMPOTENCY\"", "IDX_CAP_EVENTS_IDEMPOTENCY");
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExIdemUpper));
 
             // 2. Exact "uq_cap_event_finding_sequence" -> FindingSequenceCollision
-            var pgExSeq = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "uq_cap_event_finding_sequence");
-            var dbExSeq = new DbUpdateException("Db update failed", pgExSeq);
+            var dbExSeq = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_cap_event_finding_sequence\"", "uq_cap_event_finding_sequence");
             Assert.True(CapService.IsPostgreSqlUniqueViolation(dbExSeq));
             Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, CapService.ClassifyCapUniqueConstraintViolation(dbExSeq));
 
             // Strict case sensitivity check on exact name: Uppercase variant maps to None
-            var pgExSeqUpper = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"UQ_CAP_EVENT_FINDING_SEQUENCE\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "UQ_CAP_EVENT_FINDING_SEQUENCE");
-            var dbExSeqUpper = new DbUpdateException("Db update failed", pgExSeqUpper);
+            var dbExSeqUpper = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"UQ_CAP_EVENT_FINDING_SEQUENCE\"", "UQ_CAP_EVENT_FINDING_SEQUENCE");
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExSeqUpper));
         }
 
@@ -3988,12 +3813,8 @@ namespace ZU.IsoSystem.Api.Tests
             var actorId = Guid.NewGuid();
             var idempotencyKey = "unknown-23505-ambient-01";
 
-            // Genuine 23505 with a partial substring name (classified as None)
-            var pgExUnknown = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"uq_custom_sequence_partial\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "uq_custom_sequence_partial");
-            var dbExUnknown = new DbUpdateException("Db update failed", pgExUnknown);
+            // 23505 with a partial substring name (classified as None)
+            var dbExUnknown = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"uq_custom_sequence_partial\"", "uq_custom_sequence_partial");
 
             var service = new SimulatedConflictCapService(
                 context,
@@ -4035,7 +3856,7 @@ namespace ZU.IsoSystem.Api.Tests
         public async Task Corr19_Cleanup_WhenEventDetachmentFails_ProjectionAndFindingRestorationAreStillAttempted()
         {
             var options = new DbContextOptionsBuilder<IsoDbContext>()
-                .UseNpgsql("Host=localhost;Database=model_inspection_only;Username=none;Password=none")
+                .UseInMemoryDatabase("model_inspection_only")
                 .Options;
 
             using var context = new ThrowingOnEventEntryContext(options)
@@ -4213,7 +4034,7 @@ namespace ZU.IsoSystem.Api.Tests
         public async Task Corr19_Cleanup_WhenMultipleCleanupOperationsFail_AllFailuresAndOriginalPersistenceAreObservable()
         {
             var options = new DbContextOptionsBuilder<IsoDbContext>()
-                .UseNpgsql("Host=localhost;Database=model_inspection_only;Username=none;Password=none")
+                .UseInMemoryDatabase("model_inspection_only")
                 .Options;
 
             using var context = new ThrowingOnEventEntryContext(options)
@@ -4344,12 +4165,10 @@ namespace ZU.IsoSystem.Api.Tests
         public void Corr20_StrictCaseSensitive_MixedCaseAndUppercaseVariants_MapToNone()
         {
             // Positive: Exact lowercase known names
-            var pgExIdemLower = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "idx_cap_events_idempotency");
-            var dbExIdemLower = new DbUpdateException("Db error", pgExIdemLower);
+            var dbExIdemLower = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate", "idx_cap_events_idempotency");
             Assert.Equal(CapService.CapUniqueViolationType.IdempotencyKeyConflict, CapService.ClassifyCapUniqueConstraintViolation(dbExIdemLower));
 
-            var pgExSeqLower = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "uq_cap_event_finding_sequence");
-            var dbExSeqLower = new DbUpdateException("Db error", pgExSeqLower);
+            var dbExSeqLower = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate", "uq_cap_event_finding_sequence");
             Assert.Equal(CapService.CapUniqueViolationType.FindingSequenceCollision, CapService.ClassifyCapUniqueConstraintViolation(dbExSeqLower));
 
             // Negative: Mixed-case variants must map to None
@@ -4365,8 +4184,7 @@ namespace ZU.IsoSystem.Api.Tests
 
             foreach (var variant in mixedVariants)
             {
-                var pgEx = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: variant);
-                var dbEx = new DbUpdateException("Db error", pgEx);
+                var dbEx = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate", variant);
                 Assert.True(CapService.IsPostgreSqlUniqueViolation(dbEx));
                 Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbEx));
 
@@ -4379,12 +4197,10 @@ namespace ZU.IsoSystem.Api.Tests
             }
 
             // Negative: Uppercase variants must map to None
-            var pgExIdemUpper = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "IDX_CAP_EVENTS_IDEMPOTENCY");
-            var dbExIdemUpper = new DbUpdateException("Db error", pgExIdemUpper);
+            var dbExIdemUpper = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate", "IDX_CAP_EVENTS_IDEMPOTENCY");
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExIdemUpper));
 
-            var pgExSeqUpper = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: "UQ_CAP_EVENT_FINDING_SEQUENCE");
-            var dbExSeqUpper = new DbUpdateException("Db error", pgExSeqUpper);
+            var dbExSeqUpper = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate", "UQ_CAP_EVENT_FINDING_SEQUENCE");
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExSeqUpper));
         }
 
@@ -4403,8 +4219,7 @@ namespace ZU.IsoSystem.Api.Tests
 
             foreach (var variant in prefixSuffixVariants)
             {
-                var pgEx = new Npgsql.PostgresException("duplicate", "ERROR", "ERROR", "23505", constraintName: variant);
-                var dbEx = new DbUpdateException("Db error", pgEx);
+                var dbEx = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate", variant);
                 Assert.True(CapService.IsPostgreSqlUniqueViolation(dbEx));
                 Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbEx));
             }
@@ -4414,18 +4229,15 @@ namespace ZU.IsoSystem.Api.Tests
         public void Corr20_StrictCaseSensitive_Non23505Errors_RemainUnclassified()
         {
             // Exact known constraint name with non-23505 SQLSTATE
-            var pgExFk = new Npgsql.PostgresException("fk error", "ERROR", "ERROR", "23503", constraintName: "idx_cap_events_idempotency");
-            var dbExFk = new DbUpdateException("Db error", pgExFk);
+            var dbExFk = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23503", "CAP_CONSTRAINT_VIOLATION", "fk error", "idx_cap_events_idempotency");
             Assert.False(CapService.IsPostgreSqlUniqueViolation(dbExFk));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExFk));
 
-            var pgExSerial = new Npgsql.PostgresException("serial error", "ERROR", "ERROR", "40001", constraintName: "uq_cap_event_finding_sequence");
-            var dbExSerial = new DbUpdateException("Db error", pgExSerial);
+            var dbExSerial = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("40001", "CAP_CONSTRAINT_VIOLATION", "serial error", "uq_cap_event_finding_sequence");
             Assert.False(CapService.IsPostgreSqlUniqueViolation(dbExSerial));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExSerial));
 
-            var pgExNotNull = new Npgsql.PostgresException("not null", "ERROR", "ERROR", "23502", constraintName: "idx_cap_events_idempotency");
-            var dbExNotNull = new DbUpdateException("Db error", pgExNotNull);
+            var dbExNotNull = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23502", "CAP_CONSTRAINT_VIOLATION", "not null", "idx_cap_events_idempotency");
             Assert.False(CapService.IsPostgreSqlUniqueViolation(dbExNotNull));
             Assert.Equal(CapService.CapUniqueViolationType.None, CapService.ClassifyCapUniqueConstraintViolation(dbExNotNull));
         }
@@ -4439,12 +4251,8 @@ namespace ZU.IsoSystem.Api.Tests
             var actorId = Guid.NewGuid();
             var idempotencyKey = "mixedcase-abort-01";
 
-            // Genuine 23505 with a mixed-case variant (classified as None under case-sensitive rules)
-            var pgExMixed = new Npgsql.PostgresException(
-                "duplicate key value violates unique constraint \"Idx_Cap_Events_Idempotency\"",
-                "ERROR", "ERROR", "23505",
-                constraintName: "Idx_Cap_Events_Idempotency");
-            var dbExMixed = new DbUpdateException("Db update failed", pgExMixed);
+            // 23505 with a mixed-case variant (classified as None under case-sensitive rules)
+            var dbExMixed = new ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException("23505", "CAP_CONSTRAINT_VIOLATION", "duplicate key value violates unique constraint \"Idx_Cap_Events_Idempotency\"", "Idx_Cap_Events_Idempotency");
 
             var service = new SimulatedConflictCapService(
                 context,

@@ -8,7 +8,6 @@ using Microsoft.Extensions.Options;
 using Xunit;
 using ZU.IsoSystem.Api.Common;
 using ZU.IsoSystem.Api.Data;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -240,37 +239,6 @@ namespace ZU.IsoSystem.Api.Tests
                 Notes = "Updated diagnostic note"
             }, qmId);
             Assert.Equal("DiagnosticPreAuditOnly", updatedDiag.AuthorizationStatus);
-        }
-
-        [Fact]
-        public void Dev08_MigrationAndRollbackScripts_ArePresent_Transactional_AndLexicallySafe()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var migrationPath = Path.Combine(repoRoot, "database", "migrations", "DEV08_OPERATIONAL_READINESS_AND_GATE_MIGRATION.sql");
-            var rollbackPath = Path.Combine(repoRoot, "database", "migrations", "DEV08_OPERATIONAL_READINESS_AND_GATE_ROLLBACK.sql");
-
-            Assert.True(File.Exists(migrationPath), $"Missing migration script at {migrationPath}");
-            Assert.True(File.Exists(rollbackPath), $"Missing rollback script at {rollbackPath}");
-
-            var migrationSql = File.ReadAllText(migrationPath);
-            var rollbackSql = File.ReadAllText(rollbackPath);
-
-            SqlPayloadLexicalScanner.ScanAndValidate(migrationSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(rollbackSql);
-
-            Assert.Contains("BEGIN;", migrationSql);
-            Assert.Contains("COMMIT;", migrationSql);
-            Assert.Contains("(iso_requirement_id IS NOT NULL) <> (checklist_question_id IS NOT NULL)", migrationSql);
-            Assert.Contains("chk_audit_auth_gate_no_historical_cycle", migrationSql);
-            Assert.Contains("chk_audit_auth_gate_ref_required", migrationSql);
-            Assert.Contains("trg_audit_auth_gate_no_diagnostic_promotion", migrationSql);
-            Assert.Contains("trg_official_report_require_authorized_gate", migrationSql);
-            Assert.Contains("trg_audit_closure_require_authorized_gate", migrationSql);
-            Assert.Contains("SET search_path = pg_catalog, pg_temp", migrationSql);
-
-            Assert.Contains("BEGIN;", rollbackSql);
-            Assert.Contains("COMMIT;", rollbackSql);
-            Assert.Contains("DROP TRIGGER IF EXISTS trg_audit_closure_require_authorized_gate", rollbackSql);
         }
     }
 }

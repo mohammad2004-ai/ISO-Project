@@ -12,7 +12,7 @@ namespace ZU.IsoSystem.Api.Data
         {
         }
 
-        public virtual bool IsRealRelationalDatabase => Database.IsRelational();
+        public virtual bool IsRealRelationalDatabase => false;
         public virtual bool IsJsonStorage => false;
         public virtual bool SupportsTransactions => IsRealRelationalDatabase;
         public virtual bool SupportsEntityTracking => true;

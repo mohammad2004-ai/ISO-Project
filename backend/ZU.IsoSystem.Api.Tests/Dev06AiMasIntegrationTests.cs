@@ -139,7 +139,7 @@ namespace ZU.IsoSystem.Api.Tests
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
             while (dir != null)
             {
-                var candidate = Path.Combine(dir.FullName, "database", "migrations", "DEV06_V1_AI_ADVISORY_TRACEABILITY_MIGRATION.sql");
+                var candidate = Path.Combine(dir.FullName, "ai-service", "src", "api", "server.py");
                 if (File.Exists(candidate))
                 {
                     return dir.FullName;
@@ -1580,51 +1580,6 @@ namespace ZU.IsoSystem.Api.Tests
             baseFactory.Store.Audits.Single(a => a.Id == audit.Id).CurrentStatus = "Closed";
             var closedResp = await client.PostAsJsonAsync($"/api/v1/audits/{audit.Id}/ai-analyze", new TriggerAiAnalysisRequest());
             Assert.Equal(HttpStatusCode.Conflict, closedResp.StatusCode);
-        }
-
-        [Fact]
-        public void StaticSqlVerification_Dev06MigrationsPreserveInvariants_And_V14_1_PostflightRemainsUntouched()
-        {
-            var repoRoot = LocateIsoRepoRoot();
-            var migrationsDir = Path.Combine(repoRoot, "database", "migrations");
-
-            var dev06Up = Path.Combine(migrationsDir, "DEV06_V1_AI_ADVISORY_TRACEABILITY_MIGRATION.sql");
-            var dev06Down = Path.Combine(migrationsDir, "DEV06_V1_AI_ADVISORY_TRACEABILITY_ROLLBACK.sql");
-            var v14Postflight = Path.Combine(migrationsDir, "V14_1_EXECUTABLE_POSTFLIGHT_ASSERTIONS.sql");
-
-            Assert.True(File.Exists(dev06Up));
-            Assert.True(File.Exists(dev06Down));
-            Assert.True(File.Exists(v14Postflight));
-
-            var upSql = File.ReadAllText(dev06Up, Encoding.UTF8);
-            var downSql = File.ReadAllText(dev06Down, Encoding.UTF8);
-            var postflightSql = File.ReadAllText(v14Postflight, Encoding.UTF8);
-
-            // DEV-06 ordering warning & tables
-            Assert.Contains("V14_1_EXECUTABLE_POSTFLIGHT_ASSERTIONS.sql", upSql);
-            Assert.Contains("DEV04_V1_SCOPE_POLICY_AND_REPORT_MIGRATION.sql", upSql);
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.ai_analysis_runs", upSql);
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.ai_analysis_run_evidence_versions", upSql);
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.ai_finding_drafts", upSql);
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.ai_agent_traces", upSql);
-            Assert.Contains("CREATE TABLE IF NOT EXISTS public.ai_draft_review_decisions", upSql);
-
-            // Safety constraints & trigger immutability
-            Assert.Contains("ON DELETE RESTRICT", upSql);
-            Assert.Contains("CHECK (advisory_only = TRUE)", upSql);
-            Assert.Contains("SET search_path = pg_catalog, pg_temp", upSql);
-            Assert.Contains("fn_ai_block_destructive_delete", upSql);
-            Assert.Contains("fn_ai_append_only_guard", upSql);
-            Assert.Contains("fn_ai_finding_draft_preserve_ai_origin", upSql);
-
-            // Rollback safety guard
-            Assert.Contains("ROLLBACK_ABORTED_NON_EMPTY_TABLES", downSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.ai_draft_review_decisions", downSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.ai_analysis_runs", downSql);
-
-            // Existing V14.1 postflight file retains anchored scanner SHA-256 regex & POST-ASSERT-02
-            Assert.Contains("POST-ASSERT-02", postflightSql);
-            Assert.Contains("^[0-9a-f]{64}$", postflightSql);
         }
 
         [Fact]
