@@ -193,6 +193,23 @@ namespace ZU.IsoSystem.Api.Services.Security
                 }
             }
 
+            if (!db.QualityOfficerAppointments.Any(a => a.OrganizationalUnitId == FacultyItUnitId && a.AppointmentStatus == "Active"))
+            {
+                db.QualityOfficerAppointments.Add(new QualityOfficerAppointment
+                {
+                    Id = Guid.Parse("cccccccc-1111-4000-8000-000000000001"),
+                    OrganizationalUnitId = FacultyItUnitId,
+                    PreviousOfficerUserId = null,
+                    NewOfficerUserId = QoItUserId,
+                    AppointedByUserId = QmUserId,
+                    AppointmentStatus = "Active",
+                    EffectiveFromUtc = now,
+                    Reason = "تكليف ضابط جودة كلية تكنولوجيا المعلومات في بيئة الاختبار",
+                    CreatedAtUtc = now
+                });
+                changed = true;
+            }
+
             if (db.IsoStandards.Find(Iso9001StandardId) == null)
             {
                 db.IsoStandards.Add(new IsoStandard
