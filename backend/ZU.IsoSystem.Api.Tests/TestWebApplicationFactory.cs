@@ -54,9 +54,15 @@ namespace ZU.IsoSystem.Api.Tests
                 }
                 else
                 {
-                    instanceRoot = Path.Combine(
+                    instanceRoot = Path.GetFullPath(Path.Combine(
                         Path.GetTempPath(),
-                        $"zu-iso-test-json-{Guid.NewGuid():N}");
+                        $"zu-iso-test-json-{Guid.NewGuid():N}"));
+                    var defaultAppRoot = JsonStorageOptions.GetDefaultApplicationStorageRootPath();
+                    if (string.Equals(instanceRoot, defaultAppRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException(
+                            $"TEST_STORAGE_ISOLATION_VIOLATION: Test storage root '{instanceRoot}' must never match default application storage root '{defaultAppRoot}'.");
+                    }
                     _allocatedStorageRoots.Add(instanceRoot);
                     if (string.IsNullOrEmpty(StorageRootPath))
                     {
@@ -130,19 +136,30 @@ namespace ZU.IsoSystem.Api.Tests
             using (var scope = host.Services.CreateScope())
             {
                 var sp = scope.ServiceProvider;
+                var jsonOpts = sp.GetRequiredService<IOptions<JsonStorageOptions>>().Value;
+                var effectiveRoot = Path.GetFullPath(jsonOpts.StorageRootPath);
+                var defaultAppRoot = JsonStorageOptions.GetDefaultApplicationStorageRootPath();
+                if (string.IsNullOrWhiteSpace(effectiveRoot) ||
+                    string.Equals(effectiveRoot, defaultAppRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"TEST_STORAGE_ISOLATION_VIOLATION: Effective test storage root '{effectiveRoot}' cannot target default application root '{defaultAppRoot}'.");
+                }
+
                 var store = sp.GetRequiredService<IJsonStore>();
                 store.EnsureInitializedAsync().GetAwaiter().GetResult();
 
-                var dumpPath = ResolveBaselineDumpPath();
-                if (store.CommittedState.Users.Count == 0 && dumpPath != null)
+                var db = sp.GetRequiredService<IsoDbContext>();
+                var hostEnv = sp.GetRequiredService<IHostEnvironment>();
+                if (store.CommittedState.Users.Count == 0)
                 {
-                    var migrator = sp.GetRequiredService<IJsonMigrationService>();
-                    migrator.MigrateFromDumpFileAsync(dumpPath, preserveExistingDataIfNonEmpty: false)
+                    NativeJsonBaselineTestFixture.EnsureSeeded(db);
+                    ZU.IsoSystem.Api.Services.Security.SyntheticV2TestUsers
+                        .SeedIntoIsolatedEnvironmentAsync(db, hostEnv, NativeJsonBaselineTestFixture.DefaultTestPasswordHash)
                         .GetAwaiter()
                         .GetResult();
                 }
 
-                var db = sp.GetRequiredService<IsoDbContext>();
                 EnsureTestFixturesAndBaselineAudits(db);
 
                 lock (_rootsLock)
@@ -157,22 +174,6 @@ namespace ZU.IsoSystem.Api.Tests
             }
 
             return host;
-        }
-
-        private static string? ResolveBaselineDumpPath()
-        {
-            var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir != null)
-            {
-                var candidate = Path.Combine(dir.FullName, "database", "backups", "zu_iso_db.dump");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-                dir = dir.Parent;
-            }
-
-            return null;
         }
 
         private static void EnsureTestFixturesAndBaselineAudits(IsoDbContext db)

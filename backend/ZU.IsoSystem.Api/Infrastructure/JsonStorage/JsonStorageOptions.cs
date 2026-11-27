@@ -93,6 +93,11 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
                     $"zu-iso-json-test-{Guid.NewGuid():N}");
             }
 
+            return GetDefaultApplicationStorageRootPath();
+        }
+
+        public static string GetDefaultApplicationStorageRootPath()
+        {
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrWhiteSpace(localAppData))
             {

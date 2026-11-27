@@ -415,11 +415,14 @@ namespace ZU.IsoSystem.Api.Tests
         public async Task LatencyBenchmarks_ReadQueryWriteAndConcurrency_MeetSubSecondTargets()
         {
             var root = CreateTempRoot();
-            var dumpPath = ResolveDumpPath();
 
             await using var sp = BuildIsolatedStorageProvider(root);
-            var migrator = sp.GetRequiredService<IJsonMigrationService>();
-            await migrator.MigrateFromDumpFileAsync(dumpPath, preserveExistingDataIfNonEmpty: false);
+            await sp.GetRequiredService<IJsonStore>().EnsureInitializedAsync();
+            using (var seedScope = sp.CreateScope())
+            {
+                var seedDb = seedScope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                NativeJsonBaselineTestFixture.EnsureSeeded(seedDb);
+            }
 
             var hcUnitId = Guid.Parse("66666666-6666-6666-6666-666666666666");
 

@@ -429,6 +429,14 @@ using (var startupScope = app.Services.CreateScope())
                     await migrationService.MigrateFromDumpFileAsync(dumpPath, preserveExistingDataIfNonEmpty: true);
                 }
             }
+
+            if (jsonStore.CommittedState.Users.Count == 0 &&
+                app.Environment.IsDevelopment() &&
+                string.Equals(Environment.GetEnvironmentVariable("ZU_ALLOW_DEV_USER_SEED"), "true", StringComparison.OrdinalIgnoreCase))
+            {
+                var devSeedDb = startupScope.ServiceProvider.GetRequiredService<IsoDbContext>();
+                ZU.IsoSystem.Api.Services.Security.DevelopmentBaselineFixtureSeeder.SeedIntoIsolatedEnvironment(devSeedDb, app.Environment);
+            }
         }
 
         if (jsonOptions.AutoSeedInstitutionalCatalog)
