@@ -60,27 +60,11 @@ namespace ZU.IsoSystem.Api.Tests
             services.AddSingleton<IJsonStore, FileSystemJsonStore>();
             services.AddSingleton<IJsonTransactionManager, JsonTransactionManager>();
             services.AddSingleton<IJsonBackupService, JsonBackupService>();
-            services.AddSingleton<IJsonMigrationService, PostgreSqlToJsonMigrationService>();
 
             services.AddScoped<JsonIsoDbContext>();
             services.AddScoped<IsoDbContext>(sp => sp.GetRequiredService<JsonIsoDbContext>());
 
             return services.BuildServiceProvider();
-        }
-
-        private static string ResolveDumpPath()
-        {
-            var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir != null)
-            {
-                var candidate = Path.Combine(dir.FullName, "database", "backups", "zu_iso_db.dump");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-                dir = dir.Parent;
-            }
-            throw new FileNotFoundException("Could not locate database/backups/zu_iso_db.dump.");
         }
 
         public void Dispose()
@@ -374,41 +358,6 @@ namespace ZU.IsoSystem.Api.Tests
             var ex = Assert.Throws<JsonConcurrencyException>(() =>
                 concurrency.ValidateOptimisticVersion(expectedVersion: 1, actualVersion: 2, entityName: "Audit", entityId: Guid.NewGuid()));
             Assert.Equal("JSON_CONCURRENCY_CONFLICT", ex.ErrorCode);
-        }
-
-        [Fact]
-        public async Task PostgreSqlDumpMigration_RoundTripFromZuIsoDump_ValidatesCountsPrimaryKeysAndIntegrity()
-        {
-            var root = CreateTempRoot();
-            var dumpPath = ResolveDumpPath();
-
-            await using var sp = BuildIsolatedStorageProvider(root);
-            var migrator = sp.GetRequiredService<IJsonMigrationService>();
-            var store = sp.GetRequiredService<IJsonStore>();
-
-            var report = await migrator.MigrateFromDumpFileAsync(dumpPath, preserveExistingDataIfNonEmpty: false);
-
-            Assert.True(report.Success, string.Join("; ", report.IntegrityErrors));
-            Assert.Empty(report.IntegrityErrors);
-            Assert.Equal(52, report.TotalTargetCollectionsCount);
-            Assert.True(report.TotalSourceRows > 0);
-            Assert.True(report.TotalTargetRowsMigrated >= report.TotalSourceRows);
-            Assert.True(File.Exists(Path.Combine(root, "migration_verification_report.json")));
-
-            foreach (var table in report.Tables.Where(t => t.PresentInSource))
-            {
-                Assert.True(table.TargetRowCount >= table.SourceRowCount,
-                    $"Table '{table.TableName}' target count {table.TargetRowCount} < source count {table.SourceRowCount}.");
-                Assert.True(table.PrimaryKeySetMatched,
-                    $"Primary key set mismatch for table '{table.TableName}'.");
-            }
-
-            var postCheck = await migrator.ValidateCurrentStorageAsync();
-            Assert.True(postCheck.Success, string.Join("; ", postCheck.IntegrityErrors));
-
-            _output.WriteLine(
-                $"Dump Migration Validated: sourceTables={report.SourceTablesPresentCount}, totalSourceRows={report.TotalSourceRows}, " +
-                $"migratedRows={report.TotalTargetRowsMigrated}, seededCatalogRows={report.TotalSeededCatalogRows}");
         }
 
         [Fact]

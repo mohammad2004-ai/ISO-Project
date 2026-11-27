@@ -18,7 +18,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
 using ZU.IsoSystem.Api.Common;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -223,47 +222,6 @@ namespace ZU.IsoSystem.Api.Tests
             });
 
             db.Store.FixupNavigations();
-        }
-
-        [Fact]
-        public void P2B_MigrationAndRollbackSql_ArePresent_Transactional_AndLexicallySafe()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var migrationPath = Path.Combine(repoRoot, "database", "migrations", "P2B_HEALTH_CENTER_SUBMISSION_MIGRATION.sql");
-            var rollbackPath = Path.Combine(repoRoot, "database", "migrations", "P2B_HEALTH_CENTER_SUBMISSION_ROLLBACK.sql");
-            var prodVerifyPath = Path.Combine(repoRoot, "database", "production", "03_PRODUCTION_POST_MIGRATION_GRANTS_AND_VERIFY.sql");
-
-            Assert.True(File.Exists(migrationPath), $"Missing P2B migration: {migrationPath}");
-            Assert.True(File.Exists(rollbackPath), $"Missing P2B rollback: {rollbackPath}");
-            Assert.True(File.Exists(prodVerifyPath), $"Missing production post-migration verify: {prodVerifyPath}");
-
-            var migrationSql = File.ReadAllText(migrationPath, Encoding.UTF8);
-            var rollbackSql = File.ReadAllText(rollbackPath, Encoding.UTF8);
-            var prodVerifySql = File.ReadAllText(prodVerifyPath, Encoding.UTF8);
-
-            SqlPayloadLexicalScanner.ScanAndValidate(migrationSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(rollbackSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(prodVerifySql);
-
-            Assert.Contains("BEGIN;", migrationSql);
-            Assert.Contains("COMMIT;", migrationSql);
-            Assert.Contains("unit_submission_requests", migrationSql);
-            Assert.Contains("unit_submission_revisions", migrationSql);
-            Assert.Contains("unit_submission_attachments", migrationSql);
-            Assert.Contains("unit_submission_attachment_scan_events", migrationSql);
-            Assert.Contains("unit_submission_events", migrationSql);
-            Assert.Contains("fn_record_submission_attachment_security_scan", migrationSql);
-            Assert.Contains("P2B_HEALTH_CENTER_UNIT_REQUIRED", migrationSql);
-            Assert.Contains("P2B_SUBMITTED_REVISION_IMMUTABLE", migrationSql);
-
-            Assert.Contains("BEGIN;", rollbackSql);
-            Assert.Contains("COMMIT;", rollbackSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.unit_submission_events;", rollbackSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.unit_submission_requests;", rollbackSql);
-
-            Assert.Contains("Expected 52 base tables", prodVerifySql);
-            Assert.Contains("unit_submission_requests", prodVerifySql);
-            Assert.Contains("health_center_rep_assignments", prodVerifySql);
         }
 
         [Fact]

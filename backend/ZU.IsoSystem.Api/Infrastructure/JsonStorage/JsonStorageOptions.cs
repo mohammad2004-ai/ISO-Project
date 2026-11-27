@@ -43,11 +43,6 @@ namespace ZU.IsoSystem.Api.Infrastructure.JsonStorage
         public bool AutoSeedTrustedScannerIdentities { get; set; } = true;
 
         /// <summary>
-        /// Optional path to a verified PostgreSQL dump (e.g. zu_iso_db.dump) used to bootstrap an uninitialized storage root.
-        /// </summary>
-        public string? BootstrapDumpPath { get; set; }
-
-        /// <summary>
         /// Test/fault-injection hook: forces disk write failure during commit to test fail-safe rollback.
         /// </summary>
         public bool SimulateDiskWriteFailure { get; set; }

@@ -1504,20 +1504,6 @@ namespace ZU.IsoSystem.Api.Services
             return ClassifyCapUniqueConstraintViolation(ex);
         }
 
-        private static Npgsql.PostgresException? FindPostgresException(Exception? ex)
-        {
-            var current = ex;
-            while (current != null)
-            {
-                if (current is Npgsql.PostgresException pgEx)
-                {
-                    return pgEx;
-                }
-                current = current.InnerException;
-            }
-            return null;
-        }
-
         public static bool IsPostgreSqlUniqueViolation(DbUpdateException ex)
         {
             if (ex == null) return false;
@@ -1527,14 +1513,6 @@ namespace ZU.IsoSystem.Api.Services
                 return string.Equals(jsEx.SqlState, "23505", StringComparison.OrdinalIgnoreCase);
             }
 
-            // Production classification: ONLY an actual Npgsql.PostgresException in the exception chain with SqlState == "23505"
-            var pgEx = FindPostgresException(ex);
-            if (pgEx != null)
-            {
-                return string.Equals(pgEx.SqlState, "23505", StringComparison.OrdinalIgnoreCase);
-            }
-
-            // In production: Never accept Exception.Data, message text, or constraint names
             return false;
         }
 
@@ -1552,19 +1530,6 @@ namespace ZU.IsoSystem.Api.Services
                 return ClassifyConstraintName(jsEx.ConstraintName);
             }
 
-            // Production classification: ONLY an actual Npgsql.PostgresException with SqlState == "23505"
-            var pgEx = FindPostgresException(ex);
-            if (pgEx != null)
-            {
-                if (!string.Equals(pgEx.SqlState, "23505", StringComparison.OrdinalIgnoreCase))
-                {
-                    return CapUniqueViolationType.None;
-                }
-
-                return ClassifyConstraintName(pgEx.ConstraintName);
-            }
-
-            // In production: Never accept Exception.Data, message text, or constraint names
             return CapUniqueViolationType.None;
         }
 

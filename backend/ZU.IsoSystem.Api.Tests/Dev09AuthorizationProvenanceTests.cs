@@ -8,7 +8,6 @@ using Microsoft.Extensions.Options;
 using Xunit;
 using ZU.IsoSystem.Api.Common;
 using ZU.IsoSystem.Api.Data;
-using ZU.IsoSystem.Api.Infrastructure.Migrations;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
 using ZU.IsoSystem.Api.Models.Entities;
@@ -316,52 +315,6 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.True(pdf.Content.Length > 1000);
             var docx = await reportSvc.ExportOfficialReportAsync(audit.Id, "docx", ReportExportLanguage.En, qmId);
             Assert.True(docx.Content.Length > 1000);
-        }
-
-        [Fact]
-        public void Dev09_MigrationAndRollbackScripts_ArePresent_Transactional_AndLexicallySafe()
-        {
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-            var migrationPath = Path.Combine(repoRoot, "database", "migrations", "DEV09_AUTHORIZATION_PROVENANCE_AND_CYCLE_MIGRATION.sql");
-            var rollbackPath = Path.Combine(repoRoot, "database", "migrations", "DEV09_AUTHORIZATION_PROVENANCE_AND_CYCLE_ROLLBACK.sql");
-            var dev091MigrationPath = Path.Combine(repoRoot, "database", "migrations", "DEV09_1_PROVENANCE_BOUNDARY_HARDENING_MIGRATION.sql");
-            var dev091RollbackPath = Path.Combine(repoRoot, "database", "migrations", "DEV09_1_PROVENANCE_BOUNDARY_HARDENING_ROLLBACK.sql");
-
-            Assert.True(File.Exists(migrationPath), $"Missing DEV-09 migration script at {migrationPath}");
-            Assert.True(File.Exists(rollbackPath), $"Missing DEV-09 rollback script at {rollbackPath}");
-            Assert.True(File.Exists(dev091MigrationPath), $"Missing DEV-09.1 migration script at {dev091MigrationPath}");
-            Assert.True(File.Exists(dev091RollbackPath), $"Missing DEV-09.1 rollback script at {dev091RollbackPath}");
-
-            var migrationSql = File.ReadAllText(migrationPath);
-            var rollbackSql = File.ReadAllText(rollbackPath);
-            var dev091MigrationSql = File.ReadAllText(dev091MigrationPath);
-            var dev091RollbackSql = File.ReadAllText(dev091RollbackPath);
-
-            SqlPayloadLexicalScanner.ScanAndValidate(migrationSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(rollbackSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(dev091MigrationSql);
-            SqlPayloadLexicalScanner.ScanAndValidate(dev091RollbackSql);
-
-            Assert.Contains("BEGIN;", migrationSql);
-            Assert.Contains("COMMIT;", migrationSql);
-            Assert.Contains("institutional_cycle_config", migrationSql);
-            Assert.Contains("fn_dev09_get_active_academic_cycle", migrationSql);
-            Assert.Contains("audit_authorization_gate_events", migrationSql);
-            Assert.Contains("trg_dev09_prevent_gate_event_mutation", migrationSql);
-            Assert.Contains("trg_dev09_enforce_auth_gate_invariants", migrationSql);
-            Assert.Contains("trg_dev09_prevent_audit_scope_mutation_after_report", migrationSql);
-            Assert.Contains("SET search_path = pg_catalog, pg_temp", migrationSql);
-
-            Assert.Contains("BEGIN;", rollbackSql);
-            Assert.Contains("COMMIT;", rollbackSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.audit_authorization_gate_events", rollbackSql);
-            Assert.Contains("DROP TABLE IF EXISTS public.institutional_cycle_config", rollbackSql);
-
-            Assert.Contains("DEV091_EXTERNAL_VERIFICATION_UNSUPPORTED", dev091MigrationSql);
-            Assert.Contains("trg_dev091_prevent_gate_event_truncate", dev091MigrationSql);
-            Assert.Contains("REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.audit_authorization_gate_events FROM PUBLIC", dev091MigrationSql);
-            Assert.Contains("BEGIN;", dev091RollbackSql);
-            Assert.Contains("COMMIT;", dev091RollbackSql);
         }
 
         [Fact]

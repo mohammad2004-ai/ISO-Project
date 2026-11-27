@@ -80,6 +80,8 @@ e2e/playwright-report/
 e2e/test-results/
 *.trx
 *.pid
+logs/
+scripts/.enterprise.pids.json
 /release-artifacts/*.tar
 /release-artifacts/*.zip
 *.pdf

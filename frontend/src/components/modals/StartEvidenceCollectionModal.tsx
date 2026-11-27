@@ -398,7 +398,7 @@ export const StartEvidenceCollectionModal: React.FC<StartEvidenceCollectionModal
                     <span className="font-medium text-zu-dark">
                       {(isRtl ? audit.leadAuditorNameAr : audit.leadAuditorEmail) ||
                         audit.leadAuditorEmail ||
-                        (isRtl ? 'مدير الجودة (V1)' : 'Quality Manager (V1)')}
+                        (isRtl ? 'مدير الجودة' : 'Quality Manager')}
                     </span>
                   </div>
                   <div className="border-t border-zu-border/60 pt-1.5">

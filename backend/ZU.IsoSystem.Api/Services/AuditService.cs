@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using ZU.IsoSystem.Api.Data;
 using ZU.IsoSystem.Api.Models.Configuration;
 using ZU.IsoSystem.Api.Models.DTOs;
@@ -314,8 +313,7 @@ namespace ZU.IsoSystem.Api.Services
                 await _db.SaveChangesAsync();
             }
             catch (DbUpdateException ex) when (
-                (ex.InnerException is PostgresException pgEx && pgEx.SqlState == "23505" && pgEx.ConstraintName == "uq_transition_idempotency") ||
-                (ex is ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException jsEx && jsEx.SqlState == "23505" && jsEx.ConstraintName == "uq_transition_idempotency"))
+                ex is ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException jsEx && jsEx.SqlState == "23505" && jsEx.ConstraintName == "uq_transition_idempotency")
             {
                 if (_db.SupportsEntityTracking)
                 {
@@ -680,8 +678,7 @@ namespace ZU.IsoSystem.Api.Services
                 };
             }
             catch (DbUpdateException ex) when (
-                (ex.InnerException is PostgresException pgEx && pgEx.SqlState == "23505" && pgEx.ConstraintName == "uq_transition_idempotency") ||
-                (ex is ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException jsEx && jsEx.SqlState == "23505" && jsEx.ConstraintName == "uq_transition_idempotency"))
+                ex is ZU.IsoSystem.Api.Infrastructure.JsonStorage.JsonStorageConstraintException jsEx && jsEx.SqlState == "23505" && jsEx.ConstraintName == "uq_transition_idempotency")
             {
                 if (tx != null) await tx.RollbackAsync();
 

@@ -30,4 +30,23 @@ body {
   padding: 0;
   background-color: #F7F4F0;
   color: #0F172A;
+  font-family: var(--font-sans);
+}
+
+html[dir="rtl"] body {
+  font-family: var(--font-arabic);
+  line-height: 1.65;
+}
+
+/* Accessible focus ring & single-row horizontal tablist scrollbar polish */
+:focus-visible {
+  outline: 2px solid var(--color-zu-primary);
+  outline-offset: 2px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
 }
