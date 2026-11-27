@@ -64,6 +64,33 @@ The V2-10 acceptance report records these candidate-branch results:
 
 These results must not be represented as a fresh post-merge test pass.
 
+## 3.1 V2-11 Local Verification on the Exact Main HEAD
+
+**Tested source SHA:** `88730f88413cbb1dc320b49c7d3075980cf639a1`  
+**Execution date:** 2026-11-27  
+**Execution mode:** Detached Git worktree under a temporary directory; the original user worktree remained on its existing documentation branch and clean. All build outputs, dependency installations, and temporary test storage were confined to the temporary worktree or OS temp directories.
+
+| Area | Command / method | Observed result | Qualification |
+|---|---|---|---|
+| Backend compilation | `dotnet test ... --configuration Release` (compile + initial test invocation) | **Build succeeded** | One nullable-reference compiler warning in a test source file; the complete API integration suite was not certified |
+| Native JSON backend tests | `dotnet test` filtered to `Stage2JsonIntegrityGuardTests`, `JsonAiHistoryIntegrityTests`, and the four Stage 2 snapshot/lifecycle suites | **106/106 passed** | Six isolated test classes; no external persistence service or production storage path used |
+| Frontend dependency install | `npm ci` using committed lockfile | **PASS** | 0 vulnerabilities reported by npm during installation |
+| Frontend lint | `npm run lint` | **0 errors, 56 warnings** | Warnings remain for follow-up; lint command exited successfully |
+| Frontend unit/component tests | `npm test` (serial full-suite rerun) | **19/19 files, 106/106 tests passed** | An earlier concurrent run had one 5-second timeout; the affected file passed 6/6 alone and the subsequent full serial suite passed |
+| Frontend production build | `npm run build` | **PASS** | TypeScript + Vite build succeeded; generated JS bundle is 946.97 kB (218.01 kB gzip), triggering Vite's >500 kB chunk-size advisory |
+| AI service tests | `python -m pytest -q` | **218 passed, 2 skipped, 2 deselected; 0 failed** | Python 3.11.9 / pytest 9.2.0; optional/external test paths remain explicitly skipped or deselected |
+| E2E test discovery | `npx playwright test --list` | **31 tests discovered in 18 files** | Discovery only; browsers were not used to exercise the application |
+| E2E execution | Full Playwright runtime suite | **NOT RUN** | A validated, disposable Native JSON baseline and isolated application service topology were not prepared for this post-merge run; no default application data path was used |
+
+### Backend integration-suite limitation
+
+The complete backend API integration suite is **not certified by this V2-11 run**. The current test harness requires a fully initialized baseline fixture for `TestWebApplicationFactory`; attempts from the clean detached worktree did not produce a complete green suite, so no full-suite pass count is claimed. The 106 passing Native JSON-focused tests above are a separate, reproducible result and must not be conflated with the uncompleted API integration suite.
+
+### Native JSON verification boundary
+
+The application persistence path under verification is the **Native JSON storage engine**. The V2-11 focused backend tests exercised isolated temporary JSON stores. No production storage root, production records, application database, or live university environment was read or modified. Native JSON's documented single-writer constraint remains an open deployment design/operations gate until demonstrated and formally accepted in the target topology.
+
+
 ## 4. Confirmed Open Boundaries
 
 1. The merge commit and current main HEAD have no recorded GitHub status checks or associated workflow runs in the inspected results.
@@ -71,7 +98,7 @@ These results must not be represented as a fresh post-merge test pass.
 3. Live AI inference E2E coverage remains incomplete because the local Ollama service was offline during V2-10.
 4. English catalogue translations remain `PROJECT_PRODUCED_UNRATIFIED`; formal institutional ratification is absent (`institutional_ratification_reference = null`).
 5. Native JSON persistence has a documented single-process/single-writer constraint. It must not be treated as a proven multi-instance production persistence design.
-6. University-owned production infrastructure, database/hosting, identity integration, external security scanning, TLS/DNS, backup/DR operations, and institutional go-live acceptance remain unverified project-external dependencies.
+6. University-owned production hosting and storage operations, identity integration, external security scanning, TLS/DNS, backup/DR operations, and institutional go-live acceptance remain unverified project-external dependencies.
 7. The 29-file RC package is documented as local Antigravity scratch staging, not a GitHub-hosted release asset. Its availability and integrity in a handover location must be independently checked before delivery.
 8. The original source PDF is excluded from Git by the repository `*.pdf` ignore rule. The handover must include a controlled, traceable source reference and verify the actual source file outside Git.
 
@@ -97,14 +124,14 @@ Every gate below must be marked PASS with evidence, or remain OPEN. A plan, conf
 - [ ] Least-privilege service accounts and operational permissions reviewed.
 - [ ] No project-owned credential store or unsupported parallel identity system introduced.
 
-### Gate C — Data and database
+### Gate C — Native JSON data storage and integrity
 
-- [ ] University database engine/version, ownership, connectivity, and approved schema contract confirmed.
-- [ ] Data migration/import plan reviewed and approved by the university.
-- [ ] Existing audit history and evidence preservation verified.
-- [ ] Referential integrity, transaction behavior, concurrency, and failure recovery tested.
-- [ ] No destructive migration or production DB mutation without approved change control and verified rollback.
-- [ ] JSON single-writer limitations either accepted for a formally approved bounded deployment or replaced by an approved production persistence design.
+- [ ] Approved production storage location, ownership, filesystem permissions, capacity, and service access documented.
+- [ ] Native JSON manifest, collection schema/format versions, and integrity validation verified on the actual target environment.
+- [ ] Existing audit history, evidence files, attachments, and checksums preserved and reconciled.
+- [ ] Atomic writes, transaction boundaries, concurrency behavior, recovery, and file-lock handling tested.
+- [ ] The single-writer constraint is enforced and operationally accepted; no uncoordinated external process writes to live state files.
+- [ ] Backup, restore, rollback, and storage migration procedures are rehearsed against an isolated copy before any production change.
 
 ### Gate D — Backup, restore, and disaster recovery
 
@@ -149,10 +176,10 @@ Before any production-readiness verdict:
 1. Checkout the exact current `main` SHA in a clean isolated workspace.
 2. Verify the working tree is clean and the checked-out SHA matches the intended target.
 3. Restore dependencies using lockfiles and approved package sources.
-4. Run backend build and the complete backend test suite.
+4. Run the backend build and complete Native JSON-focused unit/integration coverage, then complete API integration coverage against an explicitly initialized disposable Native JSON store.
 5. Run frontend type-check/build, lint, and complete unit/integration tests.
 6. Run AI service static/configuration checks and its complete test suite; record live-inference skips explicitly.
-7. Run the complete supported Playwright suite, including AI E2E where the approved local inference service is available.
+7. Run the complete supported Playwright suite against isolated application services and a disposable Native JSON storage root, including AI E2E where the approved local inference service is available.
 8. Repeat dependency/security scans and secret scanning on the exact tested SHA.
 9. Record tool versions, environment, commands, timestamps, exit codes, logs, and commit SHA.
 10. Reconcile every failure, skip, warning, and flaky retry. No result may be silently omitted.
