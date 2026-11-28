@@ -91,7 +91,6 @@ export default function App() {
   const [directoryView, setDirectoryView] = useState<'workspaces' | 'hierarchy'>('workspaces');
   const [submissionsView, setSubmissionsView] = useState<'incoming' | 'evidence'>('incoming');
   const [policiesView, setPoliciesView] = useState<'policies' | 'standards'>('policies');
-  const [governanceView, setGovernanceView] = useState<'all' | 'hc-rep' | 'unit-reps' | 'quality-officers'>('all');
   const [crossEntityEvidence, setCrossEntityEvidence] = useState<V2CrossEntityEvidenceOverviewDto | null>(null);
   const [loadingCrossEvidence, setLoadingCrossEvidence] = useState<boolean>(false);
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
@@ -1207,61 +1206,12 @@ export default function App() {
           </div>
         )}
 
-        {/* Tab: Assignments & Governance (Unified View + Quick Section Filters) */}
+        {/* Tab: Assignments & Governance (Single Unified Page) */}
         {activeTab === 'governance' && isQualityManager && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap gap-2 shadow-xs">
-              <button
-                type="button"
-                data-testid="nav-governance-all-tab"
-                onClick={() => setGovernanceView('all')}
-                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  governanceView === 'all' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
-                }`}
-              >
-                {isRtl ? 'الكل — لوحة التكليفات الموحدة' : 'All — Unified Assignments'}
-              </button>
-              <button
-                type="button"
-                data-testid="nav-unit-reps-tab"
-                onClick={() => setGovernanceView('unit-reps')}
-                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  governanceView === 'unit-reps' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
-                }`}
-              >
-                {isRtl ? 'ممثلو الكليات والجهات' : 'College & Unit Representatives'}
-              </button>
-              <button
-                type="button"
-                data-testid="nav-quality-officers-tab"
-                onClick={() => setGovernanceView('quality-officers')}
-                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  governanceView === 'quality-officers' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
-                }`}
-              >
-                {isRtl ? 'مسؤولو الجودة والتكليف' : 'Quality Officers'}
-              </button>
-              <button
-                type="button"
-                data-testid="nav-submission-officer-tab"
-                onClick={() => setGovernanceView('hc-rep')}
-                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  governanceView === 'hc-rep' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
-                }`}
-              >
-                {isRtl ? 'ممثل المركز الصحي' : 'Health Center Representative'}
-              </button>
-            </div>
-
-            {(governanceView === 'all' || governanceView === 'unit-reps') && (
-              <UnitRepresentativesSection isRtl={isRtl} />
-            )}
-            {(governanceView === 'all' || governanceView === 'quality-officers') && (
-              <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
-            )}
-            {(governanceView === 'all' || governanceView === 'hc-rep') && (
-              <HealthCenterRepSection isRtl={isRtl} />
-            )}
+          <div className="space-y-6" data-testid="unified-governance-page">
+            <UnitRepresentativesSection isRtl={isRtl} />
+            <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
+            <HealthCenterRepSection isRtl={isRtl} />
           </div>
         )}
 
