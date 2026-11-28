@@ -255,20 +255,8 @@ describe('REM-05.3 — V1 Operating Model & Role Alignment UI Tests', () => {
     fireEvent.click(screen.getByTestId('nav-governance-tab'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('nav-submission-officer-tab')).toBeInTheDocument();
-      expect(screen.getByTestId('nav-quality-officers-tab')).toBeInTheDocument();
-    });
-
-    // HC Submission Officer tab stays separate from Quality Officers tab
-    fireEvent.click(screen.getByTestId('nav-submission-officer-tab'));
-    await waitFor(() => {
+      expect(screen.getByTestId('unified-governance-page')).toBeInTheDocument();
       expect(screen.getByTestId('hc-rep-section')).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId('qo-management-section')).toBeNull();
-
-    // Open Quality Officers tab and appoint candidate
-    fireEvent.click(screen.getByTestId('nav-quality-officers-tab'));
-    await waitFor(() => {
       expect(screen.getByTestId('qo-management-section')).toBeInTheDocument();
       expect(screen.getByTestId('qo-unit-card-HEALTH_CENTER')).toBeInTheDocument();
     });
