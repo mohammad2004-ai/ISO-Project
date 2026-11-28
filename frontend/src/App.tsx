@@ -91,7 +91,7 @@ export default function App() {
   const [directoryView, setDirectoryView] = useState<'workspaces' | 'hierarchy'>('workspaces');
   const [submissionsView, setSubmissionsView] = useState<'incoming' | 'evidence'>('incoming');
   const [policiesView, setPoliciesView] = useState<'policies' | 'standards'>('policies');
-  const [governanceView, setGovernanceView] = useState<'hc-rep' | 'unit-reps' | 'quality-officers'>('hc-rep');
+  const [governanceView, setGovernanceView] = useState<'all' | 'hc-rep' | 'unit-reps' | 'quality-officers'>('all');
   const [crossEntityEvidence, setCrossEntityEvidence] = useState<V2CrossEntityEvidenceOverviewDto | null>(null);
   const [loadingCrossEvidence, setLoadingCrossEvidence] = useState<boolean>(false);
   const [unitsViewMode, setUnitsViewMode] = useState<'tree' | 'table'>('tree');
@@ -1207,19 +1207,19 @@ export default function App() {
           </div>
         )}
 
-        {/* Tab: Assignments & Governance (Three Separate Role/Assignment Sections) */}
+        {/* Tab: Assignments & Governance (Unified View + Quick Section Filters) */}
         {activeTab === 'governance' && isQualityManager && (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div className="bg-white rounded-xl border border-zu-border p-2 flex flex-wrap gap-2 shadow-xs">
               <button
                 type="button"
-                data-testid="nav-submission-officer-tab"
-                onClick={() => setGovernanceView('hc-rep')}
+                data-testid="nav-governance-all-tab"
+                onClick={() => setGovernanceView('all')}
                 className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  governanceView === 'hc-rep' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                  governanceView === 'all' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
                 }`}
               >
-                {isRtl ? 'ممثل المركز الصحي' : 'Health Center Representative'}
+                {isRtl ? 'الكل — لوحة التكليفات الموحدة' : 'All — Unified Assignments'}
               </button>
               <button
                 type="button"
@@ -1241,12 +1241,26 @@ export default function App() {
               >
                 {isRtl ? 'مسؤولو الجودة والتكليف' : 'Quality Officers'}
               </button>
+              <button
+                type="button"
+                data-testid="nav-submission-officer-tab"
+                onClick={() => setGovernanceView('hc-rep')}
+                className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  governanceView === 'hc-rep' ? 'bg-zu-primary text-white' : 'text-zu-text-muted hover:bg-slate-100'
+                }`}
+              >
+                {isRtl ? 'ممثل المركز الصحي' : 'Health Center Representative'}
+              </button>
             </div>
 
-            {governanceView === 'hc-rep' && <HealthCenterRepSection isRtl={isRtl} />}
-            {governanceView === 'unit-reps' && <UnitRepresentativesSection isRtl={isRtl} />}
-            {governanceView === 'quality-officers' && (
+            {(governanceView === 'all' || governanceView === 'unit-reps') && (
+              <UnitRepresentativesSection isRtl={isRtl} />
+            )}
+            {(governanceView === 'all' || governanceView === 'quality-officers') && (
               <QualityOfficerSection isRtl={isRtl} onChanged={() => loadData()} />
+            )}
+            {(governanceView === 'all' || governanceView === 'hc-rep') && (
+              <HealthCenterRepSection isRtl={isRtl} />
             )}
           </div>
         )}
