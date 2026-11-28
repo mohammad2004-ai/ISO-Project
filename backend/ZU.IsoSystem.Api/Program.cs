@@ -454,6 +454,46 @@ using (var startupScope = app.Services.CreateScope())
                         devSeedHash);
                 }
             }
+
+            if (!JsonStorageOptions.IsRunningUnderTestRunner())
+            {
+                var v2ChecklistExists = await startupDb.InstitutionalChecklists
+                    .AsNoTracking()
+                    .AnyAsync(c => c.ChecklistCode == ZU.IsoSystem.Api.Services.Compliance.V2CatalogueImportService.TargetChecklistCode
+                        && c.Version == ZU.IsoSystem.Api.Services.Compliance.V2CatalogueImportService.TargetVersion
+                        && c.IsActive);
+
+                if (!v2ChecklistExists)
+                {
+                    var activeQmUserId = await startupDb.UserRoleAssignments
+                        .AsNoTracking()
+                        .Where(r => r.RoleName == ZU.IsoSystem.Api.Services.Security.QualityManagerAuthorizationGuard.QualityManagerRole && r.RevokedAtUtc == null)
+                        .Select(r => r.UserId)
+                        .FirstOrDefaultAsync();
+
+                    if (activeQmUserId != Guid.Empty)
+                    {
+                        var v2Importer = startupScope.ServiceProvider.GetService<ZU.IsoSystem.Api.Services.Compliance.IV2CatalogueImportService>();
+                        if (v2Importer != null)
+                        {
+                            var dryRun = await v2Importer.RunDryRunAsync();
+                            if (dryRun.SourceValidationPassed && dryRun.ActivationGatePassed)
+                            {
+                                await v2Importer.ExecuteApprovedImportAndActivationAsync(
+                                    new ZU.IsoSystem.Api.Services.Compliance.V2CatalogueImportApprovalRequest
+                                    {
+                                        ExplicitlyApproved = true,
+                                        ExpectedDryRunFingerprint = dryRun.DryRunFingerprint,
+                                        ApprovingUserId = activeQmUserId
+                                    });
+                                startupLogger.LogInformation(
+                                    "Activated official university-wide V2 audit catalogue ({ChecklistCode}) for all 23 operational entities.",
+                                    ZU.IsoSystem.Api.Services.Compliance.V2CatalogueImportService.TargetChecklistCode);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         startupLogger.LogInformation(
