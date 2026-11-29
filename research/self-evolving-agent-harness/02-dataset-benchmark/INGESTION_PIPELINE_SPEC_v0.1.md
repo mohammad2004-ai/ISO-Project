@@ -16,7 +16,7 @@ Maintain separate zones:
 4. **De-identified research zone:** approved excerpts/annotations with direct identifiers removed or tokenized and a separately controlled crosswalk, if one is required.
 5. **Evaluation data:** adjudicated cases and split manifests without unauthorized source content.
 
-Each transition requires an explicit recorded approval. If a source is unauthorized, restricted, or privacy review is pending, stop before content extraction and record only a non-sensitive blocker ID.
+Each transition requires an explicit recorded approval. If a source is unauthorized, restricted, or its privacy review is pending or rejected, stop before content extraction and record only a non-sensitive blocker ID.
 
 ## 2. Inventory and provenance
 
@@ -24,7 +24,15 @@ For each discovered file, record only necessary metadata first: opaque `source_i
 
 After authorization, compute SHA-256 over the exact original file bytes before any transformation. Record the lowercase 64-character digest, hash timestamp, tool/runtime version, and source version. Keep the digest bound to the original; OCR/transcoded/redacted derivatives receive their own hashes and a `derived_from` link. A hash establishes byte identity, not content correctness, authorship, permission, or equivalence across formats.
 
-Use a restricted source registry with at least: `source_id`, generic source title, opaque `source_ref`, source version, owner role/contact in a protected registry (not public case data), rights-basis reference, authorization status, approved-for-research decision, privacy review, de-identification status/rationale, approver reference, and review date. The public research workspace should contain only pseudonymous IDs and non-sensitive references.
+Use a restricted source registry contract v0.1. Every source record must contain: `source_id`, generic `source_title`, `source_version`, opaque `source_ref`, opaque `source_owner_ref`, `rights_basis_ref`, `authorization_status`, boolean `approved_for_research`, `privacy_review_status`, opaque `privacy_review_ref`, `deidentification_status`, `deidentification_rationale`, opaque `approval_ref`, and `reviewed_at`.
+
+- `source_ref`, `source_owner_ref`, `rights_basis_ref`, `privacy_review_ref`, and `approval_ref` are opaque references to protected records. Do not put owners' names, email addresses, phone numbers, or other direct contact details in the research workspace or public fixtures. Keep the owner/contact crosswalk in the data owner's protected system.
+- `authorization_status` is one of `pending`, `authorized`, `restricted`, or `denied`. A case may use a source only when this is `authorized` **and** `approved_for_research` is exactly `true`.
+- `privacy_review_status` is one of `pending`, `approved`, or `rejected`. A case may use a source only when it is `approved`; authorization does not replace privacy approval. `privacy_review_ref` identifies the documented review decision.
+- `deidentification_status` is one of `pending`, `completed`, `verified`, or `not_required`. Only `completed`, `verified`, or `not_required` pass the case gate. `not_required` needs a recorded rationale. This status is separate from the privacy-review decision.
+- `reviewed_at` is the ISO-8601 calendar date (`YYYY-MM-DD`) of the latest review of the registry entry; update it when its rights, authorization, privacy, or de-identification decision changes.
+
+The case schema v0.1 has one `provenance.authorization_ref`. Therefore, all sources referenced by one case must have the same registered `approval_ref`, and the case's `authorization_ref` must exactly equal that shared value. If approvals differ, reject the combined case; do not infer that distinct approvals are equivalent. This conservative restriction can be revised only through a consistent versioned schema/specification change. The public research workspace should contain only pseudonymous IDs and non-sensitive references.
 
 ## 3. File discovery and safe handling
 
@@ -63,7 +71,7 @@ Record a `document_status` classification with values such as `approved_operatio
 
 ## 7. Case construction and audit trail
 
-Only an authorized annotator may create a case. A case must link to the approved source registry, criterion, dossier/source family, each used document, original hash, stable source locator, exact excerpt where allowed, gold label, rationale, abstention/review expectation, original annotations, and adjudication. Cases without documented source provenance or permission must fail validation and stay out of all evaluation splits.
+Only an authorized annotator may create a case. A case must link to the approved source registry, criterion, dossier/source family, each used document, original hash, stable source locator, exact excerpt where allowed, gold label, rationale, abstention/review expectation, original annotations, and adjudication. The case authorization reference must match the approval reference of every linked source, and every linked source must pass both authorization and privacy gates. Cases without documented source provenance or permission must fail validation and stay out of all evaluation splits.
 
 Every transformation produces an append-only processing record with: run ID, source/document IDs and hashes, tool and version, configuration, start/end timestamp, output derivative ID/hash, locator mapping, status, warnings, and error codes. Logs must contain opaque IDs and diagnostics, not raw text, quotes, spreadsheet cells, personal details, or sensitive content. Preserve errors and partial outputs; never silently drop pages, tables, sheets, or cases.
 
@@ -107,7 +115,7 @@ Allowed values are `development`, `validation`, `held_out_test`, and `regression
 
 A pipeline implementation is ready only when it demonstrates, on authorized non-sensitive fixtures or approved sources, that it:
 
-- fails closed before authorization and records the blocker without content;
+- fails closed before authorization or approved privacy review and records the blocker without content;
 - inventories files and computes reproducible hashes without modifying originals;
 - maps every extracted span to a stable source locator and preserves derivatives/lineage;
 - distinguishes text, scanned and mixed PDF pages and flags Arabic/OCR uncertainty;

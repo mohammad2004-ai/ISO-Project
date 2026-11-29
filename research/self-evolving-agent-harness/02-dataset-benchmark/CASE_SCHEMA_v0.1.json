@@ -114,7 +114,7 @@
         "authorization_ref": {
           "type": "string",
           "minLength": 1,
-          "description": "Opaque reference to a documented permission/rights decision; do not put personal data here."
+          "description": "Opaque reference to a documented permission/rights decision shared by every source_id in this case; the semantic validator requires an exact match to each source registry approval_ref. Do not put personal data here."
         },
         "deidentification_status": {
           "type": "string",
@@ -129,7 +129,8 @@
         "derived_from_case_ids": {
           "type": "array",
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^CASE-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"}
+          "items": {"type": "string", "pattern": "^CASE-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"},
+          "description": "The schema checks ID shape; the semantic validator requires each parent to exist in the supplied collection and remain in the same split."
         }
       }
     },
@@ -250,7 +251,14 @@
         },
         {
           "if": {"properties": {"locator_type": {"const": "pdf_page_range"}}},
-          "then": {"properties": {"locator_value": {"pattern": "^[1-9][0-9]*-[1-9][0-9]*$"}}}
+          "then": {
+            "properties": {
+              "locator_value": {
+                "pattern": "^[1-9][0-9]*-[1-9][0-9]*$",
+                "description": "Checks the page-range syntax. The standard-library semantic validator additionally rejects a range whose ending page precedes its starting page."
+              }
+            }
+          }
         },
         {
           "if": {"properties": {"locator_type": {"const": "docx_paragraph"}}},
