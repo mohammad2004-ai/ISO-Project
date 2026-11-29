@@ -77,6 +77,7 @@ pnpm-debug.log*
 !/secrete/تدقيق داخلي وخارجي2026/
 !/secrete/تدقيق داخلي وخارجي2026/**
 !/secrete/تدقيق داخلي وخارجي2026/**/*.pdf
+!/secrete/تدقيق داخلي وخارجي2026/**/*.pdf
 ~$*
 .~lock.*
 /scratch/
@@ -90,4 +91,5 @@ scripts/.enterprise.pids.json
 /release-artifacts/*.tar
 /release-artifacts/*.zip
 *.pdf
+!/secrete/تدقيق داخلي وخارجي2026/**/*.pdf
 
