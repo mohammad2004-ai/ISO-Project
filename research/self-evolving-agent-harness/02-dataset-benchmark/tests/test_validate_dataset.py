@@ -6,6 +6,7 @@ are not research observations and are never written into a dataset or JSONL file
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,11 +15,19 @@ from pathlib import Path
 WORKSPACE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKSPACE))
 
-from validate_dataset import read_jsonl, validate_records  # noqa: E402
+from validate_dataset import (  # noqa: E402
+    DatasetValidationError,
+    read_jsonl,
+    read_source_registry,
+    validate_records,
+    validate_source_registry,
+)
 
 
 TEST_SOURCE_ID = "TEST-SOURCE-ONLY-NOT-A-REAL-SOURCE"
 TEST_AUTH_REF = "TEST-ONLY-NOT-A-REAL-AUTHORIZATION"
+TEST_OWNER_REF = "TEST-ONLY-NOT-A-REAL-OWNER-REFERENCE"
+TEST_PRIVACY_REF = "TEST-ONLY-NOT-A-REAL-PRIVACY-REVIEW"
 
 
 def test_registry() -> dict:
@@ -30,12 +39,16 @@ def test_registry() -> dict:
                 "source_title": "TEST FIXTURE ONLY",
                 "source_version": "TEST FIXTURE ONLY",
                 "source_ref": "TEST FIXTURE ONLY",
+                "source_owner_ref": TEST_OWNER_REF,
                 "rights_basis_ref": TEST_AUTH_REF,
                 "authorization_status": "authorized",
                 "approved_for_research": True,
+                "privacy_review_status": "approved",
+                "privacy_review_ref": TEST_PRIVACY_REF,
                 "deidentification_status": "verified",
                 "deidentification_rationale": "TEST FIXTURE ONLY; no real source was reviewed.",
                 "approval_ref": TEST_AUTH_REF,
+                "reviewed_at": "2026-01-01",
             }
         ],
     }
@@ -104,6 +117,18 @@ def test_case(
     }
 
 
+def run_validator_cli(cases_text: str, registry_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        cases_path = Path(temp_dir) / "test-only-cases.jsonl"
+        cases_path.write_text(cases_text, encoding="utf-8")
+        command = [sys.executable, str(WORKSPACE / "validate_dataset.py"), "--cases", str(cases_path)]
+        if registry_text is not None:
+            registry_path = Path(temp_dir) / "test-only-source-registry.json"
+            registry_path.write_text(registry_text, encoding="utf-8")
+            command.extend(["--sources", str(registry_path)])
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
 class DatasetValidatorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.registry = test_registry()
@@ -129,6 +154,36 @@ class DatasetValidatorTests(unittest.TestCase):
         record["documents"][0]["source_locator"]["locator_value"] = "page one"
         errors = validate_records([record], self.registry)
         self.assertTrue(any("invalid format for pdf_page" in error for error in errors))
+
+    def test_accepts_ascending_pdf_page_range(self) -> None:
+        record = test_case()
+        record["documents"][0]["source_locator"] = {
+            "locator_type": "pdf_page_range",
+            "locator_value": "3-7",
+            "precision": "exact",
+        }
+        self.assertEqual(validate_records([record], self.registry), [])
+
+    def test_rejects_descending_pdf_page_range(self) -> None:
+        record = test_case()
+        record["documents"][0]["source_locator"] = {
+            "locator_type": "pdf_page_range",
+            "locator_value": "7-3",
+            "precision": "exact",
+        }
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("page range end precedes start" in error for error in errors))
+
+    def test_rejects_missing_required_and_unexpected_case_properties(self) -> None:
+        missing = test_case()
+        del missing["rationale"]
+        missing_errors = validate_records([missing], self.registry)
+        self.assertTrue(any("missing required property 'rationale'" in error for error in missing_errors))
+
+        unexpected = test_case()
+        unexpected["unrecognized_test_property"] = "TEST ONLY"
+        unexpected_errors = validate_records([unexpected], self.registry)
+        self.assertTrue(any("unexpected property 'unrecognized_test_property'" in error for error in unexpected_errors))
 
     def test_rejects_decisive_label_with_unavailable_quote_locator(self) -> None:
         record = test_case()
@@ -162,6 +217,46 @@ class DatasetValidatorTests(unittest.TestCase):
         registry["sources"][0]["approved_for_research"] = False
         errors = validate_records([test_case()], registry)
         self.assertTrue(any("not approved for research" in error for error in errors))
+
+    def test_rejects_incomplete_source_registry_contract(self) -> None:
+        registry = test_registry()
+        for field in ("source_owner_ref", "privacy_review_status", "privacy_review_ref", "reviewed_at"):
+            registry["sources"][0].pop(field)
+        _, errors = validate_source_registry(registry)
+        for field in ("source_owner_ref", "privacy_review_status", "privacy_review_ref", "reviewed_at"):
+            self.assertTrue(any(f"missing required property '{field}'" in error for error in errors))
+
+    def test_rejects_pending_or_rejected_privacy_review(self) -> None:
+        for status in ("pending", "rejected"):
+            with self.subTest(status=status):
+                registry = test_registry()
+                registry["sources"][0]["privacy_review_status"] = status
+                errors = validate_records([test_case()], registry)
+                self.assertTrue(any("no approved privacy review" in error for error in errors))
+
+    def test_rejects_case_authorization_reference_mismatch(self) -> None:
+        record = test_case()
+        record["provenance"]["authorization_ref"] = "TEST-UNKNOWN-AUTH-REFERENCE"
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("does not match the registered approval" in error for error in errors))
+
+    def test_rejects_multiple_sources_with_conflicting_approval_references(self) -> None:
+        registry = test_registry()
+        second_source = dict(registry["sources"][0])
+        second_source["source_id"] = "TEST-SOURCE-SECOND"
+        second_source["approval_ref"] = "TEST-DIFFERENT-APPROVAL-REFERENCE"
+        registry["sources"].append(second_source)
+        record = test_case()
+        record["provenance"]["source_ids"].append("TEST-SOURCE-SECOND")
+        second_document = dict(record["documents"][0])
+        second_document.update(
+            document_id="TEST-DOCUMENT-SECOND",
+            source_id="TEST-SOURCE-SECOND",
+            file_hash_sha256="f" * 64,
+        )
+        record["documents"].append(second_document)
+        errors = validate_records([record], registry)
+        self.assertTrue(any("all sources in one case must share" in error for error in errors))
 
     def test_rejects_duplicate_case_ids(self) -> None:
         errors = validate_records([test_case(), test_case()], self.registry)
@@ -197,6 +292,54 @@ class DatasetValidatorTests(unittest.TestCase):
         derived["provenance"]["derived_from_case_ids"] = ["CASE-TEST-PARENT"]
         errors = validate_records([parent, derived], self.registry)
         self.assertTrue(any("derived case and parent" in error for error in errors))
+
+    def test_accepts_valid_parent_case_id(self) -> None:
+        parent = test_case(
+            "CASE-TEST-PARENT-VALID", "development", family_id="TEST-FAMILY-PARENT-VALID",
+            dossier_id="TEST-DOSSIER-PARENT-VALID", document_id="TEST-DOC-PARENT-VALID", digest="1" * 64
+        )
+        derived = test_case(
+            "CASE-TEST-DERIVED-VALID", "development", family_id="TEST-FAMILY-DERIVED-VALID",
+            dossier_id="TEST-DOSSIER-DERIVED-VALID", document_id="TEST-DOC-DERIVED-VALID", digest="2" * 64
+        )
+        derived["provenance"]["derived_from_case_ids"] = [parent["case_id"]]
+        self.assertEqual(validate_records([parent, derived], self.registry), [])
+
+    def test_rejects_empty_parent_case_id(self) -> None:
+        record = test_case()
+        record["provenance"]["derived_from_case_ids"] = [""]
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("derived_from_case_ids[0]: expected non-empty string" in error for error in errors))
+
+    def test_rejects_object_parent_case_id_without_crashing(self) -> None:
+        record = test_case()
+        record["provenance"]["derived_from_case_ids"] = [{"unexpected": "object"}]
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("derived_from_case_ids[0]: expected non-empty string" in error for error in errors))
+
+    def test_rejects_array_parent_case_id_without_crashing(self) -> None:
+        record = test_case()
+        record["provenance"]["derived_from_case_ids"] = [["CASE-TEST-PARENT"]]
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("derived_from_case_ids[0]: expected non-empty string" in error for error in errors))
+
+    def test_rejects_numeric_parent_case_id_without_crashing(self) -> None:
+        record = test_case()
+        record["provenance"]["derived_from_case_ids"] = [17]
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("derived_from_case_ids[0]: expected non-empty string" in error for error in errors))
+
+    def test_rejects_null_parent_case_id_without_crashing(self) -> None:
+        record = test_case()
+        record["provenance"]["derived_from_case_ids"] = [None]
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("derived_from_case_ids[0]: expected non-empty string" in error for error in errors))
+
+    def test_rejects_unresolved_parent_case_id(self) -> None:
+        record = test_case()
+        record["provenance"]["derived_from_case_ids"] = ["CASE-TEST-MISSING-PARENT"]
+        errors = validate_records([record], self.registry)
+        self.assertTrue(any("unresolved parent case" in error for error in errors))
 
     def test_rejects_annotation_disagreement_without_adjudication(self) -> None:
         record = test_case()
@@ -245,6 +388,87 @@ class DatasetValidatorTests(unittest.TestCase):
         self.assertEqual(records, [{"test": True}])
         self.assertEqual(len(errors), 1)
         self.assertIn("invalid JSON", errors[0])
+
+    def test_jsonl_reader_rejects_top_level_duplicate_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "test-only-duplicate-top.jsonl"
+            path.write_text('{"field": 1, "field": 2}\n', encoding="utf-8")
+            records, errors = read_jsonl(path)
+        self.assertEqual(records, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn(f"{path}:1", errors[0])
+        self.assertIn("duplicate JSON key 'field'", errors[0])
+
+    def test_jsonl_reader_rejects_nested_duplicate_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "test-only-duplicate-nested.jsonl"
+            path.write_text('{"nested": {"field": 1, "field": 2}}\n', encoding="utf-8")
+            records, errors = read_jsonl(path)
+        self.assertEqual(records, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("duplicate JSON key 'field'", errors[0])
+
+    def test_source_registry_reader_rejects_top_level_duplicate_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "test-only-duplicate-source.json"
+            path.write_text(
+                '{"registry_version":"0.1","registry_version":"0.1","sources":[]}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(DatasetValidationError, r"duplicate JSON key 'registry_version'") as caught:
+                read_source_registry(path)
+        self.assertIn(str(path), str(caught.exception))
+
+    def test_source_registry_reader_rejects_nested_duplicate_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "test-only-duplicate-source-nested.json"
+            path.write_text(
+                '{"registry_version":"0.1","sources":[{"source_id":"A","source_id":"B"}]}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(DatasetValidationError, r"duplicate JSON key 'source_id'") as caught:
+                read_source_registry(path)
+        self.assertIn(str(path), str(caught.exception))
+
+    def test_strict_json_readers_accept_valid_case_and_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cases_path = Path(temp_dir) / "test-only-valid.jsonl"
+            registry_path = Path(temp_dir) / "test-only-valid-registry.json"
+            cases_path.write_text(json.dumps(test_case()) + "\n", encoding="utf-8")
+            registry_path.write_text(json.dumps(test_registry()), encoding="utf-8")
+            records, case_errors = read_jsonl(cases_path)
+            registry = read_source_registry(registry_path)
+        self.assertEqual(case_errors, [])
+        self.assertEqual(validate_records(records, registry), [])
+
+    def test_cli_exit_codes_and_diagnostics_for_required_scenarios(self) -> None:
+        valid_registry = test_registry()
+        unapproved_registry = test_registry()
+        unapproved_registry["sources"][0]["approved_for_research"] = False
+        pending_privacy_registry = test_registry()
+        pending_privacy_registry["sources"][0]["privacy_review_status"] = "pending"
+        mismatched_case = test_case()
+        mismatched_case["provenance"]["authorization_ref"] = "TEST-UNKNOWN-AUTH"
+        malformed_parent_case = test_case()
+        malformed_parent_case["provenance"]["derived_from_case_ids"] = [{"unexpected": "object"}]
+        scenarios = [
+            ("valid JSONL and registry", json.dumps(test_case()) + "\n", json.dumps(valid_registry), 0),
+            ("duplicate-key JSONL", '{"field":1,"field":2}\n', json.dumps(valid_registry), 1),
+            ("nested duplicate-key JSONL", '{"outer":{"field":1,"field":2}}\n', json.dumps(valid_registry), 1),
+            ("duplicate-key registry", "", '{"registry_version":"0.1","registry_version":"0.1","sources":[]}', 2),
+            ("nested duplicate-key registry", "", '{"registry_version":"0.1","sources":[{"id":"A","id":"B"}]}', 2),
+            ("unapproved source", json.dumps(test_case()) + "\n", json.dumps(unapproved_registry), 1),
+            ("pending privacy review", json.dumps(test_case()) + "\n", json.dumps(pending_privacy_registry), 1),
+            ("mismatched authorization reference", json.dumps(mismatched_case) + "\n", json.dumps(valid_registry), 1),
+            ("invalid derived parent", json.dumps(malformed_parent_case) + "\n", json.dumps(valid_registry), 1),
+        ]
+        for name, cases_text, registry_text, expected_code in scenarios:
+            with self.subTest(name=name):
+                result = run_validator_cli(cases_text, registry_text)
+                self.assertEqual(result.returncode, expected_code, msg=result.stderr)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+        self.assertIn("duplicate JSON key", run_validator_cli(scenarios[1][1], scenarios[1][2]).stderr)
+        self.assertIn("no approved privacy review", run_validator_cli(scenarios[6][1], scenarios[6][2]).stderr)
 
     def test_jsonl_reader_accepts_temporary_empty_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

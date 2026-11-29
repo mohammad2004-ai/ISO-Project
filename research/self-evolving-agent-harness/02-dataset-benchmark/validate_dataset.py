@@ -12,7 +12,7 @@ import json
 import re
 import sys
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,7 @@ LOCATOR_TYPES = {
 LOCATOR_PRECISIONS = {"exact", "approximate", "unavailable"}
 SOURCE_AUTHORIZATION_STATES = {"pending", "authorized", "restricted", "denied"}
 SOURCE_DEIDENTIFICATION_STATES = {"pending", "completed", "verified", "not_required"}
+SOURCE_PRIVACY_REVIEW_STATES = {"pending", "approved", "rejected"}
 
 ROOT_REQUIRED = {
     "schema_version",
@@ -85,6 +86,28 @@ ROOT_ALLOWED = ROOT_REQUIRED
 
 class DatasetValidationError(Exception):
     """Raised for file-level errors; record-level findings are returned as strings."""
+
+
+class DuplicateJSONKeyError(ValueError):
+    """Raised when any JSON object repeats a property name."""
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+        super().__init__(f"duplicate JSON key {key!r}")
+
+
+def _reject_duplicate_object_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateJSONKeyError(key)
+        result[key] = value
+    return result
+
+
+def _strict_json_loads(text: str) -> Any:
+    """Parse JSON while rejecting duplicate keys at every object depth."""
+    return json.loads(text, object_pairs_hook=_reject_duplicate_object_keys)
 
 
 def _is_nonempty_string(value: Any) -> bool:
@@ -115,6 +138,20 @@ def _check_object(
 def _check_string(value: Any, path: str, errors: list[str]) -> bool:
     if not _is_nonempty_string(value):
         errors.append(f"{path}: expected non-empty string")
+        return False
+    return True
+
+
+def _check_iso_date(value: Any, path: str, errors: list[str]) -> bool:
+    if not _check_string(value, path, errors):
+        return False
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        errors.append(f"{path}: expected ISO-8601 calendar date YYYY-MM-DD")
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        errors.append(f"{path}: invalid calendar date")
         return False
     return True
 
@@ -165,12 +202,16 @@ def validate_source_registry(registry: Any) -> tuple[dict[str, dict[str, Any]], 
         "source_title",
         "source_version",
         "source_ref",
+        "source_owner_ref",
         "rights_basis_ref",
         "authorization_status",
         "approved_for_research",
+        "privacy_review_status",
+        "privacy_review_ref",
         "deidentification_status",
         "deidentification_rationale",
         "approval_ref",
+        "reviewed_at",
     }
     by_id: dict[str, dict[str, Any]] = {}
     allowed = required
@@ -183,11 +224,14 @@ def validate_source_registry(registry: Any) -> tuple[dict[str, dict[str, Any]], 
             "source_title",
             "source_version",
             "source_ref",
+            "source_owner_ref",
             "rights_basis_ref",
+            "privacy_review_ref",
             "deidentification_rationale",
             "approval_ref",
         ):
             _check_string(source.get(field), f"{path}.{field}", errors)
+        _check_iso_date(source.get("reviewed_at"), f"{path}.reviewed_at", errors)
         source_id = source.get("source_id")
         if _is_nonempty_string(source_id):
             if source_id in by_id:
@@ -198,6 +242,8 @@ def validate_source_registry(registry: Any) -> tuple[dict[str, dict[str, Any]], 
             errors.append(f"{path}.authorization_status: invalid value")
         if not isinstance(source.get("approved_for_research"), bool):
             errors.append(f"{path}.approved_for_research: expected boolean")
+        if not _is_enum(source.get("privacy_review_status"), SOURCE_PRIVACY_REVIEW_STATES):
+            errors.append(f"{path}.privacy_review_status: invalid value")
         if not _is_enum(source.get("deidentification_status"), SOURCE_DEIDENTIFICATION_STATES):
             errors.append(f"{path}.deidentification_status: invalid value")
     return by_id, errors
@@ -311,17 +357,28 @@ def _validate_case(record: Any, index: int, source_map: dict[str, dict[str, Any]
     provenance_allowed = provenance_fields | {"lineage_ids", "derived_from_case_ids"}
     provenance = record.get("provenance")
     source_ids: list[str] = []
+    case_authorization_ref: Any = None
     if _check_object(provenance, f"{path}.provenance", provenance_fields, provenance_allowed, errors):
         source_ids = _check_string_list(provenance.get("source_ids"), f"{path}.provenance.source_ids", errors, nonempty=True)
         if provenance.get("source_registry_version") != "0.1":
             errors.append(f"{path}.provenance.source_registry_version: expected '0.1'")
-        _check_string(provenance.get("authorization_ref"), f"{path}.provenance.authorization_ref", errors)
+        case_authorization_ref = provenance.get("authorization_ref")
+        _check_string(case_authorization_ref, f"{path}.provenance.authorization_ref", errors)
         if not _is_enum(provenance.get("deidentification_status"), {"completed", "verified", "not_required"}):
             errors.append(f"{path}.provenance.deidentification_status: source must pass privacy review")
         for field in ("lineage_ids", "derived_from_case_ids"):
             if field in provenance:
-                _check_string_list(provenance[field], f"{path}.provenance.{field}", errors, nonempty=False)
+                valid_values = _check_string_list(
+                    provenance[field], f"{path}.provenance.{field}", errors, nonempty=False
+                )
+                if field == "derived_from_case_ids" and isinstance(provenance[field], list):
+                    for parent_index, parent_id in enumerate(provenance[field]):
+                        if _is_nonempty_string(parent_id) and not CASE_ID_RE.fullmatch(parent_id):
+                            errors.append(
+                                f"{path}.provenance.derived_from_case_ids[{parent_index}]: invalid case ID format"
+                            )
 
+    source_approval_refs: set[str] = set()
     for source_id in source_ids:
         source = source_map.get(source_id)
         if source is None:
@@ -329,10 +386,23 @@ def _validate_case(record: Any, index: int, source_map: dict[str, dict[str, Any]
             continue
         if source.get("authorization_status") != "authorized" or source.get("approved_for_research") is not True:
             errors.append(f"{path}.provenance.source_ids: source {source_id!r} is not approved for research")
+        if source.get("privacy_review_status") != "approved":
+            errors.append(f"{path}.provenance.source_ids: source {source_id!r} has no approved privacy review")
         if not _is_enum(source.get("deidentification_status"), {"completed", "verified", "not_required"}):
             errors.append(f"{path}.provenance.source_ids: source {source_id!r} has unresolved privacy review")
         if source.get("deidentification_status") == "not_required" and not _is_nonempty_string(source.get("deidentification_rationale")):
             errors.append(f"{path}.provenance.source_ids: source {source_id!r} needs a not-required rationale")
+        approval_ref = source.get("approval_ref")
+        if _is_nonempty_string(approval_ref):
+            source_approval_refs.add(approval_ref)
+            if approval_ref != case_authorization_ref:
+                errors.append(
+                    f"{path}.provenance.authorization_ref: does not match the registered approval for source {source_id!r}"
+                )
+    if len(source_approval_refs) > 1:
+        errors.append(
+            f"{path}.provenance.authorization_ref: all sources in one case must share the same approval reference"
+        )
 
     documents = record.get("documents")
     document_ids: set[str] = set()
@@ -502,10 +572,16 @@ def validate_records(records: Any, source_registry: Any = None) -> list[str]:
         parent_ids = provenance.get("derived_from_case_ids", [])
         if not isinstance(parent_ids, list):
             continue
-        for parent_id in parent_ids:
+        for parent_index, parent_id in enumerate(parent_ids):
+            if not _is_nonempty_string(parent_id) or not CASE_ID_RE.fullmatch(parent_id):
+                # The per-record pass already emitted a path-specific structural error.
+                # Never use malformed JSON values as case_ids mapping keys.
+                continue
             parent = case_ids.get(parent_id)
             if parent is None:
-                errors.append(f"case[{index}].provenance.derived_from_case_ids: unresolved case {parent_id!r}")
+                errors.append(
+                    f"case[{index}].provenance.derived_from_case_ids[{parent_index}]: unresolved parent case {parent_id!r}"
+                )
             elif parent[1].get("split") != split:
                 errors.append(f"case[{index}]: derived case and parent must remain in the same split")
     return errors
@@ -522,10 +598,12 @@ def read_jsonl(path: str | Path) -> tuple[list[Any], list[str]]:
                 if not line.strip():
                     continue
                 try:
-                    records.append(json.loads(line))
+                    records.append(_strict_json_loads(line))
+                except DuplicateJSONKeyError as exc:
+                    errors.append(f"{file_path}:{line_number}: duplicate JSON key {exc.key!r}")
                 except json.JSONDecodeError as exc:
                     errors.append(f"{file_path}:{line_number}: invalid JSON: {exc.msg}")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise DatasetValidationError(f"cannot read cases file {file_path}: {exc}") from exc
     return records, errors
 
@@ -533,12 +611,17 @@ def read_jsonl(path: str | Path) -> tuple[list[Any], list[str]]:
 def read_source_registry(path: str | Path) -> Any:
     file_path = Path(path)
     try:
-        with file_path.open("r", encoding="utf-8") as stream:
-            return json.load(stream)
-    except OSError as exc:
+        return _strict_json_loads(file_path.read_text(encoding="utf-8"))
+    except DuplicateJSONKeyError as exc:
+        raise DatasetValidationError(
+            f"source registry {file_path}: duplicate JSON key {exc.key!r} (exact character position unavailable)"
+        ) from exc
+    except (OSError, UnicodeDecodeError) as exc:
         raise DatasetValidationError(f"cannot read source registry {file_path}: {exc}") from exc
     except json.JSONDecodeError as exc:
-        raise DatasetValidationError(f"invalid source registry JSON at {file_path}: {exc.msg}") from exc
+        raise DatasetValidationError(
+            f"invalid source registry JSON at {file_path}:{exc.lineno}:{exc.colno}: {exc.msg}"
+        ) from exc
 
 
 def validate_files(cases_path: str | Path, sources_path: str | Path | None = None) -> tuple[int, list[str]]:
