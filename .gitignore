@@ -73,7 +73,12 @@ pnpm-debug.log*
 /diag*.txt
 
 # 9. Sensitive Local Directories, Backups, Scratch, and E2E/Test Runner Outputs
-/secrete/
+/secrete/*
+!/secrete/تدقيق داخلي وخارجي2026/
+!/secrete/تدقيق داخلي وخارجي2026/**
+!/secrete/تدقيق داخلي وخارجي2026/**/*.pdf
+~$*
+.~lock.*
 /scratch/
 /database/backups/
 e2e/playwright-report/
