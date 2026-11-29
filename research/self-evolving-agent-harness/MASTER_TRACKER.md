@@ -26,7 +26,7 @@
 | D-02 | Annotation protocol and ground-truth schema | Abdullah | Label definitions, examples, adjudication rules | NOT STARTED |
 | D-03 | Dataset splits and leakage controls | Abdullah | Development/validation/held-out/regression manifests and hashes | NOT STARTED |
 | T-01 | Existing-code reuse and isolation assessment | Amr | File-level reuse report; confirmation no production paths are changed | ACCEPTED |
-| T-02 | Minimal harness optimizer and candidate representation | Amr | Runnable prototype, versioned candidate, bounded change space | IN PROGRESS |
+| T-02 | Minimal harness optimizer and candidate representation | Amr | Runnable prototype, versioned candidate, bounded change space | UNDER REVIEW |
 | T-03 | Sandbox, evaluator interface, trace and rollback/version records | Amr | Reproduction commands, tests, example run records | NOT STARTED |
 | E-01 | Experimental protocol and fixed resource budget | Diaa | Protocol specifying model, settings, data, seeds, budgets and repetitions | NOT STARTED |
 | E-02 | Baseline implementations/configurations | Diaa | Static baseline and feasible comparison baselines, all documented | NOT STARTED |
