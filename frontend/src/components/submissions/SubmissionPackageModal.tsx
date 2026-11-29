@@ -176,7 +176,11 @@ export const SubmissionPackageModal: React.FC<SubmissionPackageModalProps> = ({
       await uploadSubmissionAttachment(detail.request.id, selectedFile, fileDescription);
       setSelectedFile(null);
       setFileDescription('');
-      setSuccessMsg(isRtl ? 'تم رفع المرفق بنجاح ووضعه في قائمة المسودة.' : 'Attachment uploaded to draft.');
+      setSuccessMsg(
+        isRtl
+          ? 'تم رفع الملف في المسودة بنجاح — لإيصاله إلى مدير الجودة اضغط زر «إرسال الحزمة لمدير الجودة» أدناه.'
+          : 'Attachment uploaded to draft — click "Submit Package to Quality Manager" below to deliver it.'
+      );
       await loadDetail();
       await onUpdated();
     } catch (err: unknown) {

@@ -408,6 +408,35 @@ using (var startupScope = app.Services.CreateScope())
 
         await jsonStore.EnsureInitializedAsync();
 
+        if (args.Any(a => string.Equals(a, "--init-production-db", StringComparison.OrdinalIgnoreCase)))
+        {
+            var initialPassword = Environment.GetEnvironmentVariable("ZU_PROD_BOOTSTRAP_PASSWORD");
+            if (string.IsNullOrWhiteSpace(initialPassword))
+            {
+                throw new InvalidOperationException(
+                    "ZU_PROD_BOOTSTRAP_PASSWORD must be set when running --init-production-db.");
+            }
+
+            var prodDb = startupScope.ServiceProvider.GetRequiredService<IsoDbContext>();
+            var hasher = new Microsoft.AspNetCore.Identity.PasswordHasher<ZU.IsoSystem.Api.Models.Entities.User>();
+            var v2Importer = startupScope.ServiceProvider.GetService<ZU.IsoSystem.Api.Services.Compliance.IV2CatalogueImportService>();
+            var (unitsAdded, usersAdded, catalogueActivated) = await ZU.IsoSystem.Api.Services.Security.ProductionInstitutionalBootstrapper.BootstrapAsync(
+                prodDb,
+                hasher,
+                initialPassword,
+                v2Importer);
+
+            startupLogger.LogInformation(
+                "Production Native JSON DB initialized at '{Root}': UnitsAdded={UnitsAdded}, UsersAdded={UsersAdded}, CatalogueActivated={CatalogueActivated}, TotalUsers={TotalUsers}, TotalUnits={TotalUnits}.",
+                jsonStore.StorageRootPath,
+                unitsAdded,
+                usersAdded,
+                catalogueActivated,
+                jsonStore.CommittedState.Users.Count,
+                jsonStore.CommittedState.OrganizationalUnits.Count);
+            return;
+        }
+
         if (jsonStore.CommittedState.Users.Count == 0 &&
             app.Environment.IsDevelopment() &&
             string.Equals(Environment.GetEnvironmentVariable("ZU_ALLOW_DEV_USER_SEED"), "true", StringComparison.OrdinalIgnoreCase))
