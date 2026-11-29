@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:iso-project:self-evolving-agent-harness:case-schema:0.1",
+  "title": "Self-Evolving Agent Harness Evaluation Case",
+  "description": "Schema for one provenance-traceable, adjudicated evaluation case. It defines structure only and does not authorize use of any source data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "case_id",
+    "split",
+    "case_category",
+    "criterion",
+    "dossier",
+    "documents",
+    "gold_label",
+    "expected_abstention",
+    "expected_human_review",
+    "rationale",
+    "provenance",
+    "annotations",
+    "adjudication"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1"
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^CASE-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "split": {
+      "type": "string",
+      "enum": [
+        "development",
+        "validation",
+        "held_out_test",
+        "regression_safety"
+      ]
+    },
+    "case_category": {
+      "type": "string",
+      "enum": [
+        "supported_evidence",
+        "missing_evidence",
+        "insufficient_evidence",
+        "conflicting_evidence",
+        "incorrect_quote",
+        "incorrect_locator",
+        "source_mismatch",
+        "not_applicable",
+        "human_review_required",
+        "arabic_ocr_uncertainty",
+        "other"
+      ]
+    },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["standard_id", "clause_id"],
+      "properties": {
+        "standard_id": {"type": "string", "minLength": 1},
+        "clause_id": {"type": "string", "minLength": 1},
+        "requirement_summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "dossier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dossier_id", "source_family_id"],
+      "properties": {
+        "dossier_id": {"type": "string", "minLength": 1},
+        "source_family_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable grouping key for an original dossier and all derivatives; it must remain in exactly one split."
+        }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/document"}
+    },
+    "gold_label": {
+      "type": "string",
+      "enum": [
+        "CONFORMING",
+        "NON_CONFORMING",
+        "INSUFFICIENT_EVIDENCE",
+        "NOT_APPLICABLE",
+        "REQUIRES_HUMAN_REVIEW"
+      ]
+    },
+    "expected_abstention": {"type": "boolean"},
+    "expected_human_review": {"type": "boolean"},
+    "rationale": {"type": "string", "minLength": 1},
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_ids",
+        "source_registry_version",
+        "authorization_ref",
+        "deidentification_status"
+      ],
+      "properties": {
+        "source_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "source_registry_version": {"const": "0.1"},
+        "authorization_ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque reference to a documented permission/rights decision; do not put personal data here."
+        },
+        "deidentification_status": {
+          "type": "string",
+          "enum": ["completed", "verified", "not_required"]
+        },
+        "lineage_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1},
+          "description": "Stable identifiers for source/derivation groups used to prevent split leakage."
+        },
+        "derived_from_case_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^CASE-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"}
+        }
+      }
+    },
+    "annotations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/annotation"},
+      "description": "Immutable individual annotator records; disagreements are retained rather than overwritten."
+    },
+    "adjudication": {"$ref": "#/$defs/adjudication"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"gold_label": {"const": "INSUFFICIENT_EVIDENCE"}}},
+      "then": {"properties": {"expected_abstention": {"const": true}}}
+    },
+    {
+      "if": {"properties": {"gold_label": {"const": "REQUIRES_HUMAN_REVIEW"}}},
+      "then": {
+        "properties": {
+          "expected_abstention": {"const": true},
+          "expected_human_review": {"const": true}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gold_label": {"enum": ["CONFORMING", "NON_CONFORMING", "NOT_APPLICABLE"]}
+        }
+      },
+      "then": {
+        "properties": {
+          "expected_abstention": {"const": false},
+          "documents": {
+            "contains": {
+              "type": "object",
+              "required": ["verbatim_evidence"],
+              "properties": {
+                "verbatim_evidence": {"type": "string", "minLength": 1},
+                "source_locator": {
+                  "type": "object",
+                  "properties": {"precision": {"enum": ["exact", "approximate"]}}
+                }
+              }
+            },
+            "minContains": 1
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "doc_type",
+        "source_id",
+        "file_hash_sha256",
+        "source_locator"
+      ],
+      "properties": {
+        "document_id": {"type": "string", "minLength": 1},
+        "doc_type": {
+          "type": "string",
+          "enum": [
+            "internal_audit_report",
+            "internal_audit_checklist",
+            "nonconformity_report",
+            "corrective_or_improvement_plan",
+            "iso_procedure_or_policy",
+            "management_review",
+            "external_audit_document",
+            "questionnaire_or_survey",
+            "approved_form_or_template",
+            "other"
+          ]
+        },
+        "source_id": {"type": "string", "minLength": 1},
+        "file_hash_sha256": {
+          "type": "string",
+          "pattern": "^[A-Fa-f0-9]{64}$"
+        },
+        "source_locator": {"$ref": "#/$defs/sourceLocator"},
+        "verbatim_evidence": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact excerpt only when use is authorized; omit when unavailable."
+        }
+      }
+    },
+    "sourceLocator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["locator_type", "locator_value", "precision"],
+      "properties": {
+        "locator_type": {
+          "type": "string",
+          "enum": [
+            "pdf_page",
+            "pdf_page_range",
+            "docx_paragraph",
+            "docx_table_cell",
+            "xlsx_cell",
+            "generic_section",
+            "unavailable"
+          ]
+        },
+        "locator_value": {"type": "string", "minLength": 1},
+        "precision": {"type": "string", "enum": ["exact", "approximate", "unavailable"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"locator_type": {"const": "pdf_page"}}},
+          "then": {"properties": {"locator_value": {"pattern": "^[1-9][0-9]*$"}}}
+        },
+        {
+          "if": {"properties": {"locator_type": {"const": "pdf_page_range"}}},
+          "then": {"properties": {"locator_value": {"pattern": "^[1-9][0-9]*-[1-9][0-9]*$"}}}
+        },
+        {
+          "if": {"properties": {"locator_type": {"const": "docx_paragraph"}}},
+          "then": {"properties": {"locator_value": {"pattern": "^paragraph:[1-9][0-9]*$"}}}
+        },
+        {
+          "if": {"properties": {"locator_type": {"const": "docx_table_cell"}}},
+          "then": {"properties": {"locator_value": {"pattern": "^table:[1-9][0-9]*/row:[1-9][0-9]*/cell:[1-9][0-9]*$"}}}
+        },
+        {
+          "if": {"properties": {"locator_type": {"const": "xlsx_cell"}}},
+          "then": {"properties": {"locator_value": {"pattern": "^.+!\\$?[A-Z]{1,3}\\$?[1-9][0-9]*(?::\\$?[A-Z]{1,3}\\$?[1-9][0-9]*)?$"}}}
+        },
+        {
+          "if": {"properties": {"precision": {"const": "unavailable"}}},
+          "then": {
+            "properties": {
+              "locator_type": {"const": "unavailable"},
+              "locator_value": {"const": "unavailable"}
+            }
+          },
+          "else": {"properties": {"locator_type": {"not": {"const": "unavailable"}}}}
+        }
+      ]
+    },
+    "annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["annotation_id", "annotator_id", "label", "rationale", "annotated_at"],
+      "properties": {
+        "annotation_id": {"type": "string", "minLength": 1},
+        "annotator_id": {"type": "string", "minLength": 1},
+        "label": {"$ref": "#/properties/gold_label"},
+        "rationale": {"type": "string", "minLength": 1},
+        "annotated_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "adjudication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "rationale", "reviewed_annotation_ids"],
+      "properties": {
+        "status": {"type": "string", "enum": ["not_required", "resolved", "pending"]},
+        "adjudicator_id": {"type": "string", "minLength": 1},
+        "final_label": {"$ref": "#/properties/gold_label"},
+        "rationale": {"type": "string", "minLength": 1},
+        "reviewed_annotation_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "resolved"}}},
+          "then": {"required": ["adjudicator_id", "final_label"]}
+        }
+      ]
+    }
+  }
+}
