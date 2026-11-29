@@ -666,6 +666,58 @@ namespace ZU.IsoSystem.Api.Services
 
                 _db.WorkflowTransitions.Add(transition);
 
+                if (string.Equals(toStatus, "EvidenceCollection", StringComparison.Ordinal) &&
+                    audit.OrganizationalUnit != null &&
+                    EntityScopeResolver.IsOperationalUnit(audit.OrganizationalUnit))
+                {
+                    var hasExistingRequest = await _db.UnitSubmissionRequests
+                        .AnyAsync(r => r.AuditId == auditId);
+
+                    if (!hasExistingRequest)
+                    {
+                        var reqNow = DateTime.UtcNow;
+                        var autoRequestId = Guid.NewGuid();
+                        var unitDisplay = string.IsNullOrWhiteSpace(audit.OrganizationalUnit.NameAr)
+                            ? audit.OrganizationalUnit.Code
+                            : audit.OrganizationalUnit.NameAr;
+
+                        _db.UnitSubmissionRequests.Add(new UnitSubmissionRequest
+                        {
+                            Id = autoRequestId,
+                            AuditId = audit.Id,
+                            OrganizationalUnitId = audit.OrganizationalUnitId,
+                            UnitCode = audit.OrganizationalUnit.Code,
+                            Title = $"طلب تسليم حزمة الأدلة والتقرير — {unitDisplay}",
+                            Description = "تم فتح مرحلة جمع الأدلة لعملية التدقيق؛ يرجى تعبئة بيانات التقرير وإرفاق ملفات الأدلة المطلوبة ثم إرسال الحزمة لمدير الجودة.",
+                            RequiredReportFieldsJson = "[\"الملخص التنفيذي\",\"الأنشطة والإجراءات المنفذة\"]",
+                            RequiredEvidenceDescriptionsJson = "[\"تقرير التدقيق الداخلي أو ملف الأدلة المعتمد\"]",
+                            Status = "Requested",
+                            DueDate = audit.EndDate.Date,
+                            CreatedByUserId = callerUserId,
+                            CreatedAtUtc = reqNow,
+                            UpdatedAtUtc = reqNow,
+                            LatestRevisionId = null,
+                            LatestRevisionNumber = 0,
+                            IdempotencyKey = $"auto-evcol-{audit.Id:N}",
+                            VersionToken = 1
+                        });
+
+                        _db.UnitSubmissionEvents.Add(new UnitSubmissionEvent
+                        {
+                            Id = Guid.NewGuid(),
+                            SubmissionRequestId = autoRequestId,
+                            EventType = "RequestCreated",
+                            FromStatus = null,
+                            ToStatus = "Requested",
+                            RevisionNumber = 0,
+                            ActorUserId = callerUserId,
+                            ActorRole = QualityManagerAuthorizationGuard.QualityManagerRole,
+                            CommentText = "إنشاء طلب تسليم تلقائي عند بدء مرحلة جمع الأدلة",
+                            CreatedAtUtc = reqNow
+                        });
+                    }
+                }
+
                 await _db.SaveChangesAsync();
                 if (tx != null) await tx.CommitAsync();
 

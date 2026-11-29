@@ -7,8 +7,8 @@
 #>
 param(
     [ValidateSet("Development", "Production")]
-    [string]$Environment = "Development",
-    [string]$StorageRoot = $(if ($env:ZU_JSON_STORAGE_ROOT) { $env:ZU_JSON_STORAGE_ROOT } else { Join-Path $env:LOCALAPPDATA "ZU-ISO-System\json-storage" }),
+    [string]$Environment = "Production",
+    [string]$StorageRoot = $(if ($env:ZU_JSON_STORAGE_ROOT) { $env:ZU_JSON_STORAGE_ROOT } elseif ($Environment -eq "Production") { Join-Path $env:LOCALAPPDATA "ZU-ISO-System\production-json-storage" } else { Join-Path $env:LOCALAPPDATA "ZU-ISO-System\json-storage" }),
     [string]$LocalModel = $(if ($env:ZU_LOCAL_MODEL) { $env:ZU_LOCAL_MODEL } else { "qwen3:4b-instruct" }),
     [switch]$SkipAi,
     [switch]$AllowDevSeed
@@ -18,14 +18,23 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PidsFile = Join-Path $PSScriptRoot ".enterprise.pids.json"
 $LogsDir = Join-Path $RepoRoot "logs\enterprise"
+$ProdSecretsFile = Join-Path $env:LOCALAPPDATA "ZU-ISO-System\production-secrets.json"
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 New-Item -ItemType Directory -Force -Path $StorageRoot | Out-Null
 
+$prodSecrets = $null
+if ($Environment -eq "Production" -and (Test-Path $ProdSecretsFile)) {
+    $prodSecrets = Get-Content -Path $ProdSecretsFile -Raw | ConvertFrom-Json
+}
+
 # 1. Resolve or generate ephemeral internal service token & JWT secret
 $aiToken = $env:ZU_AI_SERVICE_TOKEN
+if ([string]::IsNullOrWhiteSpace($aiToken) -and $prodSecrets -and $prodSecrets.aiServiceToken) {
+    $aiToken = $prodSecrets.aiServiceToken
+}
 if ([string]::IsNullOrWhiteSpace($aiToken)) {
     if ($Environment -eq "Production") {
-        throw "FATAL: ZU_AI_SERVICE_TOKEN must be provisioned explicitly in Production."
+        throw "FATAL: ZU_AI_SERVICE_TOKEN must be provisioned explicitly in Production (or run .\scripts\init-production-db.ps1 first)."
     }
     $bytes = New-Object byte[] 24
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -35,9 +44,12 @@ if ([string]::IsNullOrWhiteSpace($aiToken)) {
 }
 
 $jwtSecret = $env:JWT_SECRET_KEY
+if ([string]::IsNullOrWhiteSpace($jwtSecret) -and $prodSecrets -and $prodSecrets.jwtSecretKey) {
+    $jwtSecret = $prodSecrets.jwtSecretKey
+}
 if ([string]::IsNullOrWhiteSpace($jwtSecret)) {
     if ($Environment -eq "Production") {
-        throw "FATAL: JWT_SECRET_KEY (min 32 bytes) must be provisioned explicitly in Production."
+        throw "FATAL: JWT_SECRET_KEY (min 32 bytes) must be provisioned explicitly in Production (or run .\scripts\init-production-db.ps1 first)."
     }
     $bytes = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -127,7 +139,12 @@ $env:JWT_SECRET_KEY = $jwtSecret
 $env:AiServiceSettings__Enabled = $(if ($aiEnabled) { "true" } else { "false" })
 $env:AiServiceSettings__BaseUrl = $(if ($aiEnabled) { "http://127.0.0.1:8001" } else { "" })
 $env:AiServiceSettings__ServiceToken = $aiToken
-if ($Environment -eq "Development" -and ($AllowDevSeed -or $true)) {
+if ($Environment -eq "Production") {
+    $env:AllowedHosts = "iso.zu.edu.jo;localhost;127.0.0.1"
+    $env:HostingSecurity__EnforceHttpsRedirection = "false"
+    $env:CorsSettings__AllowedOrigins__0 = "http://127.0.0.1:5173"
+    $env:CorsSettings__AllowedOrigins__1 = "http://localhost:5173"
+} elseif ($Environment -eq "Development" -and ($AllowDevSeed -or $true)) {
     $env:ZU_ALLOW_DEV_USER_SEED = "true"
 }
 
@@ -148,6 +165,16 @@ Write-Host "    Backend API healthy on http://127.0.0.1:5299" -ForegroundColor G
 # 4. React Frontend
 Write-Host "[4/4] Starting ZU-ISO-System Frontend on http://127.0.0.1:5173..." -ForegroundColor Cyan
 $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:5299"
+if ($Environment -eq "Production" -and -not (Test-Path (Join-Path $RepoRoot "frontend\dist\index.html"))) {
+    Write-Host "    Building production frontend bundle (frontend/dist)..." -ForegroundColor Yellow
+    Push-Location (Join-Path $RepoRoot "frontend")
+    try {
+        & npm run build
+        if ($LASTEXITCODE -ne 0) { throw "Frontend production build failed." }
+    } finally {
+        Pop-Location
+    }
+}
 $feCmd = if ($Environment -eq "Production") { "npx vite preview --host 127.0.0.1 --port 5173 --strictPort" } else { "npx vite --host 127.0.0.1 --port 5173 --strictPort" }
 $feProc = Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-Command", $feCmd `
     -WorkingDirectory (Join-Path $RepoRoot "frontend") `

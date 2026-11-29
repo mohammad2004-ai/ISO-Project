@@ -536,6 +536,129 @@ namespace ZU.IsoSystem.Api.Tests
             Assert.Equal(1, metrics.Submissions.AcceptedForAuditReview);
         }
 
+        [Fact]
+        public async Task NonHealthCenter_UnitRep_Upload_Submit_And_Qm_Download_Succeeds()
+        {
+            using var factory = new InMemoryApiWebApplicationFactory();
+            var db = new InMemoryIsoDbContext(factory.Store);
+            SeedScenarioWithActors(
+                db, out var qmId, out _, out _, out var laId,
+                out _, out var itUnitId, out _, out var itAuditId, out _);
+
+            var itRepId = Guid.NewGuid();
+            db.Store.Users.Add(new User
+            {
+                Id = itRepId,
+                Username = "rep.it.regression",
+                EmployeeNumber = "59914",
+                Email = "it.rep.reg@zu.edu.jo",
+                FullNameAr = "ممثل كلية تكنولوجيا المعلومات",
+                FullNameEn = "IT Rep",
+                IsActive = true
+            });
+            db.Store.UserRoleAssignments.Add(new UserRoleAssignment
+            {
+                Id = Guid.NewGuid(),
+                UserId = itRepId,
+                RoleName = "ROLE_UNIT_REPRESENTATIVE",
+                OrganizationalUnitId = itUnitId,
+                AssignedAtUtc = DateTime.UtcNow,
+                AssignedByUserId = qmId
+            });
+            db.Store.FixupNavigations();
+
+            var svc = CreateService(db);
+            var req = await svc.CreateRequestAsync(new CreateSubmissionRequestDto
+            {
+                AuditId = itAuditId,
+                Title = "تقرير الجاهزية لكلية تكنولوجيا المعلومات",
+                Description = "رفع ملف التقرير"
+            }, qmId);
+
+            var file = CreatePdfFormFile("it-faculty-report.pdf", "IT Faculty Report Content");
+            var att = await svc.UploadAttachmentAsync(req.Request.Id, file, "تقرير الكلية", itRepId);
+            Assert.NotNull(att);
+
+            var submitted = await svc.SubmitPackageAsync(req.Request.Id, new SubmitSubmissionPackageDto
+            {
+                ExecutiveSummary = "تم رفع تقرير الكلية بنجاح"
+            }, itRepId);
+            Assert.Equal("Submitted", submitted.Request.Status);
+
+            var dl = await svc.DownloadAttachmentAsync(req.Request.Id, att.Id, qmId);
+            Assert.Equal("application/pdf", dl.MimeType);
+            Assert.Equal("it-faculty-report.pdf", dl.FileName);
+            Assert.True(dl.FileBytes.Length > 0);
+        }
+
+        [Fact]
+        public async Task TransitionAuditToEvidenceCollection_AutoCreatesSubmissionRequest_ForOperationalEntity()
+        {
+            using var factory = new InMemoryApiWebApplicationFactory();
+            var db = new InMemoryIsoDbContext(factory.Store);
+            SeedScenarioWithActors(
+                db, out var qmId, out _, out _, out var laId,
+                out _, out var itUnitId, out _, out _, out _);
+            var lawUnit = new OrganizationalUnit
+            {
+                Id = Guid.NewGuid(),
+                Code = "FAC_LAW",
+                NameAr = "كلية الحقوق",
+                NameEn = "Faculty of Law",
+                UnitType = "Faculty",
+                IsActive = true
+            };
+            db.Store.OrganizationalUnits.Add(lawUnit);
+            db.Store.FixupNavigations();
+            var standardId = db.Store.IsoStandards.First().Id;
+            var cycleId = db.Store.AuditCycles.FirstOrDefault()?.Id ?? Guid.NewGuid();
+            if (!db.Store.AuditCycles.Any())
+            {
+                db.Store.AuditCycles.Add(new AuditCycle
+                {
+                    Id = cycleId,
+                    Code = "CYCLE-TEST",
+                    NameAr = "دورة اختبار",
+                    NameEn = "Test Cycle",
+                    StartDate = DateTime.UtcNow.AddDays(-10),
+                    EndDate = DateTime.UtcNow.AddDays(60),
+                    IsActive = true
+                });
+                db.Store.FixupNavigations();
+            }
+
+            using var qmClient = factory.CreateClient();
+            qmClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", MintJwt(qmId, QualityManagerAuthorizationGuard.QualityManagerRole));
+
+            var createResp = await qmClient.PostAsJsonAsync("/api/v1/audits", new
+            {
+                organizationalUnitId = lawUnit.Id,
+                isoStandardId = standardId,
+                auditCycleId = cycleId,
+                leadAuditorUserId = laId,
+                startDate = DateTime.UtcNow.AddDays(1),
+                endDate = DateTime.UtcNow.AddDays(5)
+            });
+            Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+            using var createDoc = System.Text.Json.JsonDocument.Parse(await createResp.Content.ReadAsStringAsync());
+            var createdAuditId = createDoc.RootElement.GetProperty("id").GetGuid();
+
+            using var evReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/audits/{createdAuditId}/transitions");
+            evReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
+            evReq.Content = JsonContent.Create(new { toStatus = "EvidenceCollection" });
+            var transResp = await qmClient.SendAsync(evReq);
+            var transBody = await transResp.Content.ReadAsStringAsync();
+            Assert.True(transResp.IsSuccessStatusCode, $"EvidenceCollection failed ({transResp.StatusCode}): {transBody}");
+
+            var subResp = await qmClient.GetAsync($"/api/v1/submissions?auditId={createdAuditId}");
+            Assert.Equal(HttpStatusCode.OK, subResp.StatusCode);
+            using var subDoc = System.Text.Json.JsonDocument.Parse(await subResp.Content.ReadAsStringAsync());
+            var items = subDoc.RootElement.EnumerateArray().ToList();
+            Assert.Single(items);
+            Assert.Equal("Requested", items[0].GetProperty("status").GetString());
+            Assert.Equal(lawUnit.Id, items[0].GetProperty("organizationalUnitId").GetGuid());
+        }
+
         private sealed class InMemoryAttachmentScanGateway : ISubmissionAttachmentSecurityScanGateway
         {
             private readonly InMemoryIsoDbContext _db;

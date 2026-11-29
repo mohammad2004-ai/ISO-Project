@@ -294,6 +294,30 @@ export default function App() {
     loadData();
   }, []);
 
+  useEffect(() => {
+    if (!currentUser || !currentUser.roles?.includes('ROLE_QUALITY_MANAGER')) return;
+    const silentSync = () => {
+      void Promise.all([
+        fetchDashboardMetrics().catch(() => null),
+        fetchAudits({
+          unitId: filterUnitId || undefined,
+          status: filterStatus || undefined,
+          standardId: filterStandardId || undefined
+        }).catch(() => null)
+      ]).then(([m, a]) => {
+        if (m) setMetrics(m);
+        if (a) setAudits(a);
+      });
+    };
+    const onFocus = () => silentSync();
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(silentSync, 8000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [currentUser, filterUnitId, filterStatus, filterStandardId]);
+
   const toggleLanguage = () => {
     const nextLang = lang === 'ar' ? 'en' : 'ar';
     setLang(nextLang);

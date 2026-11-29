@@ -1412,19 +1412,6 @@ namespace ZU.IsoSystem.Api.Services
             Guid callerUserId,
             CancellationToken cancellationToken = default)
         {
-            var (isAllowed, _, hcUnitId) = await _authz.AuthorizeHealthCenterSubmissionAsync(
-                callerUserId,
-                allowQualityManager: true,
-                allowHealthCenterRep: true,
-                cancellationToken);
-
-            if (!isAllowed || !hcUnitId.HasValue)
-            {
-                throw new SubmissionForbiddenException(
-                    SubmissionErrorCodes.ForbiddenRole,
-                    "تنزيل مرفقات التسليم مقصور على مدير الجودة وممثل المركز الصحي فقط.");
-            }
-
             var request = await _db.UnitSubmissionRequests
                 .AsNoTracking()
                 .FirstOrDefaultAsync(r => r.Id == requestId, cancellationToken);
@@ -1436,11 +1423,25 @@ namespace ZU.IsoSystem.Api.Services
                     "طلب التسليم المطلوب غير موجود.");
             }
 
-            if (request.OrganizationalUnitId != hcUnitId.Value)
+            var (isAllowed, caller, resolvedUnitId) = await _authz.AuthorizeUnitSubmissionAsync(
+                callerUserId,
+                request.OrganizationalUnitId,
+                allowQualityManager: true,
+                allowUnitRep: true,
+                cancellationToken);
+
+            if (!isAllowed)
+            {
+                throw new SubmissionForbiddenException(
+                    SubmissionErrorCodes.ForbiddenRole,
+                    "تنزيل مرفقات التسليم مقصور على مدير الجودة وممثل الجهة التنظيمية المعنية فقط.");
+            }
+
+            if (!caller.IsQualityManager && (!resolvedUnitId.HasValue || request.OrganizationalUnitId != resolvedUnitId.Value))
             {
                 throw new SubmissionForbiddenException(
                     SubmissionErrorCodes.ForbiddenUnitAccess,
-                    "لا يُسمح بتنزيل مرفق خارج نطاق المركز الصحي.");
+                    "لا يُسمح بتنزيل مرفق خارج نطاق الجهة التنظيمية المكلف بها.");
             }
 
             var attachment = await _db.UnitSubmissionAttachments
