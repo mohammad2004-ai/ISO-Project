@@ -34,21 +34,38 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
   const [createOpen, setCreateOpen] = useState(false);
   const [reviewRequestId, setReviewRequestId] = useState<string | null>(null);
 
-  const loadRequests = async () => {
-    setLoading(true);
-    setError(null);
+  const loadRequests = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const data = await listSubmissions();
       setRequests(data);
     } catch (err: unknown) {
-      setError(mapSafeApiError(err, isRtl).message);
+      if (!silent) {
+        setError(mapSafeApiError(err, isRtl).message);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    loadRequests();
+    void loadRequests(false);
+    const intervalId = window.setInterval(() => {
+      void loadRequests(true);
+    }, 5000);
+    const handleFocus = () => {
+      void loadRequests(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
 
   const handleUpdated = async () => {
@@ -105,7 +122,7 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
           )}
           <button
             type="button"
-            onClick={loadRequests}
+            onClick={() => void loadRequests(false)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zu-border bg-white hover:bg-slate-50 text-xs font-semibold text-zu-text disabled:opacity-50"
           >
@@ -204,7 +221,7 @@ export const QmIncomingSubmissionsView: React.FC<QmIncomingSubmissionsViewProps>
           </span>
           <button
             type="button"
-            onClick={loadRequests}
+            onClick={() => void loadRequests(false)}
             className="px-3 py-1 rounded bg-white border border-red-200 font-semibold"
           >
             {isRtl ? 'إعادة المحاولة' : 'Retry'}

@@ -55,7 +55,7 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
     ? unit.nameAr || unit.code
     : unit.nameEn || unit.nameAr || unit.code;
 
-  const loadRequests = useCallback(async () => {
+  const loadRequests = useCallback(async (silent = false) => {
     if (!unit?.id || !unit?.code) {
       setLoadStatus('error');
       setErrorMessage(
@@ -66,10 +66,12 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
       return;
     }
 
-    setLoadStatus('loading');
-    setErrorMessage(null);
-    setRequests([]);
-    setSummary(null);
+    if (!silent) {
+      setLoadStatus('loading');
+      setErrorMessage(null);
+      setRequests([]);
+      setSummary(null);
+    }
 
     try {
       const [data, summaryData] = await Promise.all([
@@ -86,6 +88,7 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
       setSummary(summaryData ?? null);
       setLoadStatus('success');
     } catch (err: unknown) {
+      if (silent) return;
       const mapped = mapSafeApiError(err, isRtl);
       if (mapped.category === 'forbidden' || mapped.category === 'auth') {
         setLoadStatus('forbidden');
@@ -98,7 +101,18 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
   }, [unit.id, unit.code, isRtl]);
 
   useEffect(() => {
-    loadRequests();
+    loadRequests(false);
+    const intervalId = window.setInterval(() => {
+      void loadRequests(true);
+    }, 5000);
+    const handleFocus = () => {
+      void loadRequests(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [loadRequests]);
 
   const isLoaded = loadStatus === 'success';
@@ -194,7 +208,7 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
           <button
             type="button"
             data-testid="unit-submissions-refresh-btn"
-            onClick={loadRequests}
+            onClick={() => void loadRequests(false)}
             disabled={loadStatus === 'loading'}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zu-border bg-white hover:bg-slate-50 text-xs font-semibold text-zu-text disabled:opacity-50"
           >
@@ -292,7 +306,7 @@ export const UnitSubmissionsWorkspace: React.FC<UnitSubmissionsWorkspaceProps> =
           <button
             type="button"
             data-testid="unit-submissions-retry-btn"
-            onClick={loadRequests}
+            onClick={() => void loadRequests(false)}
             className="px-3 py-1 rounded bg-white border border-red-200 font-semibold"
           >
             {isRtl ? 'إعادة المحاولة' : 'Retry'}
