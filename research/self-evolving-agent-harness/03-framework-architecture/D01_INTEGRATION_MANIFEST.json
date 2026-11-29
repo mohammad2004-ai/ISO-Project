@@ -1,0 +1,8 @@
+{
+  "status": "reference_verified_integration_pending",
+  "origin": "accepted local reference, not merged",
+  "package_sha256": "cc8eae6a1bbf754507d2ccbd89d871552a4596246d6c97955e691ef768827e41",
+  "schema_sha256": "ccc20344cfe05a23b998510b3e11e96fa80ca3dc38b93dd0df35347e609d81cb",
+  "validator_sha256": "1cd7296f767aa8000727d81f789a8d6c1530a4d590e9569cd470375fd625a982",
+  "local_review_commit": "83a8258c3fcdaf44f2af0d6d7ae8e601ab305804"
+}
