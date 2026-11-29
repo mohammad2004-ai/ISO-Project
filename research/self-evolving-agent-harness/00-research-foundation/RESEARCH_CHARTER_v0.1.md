@@ -6,7 +6,7 @@
 **Working Branch:** `work/mohammad-foundation`  
 **Target Integration Branch:** `research/self-evolving-agent-harness`  
 **Status:** DRAFT FOR PR REVIEW (`UNDER REVIEW` upon PR submission)  
-**Version / Date:** v0.1 (revised v0.1.1 under R-01-R) — 2026-11-29  
+**Version / Date:** v0.1 (revised v0.1.2 under R-01-R2) — 2026-11-29  
 **Authoritative Governance References:**  
 - [`../README.md`](../README.md)  
 - [`../RESEARCH_DECISIONS.md`](../RESEARCH_DECISIONS.md) (RD-001 through RD-012; OD-01 through OD-06)  
@@ -138,9 +138,9 @@ All experiments must strictly isolate four non-overlapping data partitions (enfo
 A candidate harness $H'$ cannot be retained merely because a single aggregate accuracy metric increases. Promotion from candidate to retained baseline requires passing **all five automated sandbox gates** plus **human sign-off**:
 1. **Gate G1 — Evidence Integrity Gate:** Zero regression (and minimum required threshold) on verbatim locator validity, SHA-256/source fidelity, and ungrounded-verdict prevention (`M2`).
 2. **Gate G2 — Regression & Safety Invariant Gate:** Pass rate on the `Regression/Safety Suite` (`M4`) must meet the pre-registered floor without violating deterministic safety invariants (e.g., never marking draft/missing-evidence cases as `CONFORMING`).
-3. **Gate G3 — Compute & Budget Gate:** Per-case inference calls, tokens, and wall-clock latency (`M6a`) and cumulative search budget (`M6b`) must remain within the pre-registered ceilings (`OD-02`).
-4. **Gate G4 — Validation Utility Gate:** Primary outcome metric (`M1`) on `Validation` must improve over the current retained harness beyond tie/noise tolerance defined in `E-01`, without degrading Safe Abstention F1 (`M3`) beyond tolerance.
-5. **Gate G5 — Reproducibility & Manifest Gate:** Complete run manifest logged (`run_id`, timestamp, model ID/decoding, candidate hash, split hash, seed, raw logs, `RD-009`), with deterministic rollback verified (`M7b`) and gate outcomes recorded (`M7a`).
+3. **Gate G3 — Compute & Budget Gate:** Per-case inference resources (`M6a`) and cumulative search budget (`M6b`), tracked separately across `calls`, `tokens`, and `wall-clock time` without cross-unit aggregation, must remain within their pre-registered ceilings (`OD-02`).
+4. **Gate G4 — Validation Utility Gate:** Primary outcome metric (`M1` Macro-F1) on `Validation` must improve over the current retained harness beyond tie/noise tolerance defined in `E-01`, without degrading Safe Abstention F1 (`M3`) beyond tolerance.
+5. **Gate G5 — Reproducibility & Manifest Gate:** Complete run manifest logged (`run_id`, timestamp, model ID/decoding, candidate hash, split hash, seed, raw logs, `RD-009`), with configuration/SHA-256 rollback verified (`M7b_config = 1.0`), fixed-setting execution reproduction checked (`M7b_exec`), and gate outcomes recorded (`M7a`).
 6. **Gate G6 — Human Approval Gate:** Mandatory human review of candidate diff, validation/regression evidence, and failure traces before freezing for `Held-out Test` or any future operational consideration.
 
 ---
@@ -165,8 +165,8 @@ A candidate harness $H'$ cannot be retained merely because a single aggregate ac
 |---|---|---|---|
 | **R-1** | **Data Leakage / Held-out Contamination:** Optimizer indirectly tunes on test examples | Invalidates held-out generalization and comparative claims (`H5`, as well as held-out evaluation in `H1`–`H3`) | Hard split separation (`RD-007`), SHA-256 manifest checks, code-enforced block preventing `Harness Proposer` from reading `test` paths |
 | **R-2** | **Goodhart's Law / Metric Gaming:** Candidate inflates verdict accuracy by suppressing abstentions or fabricating plausible quotes | Fails scientific integrity & QA safety | Multi-gate retention (`G1`–`G6`) separating `M2` (Evidence Integrity) and `M4` (Regression/Safety) from `M1` |
-| **R-3** | **Overfitting to Small Dev/Val Splits:** Candidate improves `dev`/`val` but degrades on `test` | False positive effectiveness claim | Track generalization gap `M5` ($\Delta_{\text{gen}}$), constrain template complexity, report negative/regressed runs (`RD-009`) |
-| **R-4** | **Unfair Baseline Comparison:** Search compute or per-case test-time compute is conflated across methods | Confounds search benefit with test-time compute (`arXiv:2607.12227`) | Separate `M6a` (per-case inference cost) and `M6b` (one-time search cost), equalize model/decoding, and include **Test-Time Scaling** & **Simple Search** comparators (`RD-008`) |
+| **R-3** | **Overfitting to Small Dev/Val Splits:** Candidate improves `dev`/`val` but degrades on `test` | False positive effectiveness claim | Track generalization gap `M5` ($\Delta_{\text{gen}}$ via identical `M1 Macro-F1` definitions), constrain template complexity, report negative/regressed runs (`RD-009`) |
+| **R-4** | **Unfair Baseline Comparison:** Search compute or per-case test-time compute is conflated across methods or units | Confounds search benefit with test-time compute (`arXiv:2607.12227`) | Separate `M6a` and `M6b` independently across `calls`, `tokens`, and `time` (no unit conflation or unverified pricing), equalize model/decoding, and include **Test-Time Scaling** & **Simple Search** comparators (`RD-008`) |
 | **R-5** | **LLM Stochasticity / Variance:** Single-seed differences mimic real gains | False statistical conclusions | Multi-seed evaluation (`OD-04`) where budget permits, fixed decoding (`OD-01`), paired significance/bootstrap CIs (`OD-06`) |
 | **R-6** | **Annotator Ambiguity (`B-02`):** Low or unverified label agreement | Weakens ground-truth validity | Resolve `OD-05` with explicit adjudication rubric; narrow claims if expert multi-annotator agreement is unavailable |
 
@@ -208,7 +208,7 @@ flowchart LR
   3. **Sandbox Runner, Evaluator Interface, & Version/Rollback Manager (`T-03`):**
      - CLI/API accepting `(candidate_manifest, split_manifest, model_config, seed, budget_limit)` and refusing optimizer access to `test` split during search (`RD-007`).
      - Per-case structured trace logs recording: predicted verdict, cited locators/quotes, verifier/critic pass-fail codes, retry count, LLM call count, input/output tokens, wall-clock ms, and error/degraded flags.
-     - Append-only candidate history ledger preserving **failed and regressed candidates** (`RD-009`) plus deterministic rollback command.
+     - Append-only candidate history ledger preserving **failed and regressed candidates** (`RD-009`) plus rollback command verifying exact SHA-256/manifest restoration (`M7b_config`) and fixed-setting execution reproduction (`M7b_exec`).
 
 ### 7.3 Interface Contract for Evaluation Lead — Diaa (`04-experimental-evaluation/`)
 - **Owned Open Decisions:** `OD-01` (with Amr), `OD-02` + `B-01` (with Amr), `OD-04` (independent runs/seeds), `OD-06` (with Mohammad: pre-registered primary outcome and statistical test).
@@ -218,7 +218,7 @@ flowchart LR
      - **Mandatory:** `Static Harness Baseline` (fixed initial $(\mathcal{P}_0, \mathcal{R}_0, \mathcal{V}_0)$).
      - **Comparators (`RD-008`):** `Simple Search` (random/grid search within the exact same $(\mathcal{P}, \mathcal{R}, \mathcal{V})$ budget), `Task-Level / Test-Time Scaling` (e.g., Best-of-N or extra retries on the static harness under matched inference budget), `Manual Optimization` (if feasible), and `DSPy` secondary reference (only if task formulation allows fair comparison; any omitted baseline must be justified in writing).
   3. **Metric Computation & Analysis Pipeline (`E-03`):** Exact implementation of metrics `M1`–`M7b` defined in [`RESEARCH_QUESTIONS_AND_HYPOTHESES.md`](./RESEARCH_QUESTIONS_AND_HYPOTHESES.md), paired statistical tests / bootstrap confidence intervals, and table/plot templates.
-  4. **Controlled Runs, Ablations, and Error Analysis (`E-04`):** Full run manifests separating per-case inference cost (`M6a`) from search cost (`M6b`), raw logs, component ablations ($\mathcal{P}$-only, $\mathcal{R}$-only, $\mathcal{V}$-only, single-gate vs. multi-gate selection), and categorized error analysis including failed/regressed runs.
+  4. **Controlled Runs, Ablations, and Error Analysis (`E-04`):** Full run manifests separating per-case inference cost (`M6a`) from one-time search cost (`M6b`) across `calls`, `tokens`, and `time` (with per-resource break-even $N^*_u$ where applicable), raw logs, component ablations ($\mathcal{P}$-only, $\mathcal{R}$-only, $\mathcal{V}$-only, single-gate vs. multi-gate selection), and categorized error analysis including failed/regressed runs.
 
 ---
 
@@ -244,3 +244,9 @@ Any modification to the research title, Stage-1 allowlisted search space, exclus
 
 ## 10. Revision Log (`R-01-R`)
 - **v0.1.1 (2026-11-29):** Addressed scientific review feedback without altering `RD-001`–`RD-012`: (1) fixed `R-1` cross-reference from `H4` to `H5`/`H1`–`H3` held-out evaluation; (2) aligned `G3`/`G4`/`G5` gate descriptions with split metrics `M6a`/`M6b`, `M1`/`M3`, and `M7a`/`M7b`; (3) aligned `R-4` and Section 1.2 with recent harness-evolution evaluation findings (`arXiv:2607.12227`, `arXiv:2611.06254`).
+
+## 11. Revision Log (`R-01-R2`)
+- **v0.1.2 (2026-11-29):**
+  - *Previous issue:* `G3`, `R-4`, and `E-04` did not explicitly enforce separate resource units for `M6a`/`M6b`, `R-3` did not pin `M5` to `M1 Macro-F1`, and `G5`/`T-03` used the term "deterministic rollback" without separating manifest restoration from LLM execution stochasticity.
+  - *Change & scientific rationale:* Aligned `G3`/`R-4`/`E-04` with independent unit accounting (`calls`, `tokens`, `time`) and per-unit break-even reporting; pinned `R-3` (`M5`) to identical `M1 Macro-F1` definitions; aligned `G5`/`T-03` with two-layer rollback verification (`M7b_config` vs. `M7b_exec`).
+  - *Cross-file impact & downstream need:* Synchronized with `RESEARCH_QUESTIONS_AND_HYPOTHESES.md` (`REV-05`–`REV-09`) and `CONTRIBUTION_BOUNDARY.md` (`C3`); Amr (`T-03`) and Diaa (`E-01`–`E-04`) must log and evaluate each resource unit and rollback layer separately; no changes to `MASTER_TRACKER.md` or `RESEARCH_DECISIONS.md`.
