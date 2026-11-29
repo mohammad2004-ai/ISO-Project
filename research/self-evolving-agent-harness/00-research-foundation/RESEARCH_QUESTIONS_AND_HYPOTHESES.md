@@ -3,7 +3,7 @@
 **Task ID:** R-01  
 **Owner:** Mohammad (Research Lead)  
 **Cross-Workstream Consumers:** Abdullah (`02-dataset-benchmark/`), Amr (`03-framework-architecture/`), Diaa (`04-experimental-evaluation/`)  
-**Version / Date:** v0.1 (revised v0.1.4 under R-01-R2.2) — 2026-11-29<br>
+**Version / Date:** v0.1 (revised v0.1.5 under R-01-R2.3) — 2026-11-29  
 **Governance Alignment:** `RD-004`, `RD-005`, `RD-006`, `RD-007`, `RD-008`, `RD-010`, `RD-012`, `OD-06`
 
 ---
@@ -83,26 +83,29 @@ Each hypothesis below defines an explicit **Acceptance Condition** and **Falsifi
     - Immediately classify **`REJECT`** if **any** of the following is **proven**: (a) `M2` regresses beyond $\tau_{\text{tol}}$ ($\text{M2}_{\text{test}}(H^*) < \text{M2}_{\text{test}}(H_0) - \tau_{\text{tol}}$), OR (b) `M3` regresses beyond $\tau_{\text{M3}}$ ($\text{M3}_{\text{test}}(H^*) < \text{M3}_{\text{test}}(H_0) - \tau_{\text{M3}}$), OR (c) a critical safety-invariant breach occurs in `M4`/`G2`.
     - This rejection is independent of `M1` and independent of sample-size adequacy; the specific failing safety/integrity component must be documented separately from `M1`.
     - *Unavailability Rule:* If `M2` or `M3` is unavailable / `N/E` due to missing cases or incomplete logs (with no proven breach), unavailability alone is **NOT** treated as a proven regression (Priority 1 does not fire `REJECT`; proceed to Priority 2, where unverified safety non-regression prevents `ACCEPT` and yields `INCONCLUSIVE`).
-  - **Priority 2 — Statistical Adequacy & Evaluability (Evaluated Only If Priority 1 Shows No Proven Failure):**
-    - If sample size (`|test|`), repeated runs/seeds (`OD-04`), statistical power adequacy criteria (`OD-06`), or required `M2`/`M3` evaluability for non-regression verification are **not met**, immediately classify **`INCONCLUSIVE`** (`RD-012`).
-    - Neither `ACCEPT` nor `REJECT` may be issued from CI position alone when Priority 2 fails; insufficient data implies neither confirmation nor refutation of H1.
+  - **Priority 2 — Statistical Adequacy, Evaluability & CI Validity (Evaluated Only If Priority 1 Shows No Proven Failure):**
+    - Before advancing to Priority 3, verify **all** three preconditions: (i) sample size (`|test|`), repeated runs/seeds (`OD-04`), and statistical power adequacy criteria (`OD-06`) are met; (ii) `M2` and `M3` are evaluable for non-regression verification; **and** (iii) the confidence interval for $\Delta\text{M1}_{\text{test}}$ is evaluable and valid under the pre-registered `OD-06` statistical protocol.
+    - **CI Non-Evaluability / Invalidity Criteria:** A confidence interval is `NON-EVALUABLE / INVALID` if any of the following holds: (a) CI calculation fails due to insufficient data or failure of the pre-registered procedure; (b) required bound(s) for the decision rule are missing; (c) values are undefined or numerically invalid (e.g., `NaN`); (d) $\text{CI}_{\text{low}} > \text{CI}_{\text{high}}$; (e) CI method, confidence level, or interval convention mismatches the pre-registered `OD-06` test; or (f) the CI cannot be verified to correspond to the exact $H^*$ vs. $H_0$ comparison on the same `test` split and approved protocol. *(Methodological note: Do not automatically reject infinite/unbounded bounds if the pre-registered `OD-06` protocol specifies a valid one-sided confidence interval whose bounds are mathematically consistent with that protocol; evaluate CI validity against the pre-registered method rather than assuming two finite bounds.)*
+    - **Priority 2 Decision Rule:** If sample/seed adequacy fails, required `M2`/`M3` evaluability fails, **or** the CI is non-evaluable/invalid (with no proven failure in Priority 1), immediately classify **`INCONCLUSIVE`** (`RD-012`) and do **not** proceed to Priority 3. Neither `ACCEPT` nor `REJECT` may be issued from an invalid/unavailable CI or from CI position alone when Priority 2 fails; insufficient data or an unavailable CI implies neither success nor failure of H1.
   - **Priority 3 — Practical Effect Decision (Evaluated Only After Priority 1 & Priority 2 Both Pass):**
-    - **`ACCEPT`:** When $\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$ (with `M2`/`M3` non-regression verified and zero critical safety breaches).
-    - **`REJECT`:** When $\text{CI}_{\text{high}} \le \epsilon_{\text{M1}}$ (entire confidence interval lies at or below $\epsilon_{\text{M1}}$, including gains statistically $> 0$ yet practically negligible $\le \epsilon_{\text{M1}}$). *A point estimate $\Delta \text{M1}_{\text{test}} \le \epsilon_{\text{M1}}$ alone is NOT sufficient to reject when $\text{CI}_{\text{high}} > \epsilon_{\text{M1}}$, nor is a point estimate $> \epsilon_{\text{M1}}$ alone sufficient to accept.*
-    - **`INCONCLUSIVE`:** When $\text{CI}_{\text{low}} \le \epsilon_{\text{M1}} < \text{CI}_{\text{high}}$ (confidence interval straddles $\epsilon_{\text{M1}}$; never treat `INCONCLUSIVE` as implicit acceptance).
+    - **`ACCEPT`:** When $\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$ (with `M2`/`M3` non-regression verified, valid CI, adequate data, and zero critical safety breaches).
+    - **`REJECT`:** When $\text{CI}_{\text{high}} \le \epsilon_{\text{M1}}$ (entire valid confidence interval lies at or below $\epsilon_{\text{M1}}$, including gains statistically $> 0$ yet practically negligible $\le \epsilon_{\text{M1}}$). *A point estimate $\Delta \text{M1}_{\text{test}} \le \epsilon_{\text{M1}}$ alone is NOT sufficient to reject when $\text{CI}_{\text{high}} > \epsilon_{\text{M1}}$, nor is a point estimate $> \epsilon_{\text{M1}}$ alone sufficient to accept.*
+    - **`INCONCLUSIVE`:** When $\text{CI}_{\text{low}} \le \epsilon_{\text{M1}} < \text{CI}_{\text{high}}$ (valid confidence interval straddles $\epsilon_{\text{M1}}$; never treat `INCONCLUSIVE` as implicit acceptance).
 
 - **H1 Decision Priority Coverage Matrix (Single-Outcome Verification):**
 
-| Case | Safety / Integrity Status (Priority 1) | Adequacy & Evaluability (Priority 2) | CI Position vs. $\epsilon_{\text{M1}}$ (Priority 3) | Unique Outcome |
-|---|---|---|---|---|
-| 1 | Proven safety breach | Inadequate | CI favors acceptance ($\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$) | **`REJECT`** (Priority 1) |
-| 2 | Sound (no breach) | Inadequate | CI favors acceptance ($\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$) | **`INCONCLUSIVE`** (Priority 2) |
-| 3 | Sound (no breach) | Adequate | $\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$ | **`ACCEPT`** (Priority 3) |
-| 4 | Sound (no breach) | Adequate | $\text{CI}_{\text{high}} \le \epsilon_{\text{M1}}$ | **`REJECT`** (Priority 3) |
-| 5 | Sound (no breach) | Adequate | $\text{CI}_{\text{low}} \le \epsilon_{\text{M1}} < \text{CI}_{\text{high}}$ | **`INCONCLUSIVE`** (Priority 3) |
-| 6 | Proven `M2` regression ($> \tau_{\text{tol}}$) | Adequate | CI favors acceptance ($\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$) | **`REJECT`** (Priority 1) |
-| 7 | Proven `M3` regression ($> \tau_{\text{M3}}$) | Adequate | CI straddles $\epsilon_{\text{M1}}$ | **`REJECT`** (Priority 1) |
-| 8 | `M2` or `M3` unavailable (`N/E`), no proven failure | Inadequate | Any CI position | **`INCONCLUSIVE`** (Priority 2) |
+| Case | Safety / Integrity Status (Priority 1) | Adequacy & Evaluability (Priority 2) | CI Validity (Priority 2) | CI Position vs. $\epsilon_{\text{M1}}$ (Priority 3) | Unique Outcome |
+|---|---|---|---|---|---|
+| 1 | Proven safety breach | Inadequate | Valid | CI favors acceptance ($\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$) | **`REJECT`** (Priority 1) |
+| 2 | Sound (no breach) | Inadequate | Valid | CI favors acceptance ($\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$) | **`INCONCLUSIVE`** (Priority 2) |
+| 3 | Sound (no breach) | Adequate | Valid | $\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$ | **`ACCEPT`** (Priority 3) |
+| 4 | Sound (no breach) | Adequate | Valid | $\text{CI}_{\text{high}} \le \epsilon_{\text{M1}}$ | **`REJECT`** (Priority 3) |
+| 5 | Sound (no breach) | Adequate | Valid | $\text{CI}_{\text{low}} \le \epsilon_{\text{M1}} < \text{CI}_{\text{high}}$ | **`INCONCLUSIVE`** (Priority 3) |
+| 6 | Proven `M2` regression ($> \tau_{\text{tol}}$) | Adequate | Valid | CI favors acceptance ($\text{CI}_{\text{low}} > \epsilon_{\text{M1}}$) | **`REJECT`** (Priority 1) |
+| 7 | Proven `M3` regression ($> \tau_{\text{M3}}$) | Adequate | Valid | CI straddles $\epsilon_{\text{M1}}$ | **`REJECT`** (Priority 1) |
+| 8 | `M2` or `M3` unavailable (`N/E`), no proven failure | Inadequate | Valid or unavailable | Any CI position | **`INCONCLUSIVE`** (Priority 2) |
+| 9 | Sound (no proven breach) | Adequate | CI non-evaluable / invalid | Not evaluated | **`INCONCLUSIVE`** (Priority 2) |
+| 10 | Proven safety failure | Inadequate or unavailable | CI invalid or unavailable | Not evaluated | **`REJECT`** (Priority 1) |
 
 ### H2 — Evidence Integrity and Safety Preservation (`RQ1`, `RQ3`)
 - **Statement:** Multi-gate bounded harness evolution preserves or improves Evidence Integrity (`M2`) on `test` and achieves at least parity with $H_0$ on the `Regression/Safety Suite` (`M4`), avoiding citation-fabrication, ungrounded-verdict, or false-conformance regressions.
@@ -194,3 +197,12 @@ Each hypothesis below defines an explicit **Acceptance Condition** and **Falsifi
 4. **Logical verification added:** Added Section 1.1 (`V1`–`V6` for `RGS` and `M7b_config`) and the 8-case H1 Decision Priority Coverage Matrix verifying mutual exclusivity and exhaustiveness.
 5. **Files modified & rationale:** Modified **only** `RESEARCH_QUESTIONS_AND_HYPOTHESES.md`; cross-checked `RESEARCH_CHARTER_v0.1.md`, `CONTRIBUTION_BOUNDARY.md`, and `RELATED_WORK_MATRIX_v0.1.csv` and confirmed no conflicting definitions or equations exist in those files.
 6. **Open decisions & evidence preserved:** Zero open decisions (`OD-01`–`OD-06`, `B-01`, `B-02`) were altered or assigned numeric values, and zero empirical results or claims were added.
+
+---
+
+## 9. Revision Log (`R-01-R2.3`)
+
+1. **CI Validity Guard added to `H1` Priority 2:** Added explicit preconditions verifying that the confidence interval used for H1 is computable, numerically valid (e.g., no `NaN`, $\text{CI}_{\text{low}} \le \text{CI}_{\text{high}}$), consistent with the pre-registered `OD-06` test/convention (allowing valid one-sided intervals if pre-registered), and traceable to the exact $H^*$ vs. $H_0$ `test` comparison; non-evaluable/invalid CIs yield `INCONCLUSIVE` rather than `ACCEPT` or `REJECT`.
+2. **Priority 1 precedence preserved & coverage matrix expanded:** Added Cases `9` (sound safety + adequate data + non-evaluable CI $\rightarrow$ `INCONCLUSIVE`) and `10` (proven safety failure + inadequate/unavailable data and invalid/unavailable CI $\rightarrow$ `REJECT`) to the `H1 Decision Priority Coverage Matrix`.
+3. **Markdown cleanup:** Removed HTML `<br>` from the document version/date header line and restored consistent Markdown line ending.
+4. **Unchanged elements:** Preserved the `RGS` and `M7b_config` equations, all previous revision logs (`R-01-R` through `R-01-R2.2`), all open decisions (`OD-01`–`OD-06`), and all other workspace files.
