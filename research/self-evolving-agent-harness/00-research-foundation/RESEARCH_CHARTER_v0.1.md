@@ -6,7 +6,7 @@
 **Working Branch:** `work/mohammad-foundation`  
 **Target Integration Branch:** `research/self-evolving-agent-harness`  
 **Status:** DRAFT FOR PR REVIEW (`UNDER REVIEW` upon PR submission)  
-**Version / Date:** v0.1 (revised v0.1.2 under R-01-R2) — 2026-11-29  
+**Version / Date:** v0.1 (revised v0.1.3 under R-01-R2.1) — 2026-11-29  
 **Authoritative Governance References:**  
 - [`../README.md`](../README.md)  
 - [`../RESEARCH_DECISIONS.md`](../RESEARCH_DECISIONS.md) (RD-001 through RD-012; OD-01 through OD-06)  
@@ -29,7 +29,7 @@ Multi-agent LLM pipelines decompose this workflow into specialized roles (e.g., 
 ### 1.2 Scientific Problem
 Prior automated optimization and self-evolving agent research leaves a concrete methodological gap for high-assurance, evidence-grounded QA:
 - **Weight-tuning approaches** (e.g., Self-RAG) modify underlying model parameters via fine-tuning, requiring training data and compute that prevent modular, checkpoint-fixed harness comparison and complicate governance.
-- **Unrestricted or executable code-space / graph-topology evolution** (e.g., ADAS, AFlow, EvoMAC, Darwin Gödel Machine, HarnessFlow) allows an optimizer to rewrite Python source code or restructure agent execution workflows. In compliance auditing, unrestricted code modification risks bypassing deterministic provenance invariants, altering human-review gates, or introducing unverified control flows. Moreover, recent critical evaluation work (`arXiv:2607.12227`) demonstrates that automatic harness evolution can overfit evaluation benchmarks and fail to outperform simple test-time scaling unless evaluated with strict train/test separation and matched compute budgets.
+- **Unrestricted or executable code-space / graph-topology evolution** (e.g., ADAS, AFlow, EvoMAC, Darwin Gödel Machine, HarnessFlow) allows an optimizer to rewrite Python source code or restructure agent execution workflows. In compliance auditing, unrestricted code modification risks bypassing deterministic provenance invariants, altering human-review gates, or introducing unverified control flows. Moreover, recent critical evaluation work (`arXiv:2607.12227`) distinguishes cross-task `Harness Evolution` from task-specific `Harness Scaling`, showing that cross-task `Harness Evolution` can overfit search benchmarks and fail to outperform simple test-time scaling unless evaluated with strict train/test separation and matched compute budgets.
 - **Prompt-only optimizers** (e.g., OPRO, EvoPrompt, Promptbreeder) optimize instruction strings in isolation against a single aggregate task metric, ignoring coupled retrieval hyperparameters and verification/abstention thresholds, and rarely enforce multi-gate regression and citation-integrity constraints.
 
 Therefore, the scientific problem addressed by this study is: **How can an evaluation-driven, weight-free optimizer safely evolve a bounded multi-agent harness across coupled prompt, retrieval, and verification parameters to improve QA decision quality without degrading evidence integrity, safe abstention, or held-out generalization?**
@@ -140,7 +140,7 @@ A candidate harness $H'$ cannot be retained merely because a single aggregate ac
 2. **Gate G2 — Regression & Safety Invariant Gate:** Pass rate on the `Regression/Safety Suite` (`M4`) must meet the pre-registered floor without violating deterministic safety invariants (e.g., never marking draft/missing-evidence cases as `CONFORMING`).
 3. **Gate G3 — Compute & Budget Gate:** Per-case inference resources (`M6a`) and cumulative search budget (`M6b`), tracked separately across `calls`, `tokens`, and `wall-clock time` without cross-unit aggregation, must remain within their pre-registered ceilings (`OD-02`).
 4. **Gate G4 — Validation Utility Gate:** Primary outcome metric (`M1` Macro-F1) on `Validation` must improve over the current retained harness beyond tie/noise tolerance defined in `E-01`, without degrading Safe Abstention F1 (`M3`) beyond tolerance.
-5. **Gate G5 — Reproducibility & Manifest Gate:** Complete run manifest logged (`run_id`, timestamp, model ID/decoding, candidate hash, split hash, seed, raw logs, `RD-009`), with configuration/SHA-256 rollback verified (`M7b_config = 1.0`), fixed-setting execution reproduction checked (`M7b_exec`), and gate outcomes recorded (`M7a`).
+5. **Gate G5 — Reproducibility & Manifest Gate:** Complete run manifest logged (`run_id`, timestamp, model ID/decoding, candidate hash, split hash, seed, raw logs, `RD-009`), with Level 1 configuration/SHA-256/deterministic-rule restoration verified (`M7b_config = 1.0`), Level 2 LLM execution stability metrics (`M7b_exec`: `VA`, `CLA`, `RGS`, or `N/E` if preconditions fail) reported without conflation, and gate outcomes recorded (`M7a`).
 6. **Gate G6 — Human Approval Gate:** Mandatory human review of candidate diff, validation/regression evidence, and failure traces before freezing for `Held-out Test` or any future operational consideration.
 
 ---
@@ -208,7 +208,7 @@ flowchart LR
   3. **Sandbox Runner, Evaluator Interface, & Version/Rollback Manager (`T-03`):**
      - CLI/API accepting `(candidate_manifest, split_manifest, model_config, seed, budget_limit)` and refusing optimizer access to `test` split during search (`RD-007`).
      - Per-case structured trace logs recording: predicted verdict, cited locators/quotes, verifier/critic pass-fail codes, retry count, LLM call count, input/output tokens, wall-clock ms, and error/degraded flags.
-     - Append-only candidate history ledger preserving **failed and regressed candidates** (`RD-009`) plus rollback command verifying exact SHA-256/manifest restoration (`M7b_config`) and fixed-setting execution reproduction (`M7b_exec`).
+     - Append-only candidate history ledger preserving **failed and regressed candidates** (`RD-009`) plus rollback verification command enforcing Level 1 (`M7b_config`: exact manifest/config/SHA-256/deterministic-rule parity) and logging Level 2 (`M7b_exec`: $R \ge 2$ repeated runs computing `VA`, `CLA`, `RGS`, divergence traces, and `N/E` status if runtime/logs are incomplete, per [`RESEARCH_QUESTIONS_AND_HYPOTHESES.md`](./RESEARCH_QUESTIONS_AND_HYPOTHESES.md)).
 
 ### 7.3 Interface Contract for Evaluation Lead — Diaa (`04-experimental-evaluation/`)
 - **Owned Open Decisions:** `OD-01` (with Amr), `OD-02` + `B-01` (with Amr), `OD-04` (independent runs/seeds), `OD-06` (with Mohammad: pre-registered primary outcome and statistical test).
@@ -231,9 +231,9 @@ Per [`../RESEARCH_DECISIONS.md`](../RESEARCH_DECISIONS.md), the following open d
 | `OD-01` | Exact base model/checkpoint & decoding settings | Amr + Diaa | Required before `T-02` baselines and `E-01` lock |
 | `OD-02` / `B-01` | Available compute, runtime, & token/call budget | Amr + Diaa | Required to size `dev`/`val` iterations and baseline fairness |
 | `OD-03` | Corpus size & QA domain/case coverage | Abdullah + Mohammad | Required to finalize `D-01`–`D-03` and statistical power expectation |
-| `OD-04` | Number of independent runs/seeds | Diaa | Required for variance quantification in `E-01` |
+| `OD-04` | Number of independent runs/seeds (including $R \ge 2$ for `M7b_exec`) | Diaa | Required for variance quantification and `M7b_exec` in `E-01` |
 | `OD-05` / `B-02` | Ground-truth adjudicators & agreement procedure | Abdullah + Mohammad | Required to validate `D-02` label reliability |
-| `OD-06` | Exact primary outcome & statistical test | Diaa + Mohammad | Must be pre-registered before inspecting comparative results |
+| `OD-06` | Exact primary outcome, statistical test/CI rule, $\alpha$, $\epsilon_{\text{M1}}$, $\tau_{\text{tol}}$, $\tau_{\text{M3}}$, $\Delta_{\text{gen}}^{\max}$, and `M7b_exec` floor | Diaa + Mohammad | Must be pre-registered before inspecting comparative results |
 
 ---
 
@@ -250,3 +250,10 @@ Any modification to the research title, Stage-1 allowlisted search space, exclus
   - *Previous issue:* `G3`, `R-4`, and `E-04` did not explicitly enforce separate resource units for `M6a`/`M6b`, `R-3` did not pin `M5` to `M1 Macro-F1`, and `G5`/`T-03` used the term "deterministic rollback" without separating manifest restoration from LLM execution stochasticity.
   - *Change & scientific rationale:* Aligned `G3`/`R-4`/`E-04` with independent unit accounting (`calls`, `tokens`, `time`) and per-unit break-even reporting; pinned `R-3` (`M5`) to identical `M1 Macro-F1` definitions; aligned `G5`/`T-03` with two-layer rollback verification (`M7b_config` vs. `M7b_exec`).
   - *Cross-file impact & downstream need:* Synchronized with `RESEARCH_QUESTIONS_AND_HYPOTHESES.md` (`REV-05`–`REV-09`) and `CONTRIBUTION_BOUNDARY.md` (`C3`); Amr (`T-03`) and Diaa (`E-01`–`E-04`) must log and evaluate each resource unit and rollback layer separately; no changes to `MASTER_TRACKER.md` or `RESEARCH_DECISIONS.md`.
+
+## 12. Revision Log (`R-01-R2.1`)
+- **v0.1.3 (2026-11-29):**
+  1. *Previous issue:* `Section 1.2` referred generically to automatic harness evolution in `arXiv:2607.12227` without noting its distinction from task-specific `Harness Scaling`; `G5` and `T-03` lacked explicit linkage to the operational `M7b_exec` sub-metrics (`VA`, `CLA`, `RGS`, `N/E`), and `OD-04`/`OD-06` did not list `M7b_exec` runs $R$ or `H1` tolerance parameters explicitly.
+  2. *Change implemented:* Clarified `Harness Evolution` vs. `Harness Scaling` in Section 1.2; aligned `G5` and `T-03` with Level 1 (`M7b_config`) and Level 2 (`M7b_exec`: `VA`, `CLA`, `RGS`, `N/E`); updated `OD-04` and `OD-06` descriptions to reflect open parameters without setting numeric values.
+  3. *Justification & source:* `arXiv:2607.12227v4` (Secs. 3.4–3.5) and `RD-009` / `OD-04` / `OD-06` consistency requirements.
+  4. *Cross-file impact & downstream task:* Synchronized with `RESEARCH_QUESTIONS_AND_HYPOTHESES.md` (`REV-10`–`REV-11`) and `CONTRIBUTION_BOUNDARY.md` (`v0.1.3`); Amr (`T-03`) and Diaa (`E-01`, `E-03`, `E-04`) must implement the two-level rollback verification and lock `OD-04`/`OD-06`.
