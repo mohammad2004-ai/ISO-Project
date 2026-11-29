@@ -6,7 +6,7 @@
 **Working Branch:** `work/mohammad-foundation`  
 **Target Integration Branch:** `research/self-evolving-agent-harness`  
 **Status:** DRAFT FOR PR REVIEW (`UNDER REVIEW` upon PR submission)  
-**Version / Date:** v0.1 — 2026-11-28  
+**Version / Date:** v0.1 (revised v0.1.1 under R-01-R) — 2026-11-29  
 **Authoritative Governance References:**  
 - [`../README.md`](../README.md)  
 - [`../RESEARCH_DECISIONS.md`](../RESEARCH_DECISIONS.md) (RD-001 through RD-012; OD-01 through OD-06)  
@@ -29,7 +29,7 @@ Multi-agent LLM pipelines decompose this workflow into specialized roles (e.g., 
 ### 1.2 Scientific Problem
 Prior automated optimization and self-evolving agent research leaves a concrete methodological gap for high-assurance, evidence-grounded QA:
 - **Weight-tuning approaches** (e.g., Self-RAG) modify underlying model parameters via fine-tuning, requiring training data and compute that prevent modular, checkpoint-fixed harness comparison and complicate governance.
-- **Unrestricted code-space or graph-topology evolution** (e.g., ADAS, AFlow, EvoMAC, Darwin Gödel Machine) allows an optimizer to rewrite arbitrary Python code or restructure agent communication topologies. In compliance auditing, unrestricted self-modification can bypass deterministic provenance invariants, alter human-review gates, or introduce unverified control flows.
+- **Unrestricted or executable code-space / graph-topology evolution** (e.g., ADAS, AFlow, EvoMAC, Darwin Gödel Machine, HarnessFlow) allows an optimizer to rewrite Python source code or restructure agent execution workflows. In compliance auditing, unrestricted code modification risks bypassing deterministic provenance invariants, altering human-review gates, or introducing unverified control flows. Moreover, recent critical evaluation work (`arXiv:2607.12227`) demonstrates that automatic harness evolution can overfit evaluation benchmarks and fail to outperform simple test-time scaling unless evaluated with strict train/test separation and matched compute budgets.
 - **Prompt-only optimizers** (e.g., OPRO, EvoPrompt, Promptbreeder) optimize instruction strings in isolation against a single aggregate task metric, ignoring coupled retrieval hyperparameters and verification/abstention thresholds, and rarely enforce multi-gate regression and citation-integrity constraints.
 
 Therefore, the scientific problem addressed by this study is: **How can an evaluation-driven, weight-free optimizer safely evolve a bounded multi-agent harness across coupled prompt, retrieval, and verification parameters to improve QA decision quality without degrading evidence integrity, safe abstention, or held-out generalization?**
@@ -136,11 +136,11 @@ All experiments must strictly isolate four non-overlapping data partitions (enfo
 
 ### 5.2 Multi-Gate Candidate Acceptance Policy (`RD-006`)
 A candidate harness $H'$ cannot be retained merely because a single aggregate accuracy metric increases. Promotion from candidate to retained baseline requires passing **all five automated sandbox gates** plus **human sign-off**:
-1. **Gate G1 — Evidence Integrity Gate:** Zero regression (and minimum required threshold) on verbatim locator validity, SHA-256/source fidelity, and absence of fabricated citations (`M2`).
+1. **Gate G1 — Evidence Integrity Gate:** Zero regression (and minimum required threshold) on verbatim locator validity, SHA-256/source fidelity, and ungrounded-verdict prevention (`M2`).
 2. **Gate G2 — Regression & Safety Invariant Gate:** Pass rate on the `Regression/Safety Suite` (`M4`) must meet the pre-registered floor without violating deterministic safety invariants (e.g., never marking draft/missing-evidence cases as `CONFORMING`).
-3. **Gate G3 — Compute & Budget Gate:** Mean per-case LLM calls, tokens, and wall-clock latency (`M6`) must remain within the pre-registered budget ceiling (`OD-02`).
-4. **Gate G4 — Validation Utility Gate:** Primary outcome metric (`M1` / `M3`) on `Validation` must improve over the current retained harness beyond tie/noise tolerance defined in `E-01`.
-5. **Gate G5 — Reproducibility & Manifest Gate:** Complete run manifest logged (`run_id`, timestamp, model ID/decoding, candidate hash, split hash, seed, raw logs, `RD-009`).
+3. **Gate G3 — Compute & Budget Gate:** Per-case inference calls, tokens, and wall-clock latency (`M6a`) and cumulative search budget (`M6b`) must remain within the pre-registered ceilings (`OD-02`).
+4. **Gate G4 — Validation Utility Gate:** Primary outcome metric (`M1`) on `Validation` must improve over the current retained harness beyond tie/noise tolerance defined in `E-01`, without degrading Safe Abstention F1 (`M3`) beyond tolerance.
+5. **Gate G5 — Reproducibility & Manifest Gate:** Complete run manifest logged (`run_id`, timestamp, model ID/decoding, candidate hash, split hash, seed, raw logs, `RD-009`), with deterministic rollback verified (`M7b`) and gate outcomes recorded (`M7a`).
 6. **Gate G6 — Human Approval Gate:** Mandatory human review of candidate diff, validation/regression evidence, and failure traces before freezing for `Held-out Test` or any future operational consideration.
 
 ---
@@ -163,10 +163,10 @@ A candidate harness $H'$ cannot be retained merely because a single aggregate ac
 
 | Risk ID | Risk Description | Impact | Mitigation |
 |---|---|---|---|
-| **R-1** | **Data Leakage / Held-out Contamination:** Optimizer indirectly tunes on test examples | Invalidates generalization claims (`H4`) | Hard split separation (`RD-007`), SHA-256 manifest checks, code-enforced block preventing `Harness Proposer` from reading `test` paths |
+| **R-1** | **Data Leakage / Held-out Contamination:** Optimizer indirectly tunes on test examples | Invalidates held-out generalization and comparative claims (`H5`, as well as held-out evaluation in `H1`–`H3`) | Hard split separation (`RD-007`), SHA-256 manifest checks, code-enforced block preventing `Harness Proposer` from reading `test` paths |
 | **R-2** | **Goodhart's Law / Metric Gaming:** Candidate inflates verdict accuracy by suppressing abstentions or fabricating plausible quotes | Fails scientific integrity & QA safety | Multi-gate retention (`G1`–`G6`) separating `M2` (Evidence Integrity) and `M4` (Regression/Safety) from `M1` |
-| **R-3** | **Overfitting to Small Dev/Val Splits:** Candidate improves `dev`/`val` but degrades on `test` | False positive effectiveness claim | Track generalization gap $\Delta_{\text{val}} - \Delta_{\text{held-out}}$ (`M5`), constrain template complexity, report negative/regressed runs (`RD-009`) |
-| **R-4** | **Unfair Baseline Comparison:** Optimizer consumes far more inference compute than static baseline | Confounds search benefit with test-time compute | Equalize model/decoding and include budget-tracked **Test-Time Scaling** & **Simple Search** comparators (`RD-008`) |
+| **R-3** | **Overfitting to Small Dev/Val Splits:** Candidate improves `dev`/`val` but degrades on `test` | False positive effectiveness claim | Track generalization gap `M5` ($\Delta_{\text{gen}}$), constrain template complexity, report negative/regressed runs (`RD-009`) |
+| **R-4** | **Unfair Baseline Comparison:** Search compute or per-case test-time compute is conflated across methods | Confounds search benefit with test-time compute (`arXiv:2607.12227`) | Separate `M6a` (per-case inference cost) and `M6b` (one-time search cost), equalize model/decoding, and include **Test-Time Scaling** & **Simple Search** comparators (`RD-008`) |
 | **R-5** | **LLM Stochasticity / Variance:** Single-seed differences mimic real gains | False statistical conclusions | Multi-seed evaluation (`OD-04`) where budget permits, fixed decoding (`OD-01`), paired significance/bootstrap CIs (`OD-06`) |
 | **R-6** | **Annotator Ambiguity (`B-02`):** Low or unverified label agreement | Weakens ground-truth validity | Resolve `OD-05` with explicit adjudication rubric; narrow claims if expert multi-annotator agreement is unavailable |
 
@@ -217,8 +217,8 @@ flowchart LR
   2. **Baseline Implementations (`E-02`):**
      - **Mandatory:** `Static Harness Baseline` (fixed initial $(\mathcal{P}_0, \mathcal{R}_0, \mathcal{V}_0)$).
      - **Comparators (`RD-008`):** `Simple Search` (random/grid search within the exact same $(\mathcal{P}, \mathcal{R}, \mathcal{V})$ budget), `Task-Level / Test-Time Scaling` (e.g., Best-of-N or extra retries on the static harness under matched inference budget), `Manual Optimization` (if feasible), and `DSPy` secondary reference (only if task formulation allows fair comparison; any omitted baseline must be justified in writing).
-  3. **Metric Computation & Analysis Pipeline (`E-03`):** Exact implementation of metrics `M1`–`M7` defined in [`RESEARCH_QUESTIONS_AND_HYPOTHESES.md`](./RESEARCH_QUESTIONS_AND_HYPOTHESES.md), paired statistical tests / bootstrap confidence intervals, and table/plot templates.
-  4. **Controlled Runs, Ablations, and Error Analysis (`E-04`):** Full run manifests, raw logs, component ablations ($\mathcal{P}$-only, $\mathcal{R}$-only, $\mathcal{V}$-only, single-gate vs. multi-gate selection), and categorized error analysis including failed/regressed runs.
+  3. **Metric Computation & Analysis Pipeline (`E-03`):** Exact implementation of metrics `M1`–`M7b` defined in [`RESEARCH_QUESTIONS_AND_HYPOTHESES.md`](./RESEARCH_QUESTIONS_AND_HYPOTHESES.md), paired statistical tests / bootstrap confidence intervals, and table/plot templates.
+  4. **Controlled Runs, Ablations, and Error Analysis (`E-04`):** Full run manifests separating per-case inference cost (`M6a`) from search cost (`M6b`), raw logs, component ablations ($\mathcal{P}$-only, $\mathcal{R}$-only, $\mathcal{V}$-only, single-gate vs. multi-gate selection), and categorized error analysis including failed/regressed runs.
 
 ---
 
@@ -239,3 +239,8 @@ Per [`../RESEARCH_DECISIONS.md`](../RESEARCH_DECISIONS.md), the following open d
 
 ## 9. Charter Change Control
 Any modification to the research title, Stage-1 allowlisted search space, exclusion boundaries, dataset split rules, or primary evaluation methodology requires a dated Architecture/Research Decision Record in `decisions/` and an update to [`../RESEARCH_DECISIONS.md`](../RESEARCH_DECISIONS.md) approved by the Research Lead (`Mohammad`).
+
+---
+
+## 10. Revision Log (`R-01-R`)
+- **v0.1.1 (2026-11-29):** Addressed scientific review feedback without altering `RD-001`–`RD-012`: (1) fixed `R-1` cross-reference from `H4` to `H5`/`H1`–`H3` held-out evaluation; (2) aligned `G3`/`G4`/`G5` gate descriptions with split metrics `M6a`/`M6b`, `M1`/`M3`, and `M7a`/`M7b`; (3) aligned `R-4` and Section 1.2 with recent harness-evolution evaluation findings (`arXiv:2607.12227`, `arXiv:2611.06254`).
