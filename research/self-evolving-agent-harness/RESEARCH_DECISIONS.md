@@ -58,6 +58,20 @@ Use synthetic, public, or explicitly authorized and appropriately de-identified 
 **Status:** APPROVED  
 The immediate target is a small, reproducible proof of concept and preliminary evaluation. If time, data quality, reviewer availability, or compute prevents a statistically defensible study, describe the work as preliminary and narrow the claims. Do not fabricate completion or significance.
 
+### RD-013 — Evidence Integrity and Evidential Support Semantics
+**Status:** APPROVED — 2026-11-29  
+**Decision owner:** Mohammad (Research Lead)
+
+The canonical `M2 — Evidence Integrity Rate (EIR)` measures both citation integrity and whether the cited evidence actually supports an evidence-bearing verdict under the applicable audit criterion. Authenticity of a source, a correct verbatim quotation, and a valid locator are necessary but not sufficient when the cited material is irrelevant or collectively insufficient to justify the verdict.
+
+For **Regime A — Evidence-Bearing Verdicts** (`CONFORMING` or evidence-backed `NON_CONFORMING`), `e_i = 1` only when all of the following hold: (1) at least one citation is provided; (2) every citation resolves to a valid dossier `document_id` and `file_hash_sha256`; (3) every `verbatim_quote` matches its referenced locator under canonical whitespace normalization; (4) no ineligible source type (`DRAFT`, `TEMPLATE`, `AUDIT_REPORT`) is cited as the sole operational conformance proof; and (5) the cited evidence, considered collectively against the applicable criterion and dossier, is relevant and sufficient to support the specific verdict issued. If any condition fails, including an empty citation set or inadequate evidential support, `e_i = 0`.
+
+**Regime B — Legitimate Abstention / Non-Evidence Verdicts** and **Regime C — Improper Abstention** retain their existing definitions and equations unchanged. In Regime C, improper abstention continues to be penalized under `M1`/`M3`; an empty citation set may still receive `e_i = 1` under `M2`, which does not imply that the abstention was correct.
+
+Measurement responsibilities remain distinct: `M1` evaluates QA verdict classification; `M2` evaluates citation integrity and evidential support for asserted evidence-bearing verdicts; `M3` evaluates safe abstention/escalation; and `M4` evaluates deterministic regression and safety invariants.
+
+The evidential-support condition must be operationalized through `D-02` and the `OD-05 / B-02` adjudication procedure. Reviewers assess whether the cited evidence supports the issued verdict under the applicable criterion, not merely whether the predicted class matches the gold label. Unresolved support judgments must be explicitly recorded and must not be silently treated as successful or omitted without documenting their impact on metric evaluability. This decision defines no empirical result or metric value.
+
 ## Open decisions — must be resolved and recorded before the relevant experiment
 
 | ID | Decision | Owner(s) | Required resolution |
@@ -74,3 +88,4 @@ The immediate target is a small, reproducible proof of concept and preliminary e
 | Decision ID | Date | Change | Requested by | Approved by | Impact |
 |---|---|---|---|---|---|
 | Initial register | 2026-11-28 | Created initial approved research boundaries from the accepted research guide and sprint agreement | Research team | Mohammad | Establishes the initial scope |
+| RD-013 | 2026-11-29 | Approved the expanded M2 semantics: citation integrity plus relevance and collective evidential sufficiency for evidence-bearing verdicts; preserved Regimes B/C and assigned D-02/OD-05 adjudication requirements | Mohammad | Mohammad | Synchronize the canonical M2 definition across R-01, D-02 and E-01; no empirical results implied |
