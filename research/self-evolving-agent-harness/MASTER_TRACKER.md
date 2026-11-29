@@ -25,7 +25,7 @@
 | D-01 | Dataset specification and data rights/provenance | Abdullah | Dataset card, sources, inclusion/exclusion criteria | NOT STARTED |
 | D-02 | Annotation protocol and ground-truth schema | Abdullah | Label definitions, examples, adjudication rules | NOT STARTED |
 | D-03 | Dataset splits and leakage controls | Abdullah | Development/validation/held-out/regression manifests and hashes | NOT STARTED |
-| T-01 | Existing-code reuse and isolation assessment | Amr | File-level reuse report; confirmation no production paths are changed | UNDER REVIEW |
+| T-01 | Existing-code reuse and isolation assessment | Amr | File-level reuse report; confirmation no production paths are changed | ACCEPTED |
 | T-02 | Minimal harness optimizer and candidate representation | Amr | Runnable prototype, versioned candidate, bounded change space | NOT STARTED |
 | T-03 | Sandbox, evaluator interface, trace and rollback/version records | Amr | Reproduction commands, tests, example run records | NOT STARTED |
 | E-01 | Experimental protocol and fixed resource budget | Diaa | Protocol specifying model, settings, data, seeds, budgets and repetitions | NOT STARTED |
@@ -51,7 +51,7 @@ Add one entry per reviewed task:
 
 | Date/time (UTC) | Task ID | Reviewer | Decision | Findings / required changes | Commit or PR |
 |---|---|---|---|---|---|
-| — | — | — | — | No reviews recorded yet | — |
+| 2026-11-29 (UTC date; time not specified) | T-01 | Mohammad | ACCEPTED | Final review confirms alignment with R-01-R2.4 and RD-013; change scope and diff verification accepted. | `aee1533f296a9c9fc3708f7a2e629e02b66e724e` |
 
 ## Blocker log
 
