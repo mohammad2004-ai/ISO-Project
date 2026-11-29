@@ -22,12 +22,12 @@
 | R-01 | Research Charter v0.1: scope, problem, contribution boundary, RQs and hypotheses | Mohammad | Approved charter in `00-research-foundation/` | NOT STARTED |
 | R-02 | Related-work verification and comparison matrix | Mohammad | Primary-source links, bibliographic metadata, method/limitation comparison | NOT STARTED |
 | R-03 | Research claim and evidence ledger | Mohammad | Every material claim linked to a source or experiment | IN PROGRESS |
-| D-01 | Dataset specification and data rights/provenance | Abdullah | Dataset card, sources, inclusion/exclusion criteria | NOT STARTED |
+| D-01 | Dataset specification and data rights/provenance | Abdullah | Dataset card, sources, inclusion/exclusion criteria | ACCEPTED |
 | D-02 | Annotation protocol and ground-truth schema | Abdullah | Label definitions, examples, adjudication rules | NOT STARTED |
 | D-03 | Dataset splits and leakage controls | Abdullah | Development/validation/held-out/regression manifests and hashes | NOT STARTED |
 | T-01 | Existing-code reuse and isolation assessment | Amr | File-level reuse report; confirmation no production paths are changed | ACCEPTED |
 | T-02 | Minimal harness optimizer and candidate representation | Amr | Runnable prototype, versioned candidate, bounded change space | ACCEPTED |
-| T-03 | Sandbox, evaluator interface, trace and rollback/version records | Amr | Reproduction commands, tests, example run records | NOT STARTED |
+| T-03 | Sandbox, evaluator interface, trace and rollback/version records | Amr | Reproduction commands, tests, example run records | IN PROGRESS |
 | E-01 | Experimental protocol and fixed resource budget | Diaa | Protocol specifying model, settings, data, seeds, budgets and repetitions | NOT STARTED |
 | E-02 | Baseline implementations/configurations | Diaa | Static baseline and feasible comparison baselines, all documented | NOT STARTED |
 | E-03 | Metrics, statistical plan and analysis templates | Diaa | Metric definitions, confidence intervals/tests, table/plot templates | NOT STARTED |
@@ -53,6 +53,7 @@ Add one entry per reviewed task:
 |---|---|---|---|---|---|
 | 2026-11-29 (UTC date; time not specified) | T-01 | Mohammad | ACCEPTED | Final review confirms alignment with R-01-R2.4 and RD-013; change scope and diff verification accepted. | `aee1533f296a9c9fc3708f7a2e629e02b66e724e` |
 | 2026-11-29 (UTC date; time not specified) | T-02 | Mohammad | ACCEPTED | Synthetic prototype accepted after technical review; deep immutability, authenticated provenance and persistent registry remain T-03 requirements. | `2f1d741ab053c2636ff1b27f8a5e889914900847` |
+| 2026-11-29 (UTC date; time not specified) | D-01 | Mohammad | ACCEPTED | Administrative correction per Research Lead; acceptance applies to locally reviewed version, not a merged branch. | Local reviewed version; SHA not supplied |
 
 ## Blocker log
 
