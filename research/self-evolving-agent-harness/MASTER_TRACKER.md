@@ -25,7 +25,7 @@
 | D-01 | Dataset specification and data rights/provenance | Abdullah | Dataset card, sources, inclusion/exclusion criteria | NOT STARTED |
 | D-02 | Annotation protocol and ground-truth schema | Abdullah | Label definitions, examples, adjudication rules | NOT STARTED |
 | D-03 | Dataset splits and leakage controls | Abdullah | Development/validation/held-out/regression manifests and hashes | NOT STARTED |
-| T-01 | Existing-code reuse and isolation assessment | Amr | File-level reuse report; confirmation no production paths are changed | NOT STARTED |
+| T-01 | Existing-code reuse and isolation assessment | Amr | File-level reuse report; confirmation no production paths are changed | UNDER REVIEW |
 | T-02 | Minimal harness optimizer and candidate representation | Amr | Runnable prototype, versioned candidate, bounded change space | NOT STARTED |
 | T-03 | Sandbox, evaluator interface, trace and rollback/version records | Amr | Reproduction commands, tests, example run records | NOT STARTED |
 | E-01 | Experimental protocol and fixed resource budget | Diaa | Protocol specifying model, settings, data, seeds, budgets and repetitions | NOT STARTED |
