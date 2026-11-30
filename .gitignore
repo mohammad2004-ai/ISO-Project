@@ -85,4 +85,5 @@ scripts/.enterprise.pids.json
 /release-artifacts/*.tar
 /release-artifacts/*.zip
 *.pdf
+!docs/**/*.pdf
 
