@@ -83,24 +83,42 @@ class Registry:
                 raise ValueError('not a fresh registry')
             self.db.execute('INSERT INTO identity VALUES (?,1)', (self.stream_id,))
         self._fault("bootstrap_pending")
-        self.store.create_if_absent(HeadAnchor(self.stream_id,0,ZERO,0))
+        genesis = HeadAnchor(self.stream_id,0,ZERO,0)
+        self.store.create_if_absent(genesis)
         self._fault("bootstrap_anchor")
-        with self.db:
-            self.db.execute('UPDATE identity SET pending=0')
-            self._fault("bootstrap_clear")
+        self._finalize(genesis, "bootstrap_clear")
 
-    def _verify(self):
-        if self.db.execute('SELECT id,pending FROM identity').fetchall() != [(self.stream_id,0)]:
+    def _check_identity(self, pending):
+        if self.db.execute('SELECT id,pending FROM identity').fetchall() != [(self.stream_id,pending)]:
             raise ValueError('identity mismatch or pending recovery')
+
+    def _journal_head(self):
         head, seq = ZERO, 0
         for i,(n,body,h) in enumerate(self.db.execute('SELECT seq,body,hash FROM journal ORDER BY seq'),1):
             if n != i or hashlib.sha256(canonical([head,n,body.hex()])).hexdigest() != h:
                 raise ValueError('journal integrity failure')
             head, seq = h, n
-        expected = HeadAnchor(self.stream_id,seq,head,seq)
+        return HeadAnchor(self.stream_id,seq,head,seq)
+
+    def _verify(self):
+        self._check_identity(0)
+        expected = self._journal_head()
         if self.store.read(self.stream_id) != expected:
             raise ValueError('external head mismatch')
         return expected
+
+    def _finalize(self, expected, fault_point):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            self._check_identity(1)
+            if self._journal_head() != expected:
+                raise ValueError('finalization journal mismatch')
+            if self.store.read(self.stream_id) != expected:
+                raise ValueError('external head mismatch')
+            cur = self.db.execute('UPDATE identity SET pending=0 WHERE id=? AND pending=1', (self.stream_id,))
+            if cur.rowcount != 1:
+                raise ValueError('finalization identity rowcount mismatch')
+            self._fault(fault_point)
 
     def verify(self):
         with self.db:
@@ -120,12 +138,7 @@ class Registry:
         new = HeadAnchor(self.stream_id,seq,h,old.generation+1)
         self.store.compare_and_set(old,new)
         self._fault("append_anchor")
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            if self.store.read(self.stream_id) != new:
-                raise ValueError('external head mismatch')
-            self.db.execute('UPDATE identity SET pending=0')
-            self._fault("append_clear")
+        self._finalize(new, "append_clear")
         self._fault("append_done")
         return h
 
