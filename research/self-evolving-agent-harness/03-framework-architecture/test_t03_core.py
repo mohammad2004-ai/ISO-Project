@@ -1,5 +1,6 @@
 import pytest,hmac
 from t03_core import *
+from head_anchor import TestAnchorStore
 
 def test_snapshot():
     x={'P':{'a':['x']}}; s=Snapshot.capture(x); x['P']['a'].append('y'); s.restore()['P']['a'].append('z'); assert s.restore()=={'P':{'a':['x']}}
@@ -17,7 +18,7 @@ def test_gates():
     with pytest.raises(ValueError): require_gates(g+[g[0]])
     with pytest.raises(ValueError): require_gates(g,True)
 def test_registry(tmp_path):
-    p=tmp_path/'registry.db'; r=Registry(p); s=Snapshot.capture({'P':{}}); h=r.append('candidate',{'hash':s.sha256}); assert Registry(p).verify(h)==h
+    p=tmp_path/'registry.db'; store=TestAnchorStore(tmp_path/'anchor.db'); r=Registry(p,store,'r'); r.bootstrap(); s=Snapshot.capture({'P':{}}); h=r.append('candidate',{'hash':s.sha256}); assert Registry(p,store,'r').verify()==h
     assert r.rollback(s,s.sha256)=={'P':{}}
     with pytest.raises(ValueError): r.rollback(s,'b'*64)
     r.db.execute('UPDATE journal SET body=? WHERE seq=1',(b'bad',)); r.db.commit()
@@ -46,8 +47,8 @@ def test_capability_denial(split):
 
 @pytest.mark.parametrize('sql',["DELETE FROM journal WHERE seq=1","DELETE FROM journal WHERE seq=2","UPDATE journal SET hash='bad' WHERE seq=1","UPDATE journal SET body=(SELECT body FROM journal WHERE seq=2) WHERE seq=1"])
 def test_registry_adversarial(tmp_path,sql):
-    r=Registry(tmp_path/'r.db'); r.append('one',{}); head=r.append('two',{}); r.db.execute(sql); r.db.commit()
-    with pytest.raises(ValueError): r.verify(head)
+    r=Registry(tmp_path/'r.db',TestAnchorStore(tmp_path/'anchor.db'),'r'); r.bootstrap(); r.append('one',{}); head=r.append('two',{}); r.db.execute(sql); r.db.commit()
+    with pytest.raises(ValueError): r.verify()
 
 def test_lifecycle():
     g=tuple(Gate(gate=f'G{i}',outcome='PASS',reason='fixture',evidence='a'*64) for i in range(1,6))

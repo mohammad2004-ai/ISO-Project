@@ -80,36 +80,7 @@ def require_gates(gates, human=False):
     if len(gates)!=len(expected) or {g.gate for g in gates}!=expected or any(g.outcome!='PASS' or g.evidence is None for g in gates):
         raise ValueError('missing or nonpassing gate')
 
-class Registry:
-    """Trusted single-service SQLite journal; external head pin needed for truncation detection."""
-    def __init__(self,path):
-        self.db=sqlite3.connect(path)
-        self.db.execute('CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, body BLOB NOT NULL, hash TEXT NOT NULL)')
-        self.db.commit()
-    def verify(self, expected_head=None):
-        head='0'*64
-        for i,(seq,body,h) in enumerate(self.db.execute('SELECT seq,body,hash FROM journal ORDER BY seq'),1):
-            if seq!=i or digest(canonical([head,seq,body.hex()]))!=h:
-                raise ValueError('journal integrity failure')
-            head=h
-        if expected_head is not None and head!=expected_head:
-            raise ValueError('head mismatch')
-        return head
-    def append(self,kind,payload):
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            head=self.verify()
-            seq=self.db.execute('SELECT count(*) FROM journal').fetchone()[0]+1
-            body=canonical({'kind':kind,'payload':payload})
-            h=digest(canonical([head,seq,body.hex()]))
-            self.db.execute('INSERT INTO journal VALUES (?,?,?)',(seq,body,h))
-        return h
-    def rollback(self,snapshot,expected_hash):
-        if snapshot.sha256!=expected_hash:
-            raise ValueError('rollback mismatch')
-        value=snapshot.restore()
-        self.append('rollback',{'restored_hash':expected_hash})
-        return value
+from head_anchor import Registry
 
 class Approval(Strict):
     candidate_hash: Hash
