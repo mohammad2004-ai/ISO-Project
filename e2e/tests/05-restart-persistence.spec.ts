@@ -118,10 +118,9 @@ test.describe('05. Cross-Restart Persistence Verification (After Fresh Backend R
     await expect(polDetailModal.getByText(new RegExp(state.auditId.slice(0, 8))).first()).toBeVisible();
     await polDetailModal.locator('button:has(svg)').first().click();
 
-    // Verify restored Quality Officers management tab & preserved appointment history survive backend restart
+    // Verify restored Quality Officers management section & preserved appointment history survive backend restart
     await page.getByTestId('nav-governance-tab').click();
-    await expect(page.getByTestId('nav-submission-officer-tab')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('nav-quality-officers-tab').click();
+    await expect(page.getByTestId('hc-rep-section')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('qo-management-section')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('qo-status-badge-HEALTH_CENTER')).toContainText(/غير مكلّف|Unassigned/i, { timeout: 10000 });
     await page.getByTestId('qo-history-btn-HEALTH_CENTER').click();
