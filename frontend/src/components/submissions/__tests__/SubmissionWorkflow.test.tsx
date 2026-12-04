@@ -414,4 +414,20 @@ describe('Phase 2B Submission Workflow UI', () => {
     fireEvent.click(screen.getByTestId('qm-open-create-submission-btn'));
     expect(await screen.findByTestId('qm-create-submission-title-input')).toBeTruthy();
   });
+
+  it('6. QmIncomingSubmissionsView triggers silent refresh when window regains focus', async () => {
+    vi.mocked(api.listSubmissions).mockResolvedValue([
+      { ...baseSummary, status: 'Submitted', latestRevisionNumber: 1 },
+    ]);
+    vi.mocked(api.getEligibleSubmissionAudits).mockResolvedValue([]);
+
+    render(<QmIncomingSubmissionsView isRtl={true} />);
+    await screen.findByText('تسليم تقرير السلامة الدوائية');
+    const callsBeforeFocus = vi.mocked(api.listSubmissions).mock.calls.length;
+
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => {
+      expect(vi.mocked(api.listSubmissions).mock.calls.length).toBeGreaterThan(callsBeforeFocus);
+    });
+  });
 });
