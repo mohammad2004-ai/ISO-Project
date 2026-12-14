@@ -59,6 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/filter-repo-venv/bin/git-filter-repo" \
+            --force \
             --sensitive-data-removal \
             --invert-paths \
             --path secrete/
