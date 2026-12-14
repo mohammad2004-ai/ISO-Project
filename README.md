@@ -1,162 +1,151 @@
-# Zarqa University ISO Management System (ZU-ISO-System)
+# ZU-ISO-System
 
-**Institutional Quality Management & Audit Automation System — Zarqa University**  
-Built for ISO 21001 / ISO 9001 compliance governance, evidence management, audit cycles, and quality operations.
+**Institutional Internal Audit & Quality Assurance Management System**
 
----
+ZU-ISO-System is a university-oriented platform designed to support quality assurance and internal audit operations through dedicated organizational workspaces, controlled audit workflows, evidence management, governance, corrective actions, reporting, and optional AI-assisted review.
 
-## 1. System Overview & V1 Operational Scope
+> **Current milestone:** `V2.0.0-rc2` — Release Candidate  
+> **Release tag:** [v2.0.0-rc2](https://github.com/mohammad2004-ai/ISO-Project/tree/v2.0.0-rc2)
 
-ZU-ISO-System provides an institutional governance and quality assurance platform for Zarqa University.
-
-### Authoritative V1 Scope
-- **Primary Operational Actor**: University-Level Quality Manager (`ROLE_QUALITY_MANAGER`).
-- **First Operational Pilot Unit**: Zarqa University Health Center (`HEALTH_CENTER`).
-- **Core Operational Capabilities**:
-  1. Health Center quality operations management and monitoring.
-  2. Audit cycle management, scheduling, and lifecycle state transitions.
-  3. Evidence repository management (uploading, versioning, SHA-256 fingerprinting, requirement mapping).
-  4. ISO 21001 requirements monitoring and compliance tracking.
-  5. Receiving and reviewing internal audit reports.
-  6. Nonconformities, CARs, and corrective actions tracking.
-  7. Quality policies, document control, and institutional records management.
+The V2 project-owned development and release-candidate validation scope is complete. This status does **not** mean that the system has been deployed to, or formally accepted for production operation by, the university.
 
 ---
 
-## 2. Architecture & Tech Stack
+## Overview
 
-| Layer | Technology | Key Components |
-|---|---|---|
-| **Backend API** | .NET 10 (C# 13) | ASP.NET Core Web API, JSON Storage Engine, EF Core compatible |
-| **AI Service (MAS)** | Python 3.11+ | FastAPI, LangGraph, Ollama (air-gapped local inference), RapidFuzz, PyMuPDF, SQLite checkpoints |
-| **Frontend** | React 19, TypeScript 5.7+ | Vite 8, Tailwind CSS 4, Lucide Icons |
-| **Database** | Native JSON Storage / PG Compatible | Atomic multi-file transactions, WAL journaling, crash recovery |
-| **Security** | JWT (HMAC-SHA256, 256-bit min) | PBKDF2 password hashing, lexical SQL scanner, anti-tamper evidence store |
+The V2 architecture is designed around **23 operational entities**:
 
----
+- 16 colleges.
+- 7 administrative and service entities.
 
-## 3. Directory Layout
+Each entity has a dedicated workspace and scoped operational experience. The platform also provides a university-level Quality Manager workspace for centralized oversight.
+
+The interface supports **Arabic (RTL)** and **English (LTR)**.
+
+## Core capabilities
+
+- Institutional workspaces and entity registry.
+- Role-based access control and server-side authorization.
+- Representative assignment, replacement, revocation, and assignment history.
+- Audit planning, execution, lifecycle management, and review.
+- Checklist and institutional catalogue management.
+- Evidence submission, versioning, integrity tracking, and review.
+- Findings, nonconformities, and Corrective Action Plans (CAP).
+- Policies, procedures, and controlled quality records.
+- Traceable audit events and reporting.
+- Optional AI-assisted document and evidence analysis.
+
+## Architecture and technology
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 19, TypeScript, Vite |
+| Backend API | ASP.NET Core, .NET 10, C# |
+| AI advisory service | Python, FastAPI, LangGraph |
+| Local model runtime | Ollama (optional; model availability is environment-dependent) |
+| Persistence in the RC2 project scope | Native JSON-based storage |
+| Automated testing | xUnit, Vitest, pytest, Playwright |
+
+The AI service is an **optional advisory component**. Its outputs are intended to support human review; it does not replace authorized human decisions regarding evidence acceptance, audit findings, or audit closure.
+
+## Repository structure
 
 ```text
-ZU-ISO-System/
-├── ai-service/                      # Python Multi-Agent Advisory Service (ZU-AuditIntel)
-│   ├── config/                      # Loopback & air-gap fail-closed configuration
-│   ├── data_definitions/            # Declarative YAML checklists, standards, & entities
-│   ├── src/                         # FastAPI server, LangGraph orchestration, agents
-│   └── tests/                       # Unit & multi-agent integration test suites
-├── backend/
-│   ├── ZU.IsoSystem.Api/             # ASP.NET Core .NET 10 Web API
-│   │   ├── Controllers/             # RESTful API Controllers
-│   │   ├── Data/                    # DbContext & catalog seedings
-│   │   ├── Infrastructure/          # JSON Storage Engine, concurrency, lexical scanners
-│   │   ├── Models/                  # Entities, DTOs, Configuration
-│   │   └── Services/                # Application & Domain Services (AI client, reports, etc.)
-│   └── ZU.IsoSystem.Api.Tests/       # xUnit integration & unit test suite
-├── database/
-│   ├── backups/                     # Preserved PostgreSQL database dumps (.dump)
-│   ├── migrations/                  # Approved production migrations and rollbacks
-│   └── scripts/                     # Adversarial verification test suites
-├── docs/
-│   ├── analysis/                    # Manual analysis & regulatory cross-references
-│   ├── architecture/                # System architecture, ADRs, and workflows
-│   ├── frontend-design/             # UI specifications, design guidelines, mockups
-│   ├── hardening/                   # Hardening reports and provenance audits
-│   ├── historical-reports/          # Preserved historical milestone reports (Stages 1–6)
-│   └── reference/                   # University audit manual PDF & regulatory materials
-├── frontend/
-│   ├── public/                      # Static assets & SVG icons (favicon.svg)
-│   └── src/
-│       ├── components/              # React components (audits, auth, evidence, modals)
-│       ├── services/                # Axios/Fetch API client layer
-│       ├── types/                   # TypeScript domain contracts
-│       ├── App.tsx                  # Main Quality Manager workspace
-│       └── main.tsx                 # Application entry point
-├── scratch/                         # Scratch utilities and test scripts
-├── scripts/                         # Database bootstrap & setup scripts
-└── .gitignore                       # Repository-level ignore definitions
+.
+├── ai-service/       # Python AI advisory service and agent workflows
+├── backend/          # ASP.NET Core API and automated tests
+├── database/         # Project-owned database utilities and scripts
+├── docs/             # Architecture, governance, verification, and release docs
+├── e2e/              # Browser end-to-end tests
+├── frontend/         # React and TypeScript application
+├── scripts/          # Development and verification scripts
+├── .env.example      # Example environment configuration
+└── .gitignore        # Build, local, and university-source exclusions
 ```
 
----
+Original university-provided source materials (including internal reports, questionnaires, checklists, policies, and working documents) are intentionally excluded from the public repository under the local `/secrete/` path. Project-authored architecture, implementation, and verification documentation remains in `docs/`.
 
-## 4. Running the Application
+## Local development
 
-### Backend Prerequisites & Configuration
-- **Prerequisites**: .NET 10 SDK, PostgreSQL 14+ (or Docker).
-- **Configuration**:
-  Set the following environment variables (or configure via User Secrets):
-  ```bash
-  export ISO_DATABASE_CONNECTION_STRING="Host=localhost;Port=5432;Database=zu_iso_db;Username=zu_iso_user;Password=YOUR_SECURE_PASSWORD;Ssl Mode=Prefer;"
-  export JWT_SECRET_KEY="YOUR_MINIMUM_32_CHAR_SECURE_JWT_SECRET_KEY_HERE"
-  ```
-- **Run the API**:
-  ```bash
-  dotnet run --project backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj
-  ```
+### Prerequisites
 
-### Frontend Prerequisites & Run
-- **Prerequisites**: Node.js 20+, npm 10+.
-- **Install & Run**:
-  ```bash
-  cd frontend
-  npm install
-  npm run dev
-  ```
-  The application will be available at `http://localhost:5173`.
+- .NET 10 SDK.
+- Node.js and npm compatible with the frontend toolchain.
+- Python 3.11 or later for the optional AI service.
+- Ollama and a compatible local model only when exercising local model inference.
 
-### AI Advisory Service (Python MAS — ZU-AuditIntel)
-- **Prerequisites**: Python 3.11+, local Ollama instance (e.g. `qwen2.5:3b`).
-- **Connection to .NET API**:
-  The .NET backend connects to the Python MAS over loopback via `AiServiceSettings` in `appsettings.json`:
-  ```json
-  "AiServiceSettings": {
-    "BaseUrl": "http://127.0.0.1:8001",
-    "Enabled": false,
-    "ConnectTimeoutSeconds": 5,
-    "HealthTimeoutSeconds": 5,
-    "TimeoutSeconds": 90
-  }
-  ```
-  Set `"Enabled": true` when running the service. The service binds strictly to loopback (`127.0.0.1:8001`) with cloud APIs disabled fail-closed.
-- **Run the Service**:
-  ```bash
-  cd ai-service
-  pip install -r requirements.txt
-  python -m src.api
-  ```
-- **Advisory Principle**: All AI advisory outputs (`/api/v1/analyze-audit`) are strictly advisory (`advisory_only=true`, `review_state=PROPOSED_BY_SYSTEM`). Final acceptance, evidence promotion, and audit decisions rest exclusively with the Quality Manager (`ROLE_QUALITY_MANAGER`).
+### Backend
 
----
+From the repository root:
 
-## 5. Automated Validation & Testing
+```bash
+dotnet restore backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj
+dotnet run --project backend/ZU.IsoSystem.Api/ZU.IsoSystem.Api.csproj
+```
 
-### Frontend Tests & Quality Checks
+### Frontend
+
 ```bash
 cd frontend
-npm run lint      # Runs oxlint static analysis (0 errors)
-npm test          # Runs vitest test suite (46 passed tests)
-npm run build     # Compiles production TypeScript build
+npm ci
+npm run dev
 ```
 
-### Backend Tests
-```bash
-# Unit, Storage Engine, and Security Tests
-dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj
-```
+### AI advisory service (optional)
 
-### AI Service Tests (Python MAS)
 ```bash
 cd ai-service
-pytest tests/test_packaging_and_config.py tests/test_fastapi_service.py tests/test_critic_feedback_and_reliability.py
+python -m venv .venv
+# Activate the virtual environment, then:
+pip install -r requirements.txt
+python -m src.api
 ```
 
----
+Review the root and service-level `.env.example` files and the relevant application settings before running services together. Do not commit local credentials, university source records, uploaded evidence, or runtime data.
 
-## 6. Forensic Reports
+## Verification snapshot
 
-Comprehensive cleanup deliverables generated during repository forensics:
-- [`FORENSIC_FILE_INVENTORY.md`](file:///c:/Users/moham/Desktop/ISO%20Frontend/FORENSIC_FILE_INVENTORY.md)
-- [`UNUSED_FILES_AND_DEPENDENCY_REPORT.md`](file:///c:/Users/moham/Desktop/ISO%20Frontend/UNUSED_FILES_AND_DEPENDENCY_REPORT.md)
-- [`SECURITY_CLEANUP_REPORT.md`](file:///c:/Users/moham/Desktop/ISO%20Frontend/SECURITY_CLEANUP_REPORT.md)
-- [`V1_SCOPE_ALIGNMENT_REPORT.md`](file:///c:/Users/moham/Desktop/ISO%20Frontend/V1_SCOPE_ALIGNMENT_REPORT.md)
-- [`CLEANUP_CHANGELOG.md`](file:///c:/Users/moham/Desktop/ISO%20Frontend/CLEANUP_CHANGELOG.md)
-- [`FINAL_CLEANUP_ACCEPTANCE_REPORT.md`](file:///c:/Users/moham/Desktop/ISO%20Frontend/FINAL_CLEANUP_ACCEPTANCE_REPORT.md)
+The V2 Release Candidate verification record includes:
+
+| Area | Recorded result |
+|---|---:|
+| Backend automated tests | 775 / 775 passed |
+| Frontend Vitest tests | 106 / 106 passed |
+| Python AI-service tests | 218 passed; 2 skipped; 2 deselected |
+| Representative entity browser sessions | 23 / 23 verified |
+
+Additional validation covered frontend build and linting, authorization and entity isolation, security/dependency checks, performance and concurrency, and backup/restore rehearsal.
+
+**Documented limitation:** live Ollama-dependent AI browser tests were not executed during the final RC validation because the local inference runtime was unavailable. The verification record also documents the remaining environment and operational limitations of the Release Candidate.
+
+Run the relevant suites in your own environment before modifying or deploying the system:
+
+```bash
+dotnet test backend/ZU.IsoSystem.Api.Tests/ZU.IsoSystem.Api.Tests.csproj
+
+cd frontend
+npm ci
+npm run lint
+npm test
+npm run build
+
+cd ../ai-service
+python -m pytest
+```
+
+## Release and scope
+
+- Version: `2.0.0-rc2`
+- Status: Release Candidate.
+- Main branch contains the V2 promotion and subsequent repository-maintenance commits.
+- University-owned infrastructure, production deployment, and institutional go-live are not claimed by this repository.
+
+See the `docs/` directory for architecture decisions, governance baselines, implementation records, verification evidence, and release documentation.
+
+## Repository
+
+[github.com/mohammad2004-ai/ISO-Project](https://github.com/mohammad2004-ai/ISO-Project)
+
+## License
+
+No open-source license is currently declared. All rights not expressly granted remain reserved; obtain permission before redistributing or reusing this project.
