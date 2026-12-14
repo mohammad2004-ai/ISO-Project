@@ -1,0 +1,102 @@
+name: Rewrite repository history to remove university source archive
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/rewrite-university-source-history.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: university-source-history-rewrite
+  cancel-in-progress: false
+
+jobs:
+  rewrite:
+    name: Rewrite remote Git refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout all repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install git-filter-repo in the hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/filter-repo-venv"
+          "$RUNNER_TEMP/filter-repo-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/filter-repo-venv/bin/python" -m pip install "git-filter-repo>=2.47"
+          "$RUNNER_TEMP/filter-repo-venv/bin/git-filter-repo" --version
+
+      - name: Fetch every remote branch and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --force --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+
+          while IFS= read -r remote_ref; do
+            branch_name="${remote_ref#refs/remotes/origin/}"
+            if [[ "$branch_name" == "HEAD" ]]; then
+              continue
+            fi
+            git update-ref "refs/heads/$branch_name" "$(git rev-parse "$remote_ref")"
+          done < <(git for-each-ref --format='%(refname)' refs/remotes/origin/)
+
+          echo "Branches prepared for rewrite:"
+          git for-each-ref --format='%(refname:strip=2)' refs/heads/ | sort
+          echo "Tags prepared for rewrite:"
+          git for-each-ref --format='%(refname:strip=2)' refs/tags/ | sort
+
+      - name: Remove the university source archive from all branch and tag history
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/filter-repo-venv/bin/git-filter-repo" \
+            --sensitive-data-removal \
+            --invert-paths \
+            --path secrete/
+
+          echo "First changed commits reported by git-filter-repo:"
+          if [[ -f .git/filter-repo/commit-map ]]; then
+            head -n 30 .git/filter-repo/commit-map
+          fi
+
+          if git rev-list --objects --all | grep -E '(^| )secrete/'; then
+            echo "ERROR: a secrete/ path is still reachable from a rewritten local ref."
+            exit 1
+          fi
+
+      - name: Force-push rewritten branches and tags to GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          REMOTE_URL="https://github.com/${GITHUB_REPOSITORY}.git"
+
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" push --force --prune "$REMOTE_URL" \
+            'refs/heads/*:refs/heads/*' \
+            'refs/tags/*:refs/tags/*'
+
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch --force --prune "$REMOTE_URL" \
+            '+refs/heads/*:refs/verify/heads/*' \
+            '+refs/tags/*:refs/verify/tags/*'
+
+          if git rev-list --objects --all | grep -E '(^| )secrete/'; then
+            echo "ERROR: verification found a secrete/ path reachable after the remote push."
+            exit 1
+          fi
+
+          echo "Verified remote branches:"
+          git for-each-ref --format='%(refname:strip=3)' refs/verify/heads/ | sort
+          echo "Verified remote tags:"
+          git for-each-ref --format='%(refname:strip=3)' refs/verify/tags/ | sort
+          echo "No secrete/ paths are reachable from the rewritten branch and tag refs."
