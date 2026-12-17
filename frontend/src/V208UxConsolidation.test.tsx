@@ -7,6 +7,13 @@ import * as api from './services/api';
 import type { DashboardMetrics, OrganizationalUnit, PolicyDto } from './types/api';
 
 vi.mock('./services/api', () => ({
+  fetchDetailedHealth: vi.fn().mockResolvedValue({
+    status: 'Healthy',
+    database: 'Connected',
+    environment: 'Development',
+    aiEnabled: true,
+    activeAcademicCycle: '2026/2027',
+  }),
   runV2CatalogueImportDryRun: vi.fn(),
   runLegacyBackfillDryRun: vi.fn(),
   fetchPolicies: vi.fn(),

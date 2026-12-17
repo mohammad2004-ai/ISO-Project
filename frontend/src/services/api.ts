@@ -219,6 +219,23 @@ export async function fetchHealth(): Promise<HealthStatus> {
   return res.json();
 }
 
+export interface DetailedHealthStatus {
+  status: string;
+  database: string;
+  environment: string;
+  aiEnabled: boolean;
+  activeAcademicCycle?: string;
+  scannerContractStatus?: string;
+}
+
+export async function fetchDetailedHealth(): Promise<DetailedHealthStatus> {
+  const res = await authFetch(`${API_BASE}/health/details`);
+  if (!res.ok) {
+    throw new Error(`Detailed health check failed with HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
 export async function fetchDashboardMetrics(): Promise<DashboardMetrics> {
   const res = await authFetch(`${API_BASE}/dashboard/metrics`);
   if (!res.ok) {

@@ -1,6 +1,6 @@
 import os
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -84,7 +84,7 @@ class AuditPipeline:
             lead_auditor=lead_auditor,
             audit_team=audit_team,
             status="DRAFT",
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         self.repository.save_audit_session(session)
@@ -144,7 +144,7 @@ class AuditPipeline:
                 session_id=session_id,
                 manifest_hash_sha256="0" * 64,
                 total_documents=0,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 documents=[],
             )
             self.repository.save_dossier_manifest(manifest, [])

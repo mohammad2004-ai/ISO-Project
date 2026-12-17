@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { ShieldCheck, CheckCircle2, AlertTriangle, Languages, Database } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ShieldCheck, CheckCircle2, AlertTriangle, Languages, Database, Cpu } from 'lucide-react';
 import {
+  fetchDetailedHealth,
   runV2CatalogueImportDryRun,
-  runLegacyBackfillDryRun
+  runLegacyBackfillDryRun,
+  type DetailedHealthStatus
 } from '../../services/api';
 import type {
   AuditChecklistBackfillDryRunReport,
@@ -20,8 +22,24 @@ export const SystemConfigurationView: React.FC<SystemConfigurationViewProps> = (
 }) => {
   const [importDryRun, setImportDryRun] = useState<V2CatalogueImportDryRunReport | null>(null);
   const [backfillDryRun, setBackfillDryRun] = useState<AuditChecklistBackfillDryRunReport | null>(null);
+  const [healthDetails, setHealthDetails] = useState<DetailedHealthStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isQualityManager || typeof fetchDetailedHealth !== 'function') return;
+    let active = true;
+    fetchDetailedHealth()
+      .then((res) => {
+        if (active) setHealthDetails(res);
+      })
+      .catch(() => {
+        // Non-blocking: readiness card degrades silently if unavailable in unit tests
+      });
+    return () => {
+      active = false;
+    };
+  }, [isQualityManager]);
 
   if (!isQualityManager) {
     return (
@@ -61,6 +79,35 @@ export const SystemConfigurationView: React.FC<SystemConfigurationViewProps> = (
 
   return (
     <div className="space-y-6" dir={isRtl ? 'rtl' : 'ltr'} data-testid="system-configuration-view">
+      {healthDetails && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs" data-testid="system-readiness-summary">
+          <div className="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+            <Cpu className={`w-4 h-4 shrink-0 ${healthDetails.aiEnabled ? 'text-emerald-600' : 'text-slate-400'}`} />
+            <div>
+              <div className="text-[11px] text-slate-500">{isRtl ? 'وكلاء الذكاء الاصطناعي' : 'AI Advisory Agents'}</div>
+              <div className={`font-semibold ${healthDetails.aiEnabled ? 'text-emerald-700' : 'text-slate-700'}`}>
+                {healthDetails.aiEnabled ? (isRtl ? 'مفعّل ومتاح' : 'Enabled') : (isRtl ? 'معطّل' : 'Disabled')}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+            <Database className="w-4 h-4 shrink-0 text-slate-600" />
+            <div>
+              <div className="text-[11px] text-slate-500">{isRtl ? 'محرك التخزين' : 'Storage Engine'}</div>
+              <div className="font-semibold text-slate-800">{healthDetails.database}</div>
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] text-slate-500">{isRtl ? 'الدورة الأكاديمية' : 'Academic Cycle'}</div>
+            <div className="font-semibold text-slate-800">{healthDetails.activeAcademicCycle || '—'}</div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] text-slate-500">{isRtl ? 'بيئة التشغيل' : 'Environment'}</div>
+            <div className="font-semibold text-slate-800">{healthDetails.environment}</div>
+          </div>
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>

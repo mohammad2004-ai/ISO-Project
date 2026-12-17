@@ -1,0 +1,50 @@
+services:
+  ai-service:
+    build:
+      context: ./ai-service
+    container_name: zu-iso-ai-service
+    restart: unless-stopped
+    environment:
+      ZU_API_HOST: "0.0.0.0"
+      ZU_API_PORT: "8001"
+      ZU_OLLAMA_HOST: "${ZU_OLLAMA_HOST:-http://host.docker.internal:11434}"
+      ZU_LOCAL_MODEL: "${ZU_LOCAL_MODEL:-qwen2.5:3b}"
+      ZU_ENABLE_CLOUD_API: "false"
+      ZU_AI_SERVICE_TOKEN: "${ZU_AI_SERVICE_TOKEN:?Set ZU_AI_SERVICE_TOKEN in .env}"
+    volumes:
+      - zu_ai_data:/app/data
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  backend:
+    build:
+      context: ./backend
+    container_name: zu-iso-backend
+    restart: unless-stopped
+    depends_on:
+      - ai-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?Set JWT_SECRET_KEY (min 32 chars) in .env}"
+      ZU_JSON_STORAGE_ROOT: "/data/json-storage"
+      AiServiceSettings__Enabled: "${AI_ENABLED:-true}"
+      AiServiceSettings__BaseUrl: "http://ai-service:8001"
+      AiServiceSettings__ServiceToken: "${ZU_AI_SERVICE_TOKEN:?Set ZU_AI_SERVICE_TOKEN in .env}"
+    volumes:
+      - zu_json_storage:/data/json-storage
+    ports:
+      - "127.0.0.1:5299:5299"
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: zu-iso-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
+volumes:
+  zu_json_storage:
+  zu_ai_data:

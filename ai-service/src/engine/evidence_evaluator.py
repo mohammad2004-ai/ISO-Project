@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from config.logging_config import logger
@@ -104,7 +104,7 @@ class EvidenceEvaluator:
                 evaluated_document_hashes=all_file_hashes,
                 queries_executed=queries,
                 max_similarity_observed=max_sim,
-                evaluated_at=datetime.utcnow(),
+                evaluated_at=datetime.now(timezone.utc),
                 audit_conclusion="EVIDENCE_NOT_PROVIDED",
                 explanatory_rationale=(
                     "لم يتم تقديم أدلة تثبت استيفاء هذا المعيار ضمن ملف الأدلة المرفوع بالنظام. "
@@ -157,7 +157,7 @@ class EvidenceEvaluator:
                 evaluated_document_hashes=all_file_hashes,
                 queries_executed=queries,
                 max_similarity_observed=max_sim,
-                evaluated_at=datetime.utcnow(),
+                evaluated_at=datetime.now(timezone.utc),
                 audit_conclusion="EVIDENCE_NOT_PROVIDED",
                 explanatory_rationale=(
                     "المطابقات النصية المرصودة كانت مقتصرة على عناوين خلايا قصيرة أو مصطلحات عامة دون وثائق إثبات تشغيلية. "
