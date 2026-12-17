@@ -613,29 +613,28 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             {/* Live Database Status Indicator */}
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border bg-white shadow-xs">
-              <Database className="w-3.5 h-3.5 text-zu-text-muted" />
-              <span className={`w-2 h-2 rounded-full ${health?.database === 'Connected' ? 'bg-status-success animate-pulse' : 'bg-status-danger'}`} />
-              <span className="text-zu-text-muted">
-                {health?.database === 'Connected' ? (isRtl ? 'قاعدة البيانات متصلة' : 'DB Connected') : (isRtl ? 'قاعدة البيانات غير متصلة' : 'DB Offline')}
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 bg-slate-50/80 text-slate-600">
+              <Database className="w-3.5 h-3.5 text-slate-500" />
+              <span className={`w-1.5 h-1.5 rounded-full ${health?.database === 'Connected' ? 'bg-emerald-600' : 'bg-red-600'}`} />
+              <span>
+                {health?.database === 'Connected' ? (isRtl ? 'متصل' : 'DB Connected') : (isRtl ? 'غير متصل' : 'DB Offline')}
               </span>
             </div>
 
-            {/* Authenticated User Identity Pill */}
-            <div className="flex items-center gap-2.5 bg-blue-50/80 border border-blue-200 px-3 py-1.5 rounded-lg text-xs">
-              <span className="w-2 h-2 rounded-full bg-zu-primary" />
+            {/* Authenticated User Identity */}
+            <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg text-xs">
               <div className="flex flex-col text-start">
-                <span className="font-bold text-zu-text leading-tight">
-                  {isRtl ? currentUser.fullNameAr : currentUser.fullNameEn}
+                <div className="flex items-center gap-1.5 font-semibold text-zu-text leading-tight">
+                  <span>{isRtl ? currentUser.fullNameAr : currentUser.fullNameEn}</span>
                   {currentUser.employeeNumber && (
-                    <span className="font-mono text-[10px] text-zu-text-muted ms-1.5" dir="ltr">
+                    <span className="font-mono text-[10px] text-slate-500 bg-white border border-slate-200 px-1.5 py-0.5 rounded" dir="ltr">
                       #{currentUser.employeeNumber}
                     </span>
                   )}
-                </span>
-                <span className="text-[10px] text-zu-primary font-medium">
+                </div>
+                <span className="text-[11px] text-slate-500 font-medium mt-0.5">
                   {currentUser.roles.includes('ROLE_QUALITY_MANAGER')
                     ? (isRtl ? 'مدير الجودة' : 'Quality Manager')
                     : currentUser.roles.includes('ROLE_HEALTH_CENTER_REP')
@@ -651,9 +650,10 @@ export default function App() {
                             : 'Quality Officer — Restricted Portal')}
                 </span>
               </div>
+              <div className="h-6 w-px bg-slate-200 mx-0.5" />
               <button
                 onClick={handleLogout}
-                className="flex items-center gap-1 text-red-600 hover:text-red-800 hover:bg-red-100/70 p-1.5 rounded-md ms-1.5 transition-colors text-[11px] font-semibold"
+                className="flex items-center gap-1 text-slate-600 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded-md transition-colors text-[11px] font-medium"
                 title={isRtl ? 'تسجيل الخروج' : 'Sign Out'}
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -751,13 +751,13 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="flex gap-2 overflow-x-auto no-scrollbar min-w-0 flex-1">
+            <div className="flex gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
               <button
                 type="button"
                 aria-current={activeTab === 'dashboard' ? 'page' : undefined}
                 data-testid="nav-dashboard-tab"
                 onClick={() => setActiveTab('dashboard')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'dashboard'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -772,7 +772,7 @@ export default function App() {
                 aria-current={activeTab === 'directory' ? 'page' : undefined}
                 data-testid="nav-directory-tab"
                 onClick={() => setActiveTab('directory')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'directory'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -790,7 +790,7 @@ export default function App() {
                 aria-current={activeTab === 'audits' ? 'page' : undefined}
                 data-testid="nav-audits-tab"
                 onClick={() => setActiveTab('audits')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'audits'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -809,7 +809,7 @@ export default function App() {
                   aria-current={activeTab === 'submissions' ? 'page' : undefined}
                   data-testid="nav-submissions-tab"
                   onClick={() => setActiveTab('submissions')}
-                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     activeTab === 'submissions'
                       ? 'border-zu-primary text-zu-primary'
                       : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -830,7 +830,7 @@ export default function App() {
                 aria-current={activeTab === 'policies' ? 'page' : undefined}
                 data-testid="nav-policies-tab"
                 onClick={() => setActiveTab('policies')}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'policies'
                     ? 'border-zu-primary text-zu-primary'
                     : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -846,7 +846,7 @@ export default function App() {
                   aria-current={activeTab === 'governance' ? 'page' : undefined}
                   data-testid="nav-governance-tab"
                   onClick={() => setActiveTab('governance')}
-                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     activeTab === 'governance'
                       ? 'border-zu-primary text-zu-primary'
                       : 'border-transparent text-zu-text-muted hover:text-zu-text'
@@ -863,7 +863,7 @@ export default function App() {
                   aria-current={activeTab === 'system-config' ? 'page' : undefined}
                   data-testid="nav-system-config-tab"
                   onClick={() => setActiveTab('system-config')}
-                  className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 xl:px-3 py-3 text-xs xl:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     activeTab === 'system-config'
                       ? 'border-zu-primary text-zu-primary'
                       : 'border-transparent text-zu-text-muted hover:text-zu-text'

@@ -517,8 +517,8 @@ namespace ZU.IsoSystem.Api.Tests
             });
             db.Store.EvidenceVersions.AddRange(new[]
             {
-                new EvidenceVersion { Id = hcVerId, EvidenceDocumentId = hcDocId, AuditId = hcAuditId, VersionNumber = 1, StoragePath = filePath, MimeType = "application/pdf", UploadedByUserId = qmId, FileSecurityScanStatus = "Passed", TechnicalValidationStatus = "Validated", LifecycleStatus = "Active" },
-                new EvidenceVersion { Id = itVerId, EvidenceDocumentId = itDocId, AuditId = itAuditId, VersionNumber = 1, StoragePath = filePath, MimeType = "application/pdf", UploadedByUserId = qmId, FileSecurityScanStatus = "Passed", TechnicalValidationStatus = "Validated", LifecycleStatus = "Active" }
+                new EvidenceVersion { Id = hcVerId, EvidenceDocumentId = hcDocId, AuditId = hcAuditId, VersionNumber = 1, StoragePath = "hc_ev.pdf", MimeType = "application/pdf", UploadedByUserId = qmId, FileSecurityScanStatus = "Passed", TechnicalValidationStatus = "Validated", LifecycleStatus = "Active" },
+                new EvidenceVersion { Id = itVerId, EvidenceDocumentId = itDocId, AuditId = itAuditId, VersionNumber = 1, StoragePath = "hc_ev.pdf", MimeType = "application/pdf", UploadedByUserId = qmId, FileSecurityScanStatus = "Passed", TechnicalValidationStatus = "Validated", LifecycleStatus = "Active" }
             });
             db.Store.EvidenceRequirementMappings.Add(new EvidenceRequirementMapping
             {
