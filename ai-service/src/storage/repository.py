@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -533,7 +533,7 @@ class AuditRepository:
                 prev_hash = "0" * 64  # Genesis entry hash
 
             entry_id = f"REV-{uuid.uuid4().hex[:12]}"
-            ts_utc = datetime.utcnow().isoformat()
+            ts_utc = datetime.now(timezone.utc).isoformat()
 
             prev_cat_val = previous_category.value if hasattr(previous_category, "value") else str(previous_category)
             new_cat_val = new_category.value if hasattr(new_category, "value") else str(new_category)

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
@@ -45,7 +45,7 @@ class AbsenceProvenanceRecord(BaseModel):
     evaluated_document_hashes: List[str] = Field(default_factory=list, description="List of file hashes scanned")
     queries_executed: List[str] = Field(default_factory=list, description="Keywords/tokens used in search")
     max_similarity_observed: float = Field(default=0.0, description="Highest similarity score seen across dossier")
-    evaluated_at: datetime = Field(default_factory=datetime.utcnow)
+    evaluated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     audit_conclusion: str = "EVIDENCE_NOT_PROVIDED"
     explanatory_rationale: str = Field(
         default="لم يتم تقديم وثائق تثبت تطبيق المعيار ضمن ملف الأدلة المرفوع بالنظام"
@@ -66,7 +66,7 @@ class DossierDocument(BaseModel):
     table_count: int = 0
     paragraph_count: int = 0
     ocr_status_message: Optional[str] = None
-    ingested_at: datetime = Field(default_factory=datetime.utcnow)
+    ingested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class DossierManifest(BaseModel):
@@ -76,7 +76,7 @@ class DossierManifest(BaseModel):
     session_id: str
     manifest_hash_sha256: str = Field(description="Deterministic hash over sorted child document hashes")
     total_documents: int = 0
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     documents: List[DossierDocument] = Field(default_factory=list)
 
 
@@ -220,4 +220,4 @@ class AuditSession(BaseModel):
     audit_team: Optional[str] = None
     dossier_manifest_id: Optional[str] = None
     status: str = "DRAFT"
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

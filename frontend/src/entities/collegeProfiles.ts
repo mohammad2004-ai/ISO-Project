@@ -38,8 +38,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Course specs for Fiqh & Usul al-Din, study-plan governance, and academic advising.',
     evidenceEmphasisAr: 'محاضر مجالس الكلية والأقسام، توصيف المساقات، وسجلات الإرشاد الأكاديمي.',
     evidenceEmphasisEn: 'Faculty/department council minutes, course specs, and advising logs.',
-    accentBg: 'bg-emerald-50/50',
-    accentBorder: 'border-emerald-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-emerald-900'
   },
   {
@@ -55,8 +55,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Languages, translation, and history program quality and learning-outcome alignment.',
     evidenceEmphasisAr: 'خطط البرامج الأكاديمية، ملفات المساقات، وتقارير قياس المخرجات.',
     evidenceEmphasisEn: 'Program plans, course portfolios, and outcome assessment reports.',
-    accentBg: 'bg-emerald-50/50',
-    accentBorder: 'border-emerald-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-emerald-900'
   },
   {
@@ -72,8 +72,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Business, finance, and accounting program quality and institutional performance reviews.',
     evidenceEmphasisAr: 'تقارير التقييم الذاتي، توصيف البرامج، وسجلات متابعة الخريجين.',
     evidenceEmphasisEn: 'Self-evaluation reports, program specs, and alumni tracking records.',
-    accentBg: 'bg-sky-50/50',
-    accentBorder: 'border-sky-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-sky-900'
   },
   {
@@ -89,8 +89,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Teacher-preparation program quality, practicum governance, and pedagogical alignment.',
     evidenceEmphasisAr: 'سجلات التربية العملية، خطط التدريب الميداني، واستطلاعات الطلبة.',
     evidenceEmphasisEn: 'Practicum logs, field-training plans, and student feedback records.',
-    accentBg: 'bg-emerald-50/50',
-    accentBorder: 'border-emerald-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-emerald-900'
   },
   {
@@ -106,8 +106,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Legal curriculum governance, moot-court training documentation, and academic records.',
     evidenceEmphasisAr: 'محاضر لجان الجودة، ملفات المساقات القانونية، وسجلات الإرشاد.',
     evidenceEmphasisEn: 'Quality committee minutes, legal course files, and advising logs.',
-    accentBg: 'bg-sky-50/50',
-    accentBorder: 'border-sky-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-sky-900'
   },
   {
@@ -123,8 +123,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Studio & design workshop governance, graduation project rubrics, and creative assessment.',
     evidenceEmphasisAr: 'نماذج تقييم المشاريع، جاهزية المشاغل، وتوصيف المساقات العملية.',
     evidenceEmphasisEn: 'Project rubrics, studio readiness records, and practical course specs.',
-    accentBg: 'bg-sky-50/50',
-    accentBorder: 'border-sky-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-sky-900'
   },
   {
@@ -140,8 +140,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Media training quality, instructional studio governance, and professional outcome tracking.',
     evidenceEmphasisAr: 'سجلات التدريب العملي، خطط الاستوديوهات، وملفات توصيف البرامج.',
     evidenceEmphasisEn: 'Practical training logs, studio schedules, and program specification files.',
-    accentBg: 'bg-sky-50/50',
-    accentBorder: 'border-sky-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-sky-900'
   },
   {
@@ -157,8 +157,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Dental academic & clinical-training governance aligned with the approved COLLEGES audit catalogue.',
     evidenceEmphasisAr: 'ملفات المساقات السريرية والأكاديمية، محاضر المجالس، وسجلات الإرشاد.',
     evidenceEmphasisEn: 'Academic & clinical course portfolios, council minutes, and advising logs.',
-    accentBg: 'bg-rose-50/50',
-    accentBorder: 'border-rose-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-rose-900'
   },
   {
@@ -174,8 +174,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Pharmaceutical education quality, instructional labs, and learning-outcome governance.',
     evidenceEmphasisAr: 'توصيف البرامج والمساقات، سجلات المختبرات التعليمية، وتقارير التدريب.',
     evidenceEmphasisEn: 'Program/course specs, instructional lab records, and training reports.',
-    accentBg: 'bg-rose-50/50',
-    accentBorder: 'border-rose-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-rose-900'
   },
   {
@@ -191,8 +191,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Nursing education quality, simulation-lab governance, and field-training documentation.',
     evidenceEmphasisAr: 'ملفات التدريب الميداني، توصيف المساقات، وسجلات الإرشاد الأكاديمي.',
     evidenceEmphasisEn: 'Field-training files, course specifications, and academic advising logs.',
-    accentBg: 'bg-rose-50/50',
-    accentBorder: 'border-rose-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-rose-900'
   },
   {
@@ -208,8 +208,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'College-level quality governance across allied health programs and instructional labs.',
     evidenceEmphasisAr: 'توصيف البرامج، محاضر مجالس الكلية، وتقارير التدريب العملي.',
     evidenceEmphasisEn: 'Program specifications, college council minutes, and practical training logs.',
-    accentBg: 'bg-rose-50/50',
-    accentBorder: 'border-rose-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-rose-900'
   },
   {
@@ -225,8 +225,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Mathematics, physics, university-requirements governance, and science lab documentation.',
     evidenceEmphasisAr: 'ملفات المساقات الأساسية، سجلات المختبرات، وتقارير قياس المخرجات.',
     evidenceEmphasisEn: 'Core course files, lab records, and learning-outcome reports.',
-    accentBg: 'bg-indigo-50/50',
-    accentBorder: 'border-indigo-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-indigo-900'
   },
   {
@@ -242,8 +242,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'College-level governance for computing, AI, cybersecurity, and software engineering programs.',
     evidenceEmphasisAr: 'توصيف المساقات التقنية، خطط المختبرات الحاسوبية، ومشاريع التخرج.',
     evidenceEmphasisEn: 'Technical course specs, computing lab plans, and capstone project records.',
-    accentBg: 'bg-indigo-50/50',
-    accentBorder: 'border-indigo-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-indigo-900'
   },
   {
@@ -259,8 +259,8 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Engineering program quality, workshop/lab governance, and outcome assessment.',
     evidenceEmphasisAr: 'توصيف البرامج الهندسية، سجلات المختبرات، وتقارير التدريب الهندسي.',
     evidenceEmphasisEn: 'Engineering program specs, lab records, and engineering training logs.',
-    accentBg: 'bg-indigo-50/50',
-    accentBorder: 'border-indigo-200',
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
     accentText: 'text-indigo-900'
   },
   {
@@ -276,9 +276,9 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Master & higher-diploma governance, thesis defense committees, and supervision policies.',
     evidenceEmphasisAr: 'محاضر مجالس الدراسات العليا، خطط الرسائل، وسجلات الإرشاد والاعتماد.',
     evidenceEmphasisEn: 'Graduate council minutes, thesis tracking, and supervision compliance logs.',
-    accentBg: 'bg-purple-50/50',
-    accentBorder: 'border-purple-200',
-    accentText: 'text-purple-900'
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
+    accentText: 'text-slate-900'
   },
   {
     unitCode: 'FAC_TECHNICAL_COLLEGE',
@@ -293,9 +293,9 @@ export const OFFICIAL_ZU_COLLEGES: CollegeProfileMetadata[] = [
     academicFocusEn: 'Intermediate-diploma governance, applied technical training, and industry readiness.',
     evidenceEmphasisAr: 'خطط التدريب التطبيقي، توصيف مساقات الدبلوم، وتقارير الجاهزية المخبرية.',
     evidenceEmphasisEn: 'Applied training plans, diploma course specs, and lab readiness reports.',
-    accentBg: 'bg-amber-50/50',
-    accentBorder: 'border-amber-200',
-    accentText: 'text-amber-900'
+    accentBg: 'bg-white',
+    accentBorder: 'border-slate-200',
+    accentText: 'text-slate-900'
   }
 ];
 

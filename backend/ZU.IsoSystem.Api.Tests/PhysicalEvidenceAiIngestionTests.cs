@@ -1463,7 +1463,8 @@ namespace ZU.IsoSystem.Api.Tests
             var candidates = new[]
             {
                 Path.Combine(aiServiceDir, ".venv", "Scripts", "python.exe"),
-                Path.Combine(Directory.GetParent(Path.GetDirectoryName(aiServiceDir)!)!.FullName, "رر", ".venv", "Scripts", "python.exe")
+                Path.Combine(aiServiceDir, ".venv", "bin", "python"),
+                Path.Combine(aiServiceDir, ".venv", "bin", "python3")
             };
             return candidates.FirstOrDefault(File.Exists);
         }

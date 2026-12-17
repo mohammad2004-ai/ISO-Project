@@ -13,5 +13,19 @@ export default defineConfig({
         secure: false,
       }
     }
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom)[\\/]/ },
+            { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+            { name: 'entity-workspaces', test: /src[\\/]entities[\\/]/ },
+            { name: 'audit-workflows', test: /src[\\/]components[\\/](audits|submissions)[\\/]/ },
+          ]
+        }
+      }
+    }
   }
 })
